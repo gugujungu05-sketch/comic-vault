@@ -480,6 +480,13 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .uni-genre-chip:hover { border-color:var(--accent); color:var(--accent); }
 .uni-genre-chip.active { background:var(--accent); color:#fff; border-color:var(--accent); }
 .uni-tabs .tab.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+/* 详细筛选面板 */
+.uni-filter-bar { display:flex; gap:8px; align-items:center; margin:-6px 0 12px; }
+.uni-filter-panel { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px 14px; margin:0 0 16px; padding:13px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border); }
+.uni-filter-row { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--muted); }
+.uni-filter-row > span { font-weight:600; }
+.uni-filter-row select { width:100%; padding:7px 9px; border-radius:8px; font-size:12px; border:1px solid var(--border); background:var(--surface); color:var(--text); cursor:pointer; }
+.uni-filter-row select:focus { outline:2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color:var(--accent); }
 .uni-head { display:flex; align-items:baseline; gap:10px; margin:8px 0 14px; }
 .uni-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:16px; }
 .uni-card { cursor:pointer; transition:transform .18s; }

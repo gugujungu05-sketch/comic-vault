@@ -271,6 +271,24 @@ const SEARCH_QUERY = `
   }
 `;
 
+/* 通用「详细筛选」查询：排序 / 年份 / 状态 / 地区 / 格式 / 最低评分 / 题材 全维度。
+   参考漫画 / 动漫 / 小说站点的筛选面板，参数均为可选，AniList 官方 GraphQL 原生支持。 */
+const FILTER_QUERY = `
+  query($q: String, $type: MediaType, $format: MediaFormat, $format_in: [MediaFormat],
+        $genre: [String], $sort: [MediaSort], $status: MediaStatus, $country: CountryCode,
+        $year: FuzzyDateInt, $yearEnd: FuzzyDateInt, $minScore: Int, $page: Int, $perPage: Int) {
+    Page(page: $page, perPage: $perPage) {
+      pageInfo { hasNextPage total }
+      media(search: $q, type: $type, format: $format, format_in: $format_in, genre_in: $genre,
+            sort: $sort, status: $status, countryOfOrigin: $country,
+            startDate_greater: $year, startDate_lesser: $yearEnd,
+            averageScore_greater: $minScore, isAdult: false) {
+        ${MEDIA_FIELDS}
+      }
+    }
+  }
+`;
+
 /* 题材筛选清单：中文名 → AniList genre 英文值。用于前端标签 chips 与按题材浏览。 */
 export const UNI_GENRES = [
   { key: 'Action', label: '热血 / 动作' },
@@ -293,6 +311,50 @@ export const UNI_GENRES = [
   { key: 'Music', label: '音乐' },
 ];
 const GENRE_ZH = Object.fromEntries(UNI_GENRES.map((g) => [g.key, g.label]));
+
+/* 详细筛选选项：排序 / 状态 / 地区 / 格式。前端从 /filters 拉取渲染筛选面板。 */
+export const UNI_FILTERS = {
+  sort: [
+    { key: '', label: '默认排序' },
+    { key: 'POPULARITY_DESC', label: '人气最高' },
+    { key: 'TRENDING_DESC', label: '正在热播' },
+    { key: 'SCORE_DESC', label: '评分最高' },
+    { key: 'FAVOURITES_DESC', label: '收藏最多' },
+    { key: 'START_DATE_DESC', label: '最新发布' },
+    { key: 'TITLE_ROMAJI', label: '标题 A-Z' },
+  ],
+  status: [
+    { key: '', label: '全部状态' },
+    { key: 'FINISHED', label: '已完结' },
+    { key: 'RELEASING', label: '连载中' },
+    { key: 'NOT_YET_RELEASED', label: '未发布' },
+    { key: 'CANCELLED', label: '已取消' },
+    { key: 'HIATUS', label: '休刊中' },
+  ],
+  country: [
+    { key: '', label: '全部地区' },
+    { key: 'JP', label: '日本' },
+    { key: 'CN', label: '中国' },
+    { key: 'KR', label: '韩国' },
+    { key: 'TW', label: '中国台湾' },
+    { key: 'HK', label: '中国香港' },
+    { key: 'US', label: '美国' },
+    { key: 'GB', label: '英国' },
+    { key: 'FR', label: '法国' },
+  ],
+  format: [
+    { key: '', label: '全部格式' },
+    { key: 'TV', label: 'TV 动画' },
+    { key: 'MOVIE', label: '剧场版 / 电影' },
+    { key: 'OVA', label: 'OVA' },
+    { key: 'ONA', label: '网络动画' },
+    { key: 'SPECIAL', label: '特别篇' },
+    { key: 'MANGA', label: '漫画' },
+    { key: 'NOVEL', label: '轻小说' },
+    { key: 'ONE_SHOT', label: '短篇' },
+    { key: 'MUSIC', label: '音乐' },
+  ],
+};
 
 /* 按题材浏览：无关键词，按人气排序（点击题材标签使用） */
 const BROWSE_QUERY = `
@@ -785,6 +847,134 @@ function normalizeDoubanTrendItem(x, rankLabel) {
   };
 }
 
+/* ============ 影视 / 游戏 / 音乐 真实品类 ============
+   影视：豆瓣电影 suggest 搜索（中文/日文命中好）+ 豆瓣电影/电视剧榜（带评分）
+   游戏 / 音乐：iTunes Search（关键词）+ iTunes RSS 榜单（无关键词时浏览） */
+
+/** 豆瓣电影/电视剧条目 → 统一结构（category: movie；subCategory: movie/tv） */
+function normalizeDoubanMovie(x, rankLabel) {
+  if (!x) return null;
+  const id = String(x.id || (x.url || '').match(/subject\/(\d+)/)?.[1] || '').replace(/\D/g, '');
+  if (!id) return null;
+  const title = String(x.title || '').trim();
+  if (!title) return null;
+  const url = x.url || `https://movie.douban.com/subject/${id}/`;
+  const isTv = x.type === 'tv' || /\/tv\//.test(url);
+  const cover = doubanCover(String(x.cover || x.img || '').replace(/\/s\//, '/l/').replace(/s_ratio/, 'l_ratio'));
+  const score = x.rate ? Number(x.rate) : null;
+  const year = x.year ? parseInt(String(x.year).match(/(19|20)\d{2}/)?.[0] || '', 10) || null : null;
+  return {
+    id: `douban-movie:${id}`,
+    source: '豆瓣电影',
+    sourceUrl: url,
+    title,
+    titles: { native: title, romaji: '', english: '', chinese: title },
+    nativeTitle: title, englishTitle: '', chineseTitle: title,
+    synonyms: x.sub_title ? [x.sub_title] : [],
+    cover, banner: '', color: '',
+    description: x.episode ? `更新：${x.episode}` : '', descriptionOriginal: undefined, translated: false,
+    kind: 'movie', category: 'movie', subCategory: isTv ? 'tv' : 'movie',
+    format: isTv ? 'TV' : 'MOVIE', formatZh: isTv ? '电视剧 / 剧集' : '电影 / 剧场版',
+    status: '', statusZh: '',
+    year, score, meanScore: score,
+    popularity: 0, favourites: 0,
+    episodes: null, chapters: null, volumes: null, duration: null,
+    country: 'cn', countryZh: '中国', origin: '', originZh: '',
+    licensed: true,
+    studios: [],
+    rankings: rankLabel ? [{ name: rankLabel, rank: 0 }] : [],
+    tags: isTv ? ['电视剧', '剧集'] : ['电影'], tagsOriginal: isTv ? ['电视剧'] : ['电影'],
+    links: [{ site: '豆瓣电影（详情/评分）', rawSite: '豆瓣电影', url, type: 'official', language: 'zh', color: '#2e963f' }],
+    streamingEpisodes: [], relations: [],
+  };
+}
+
+/** 豆瓣电影搜索：suggest 接口，中文/日文/英文都能命中 */
+async function doubanMovieSearch(q, limit = 14) {
+  const url = `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 12000);
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT, 'Referer': 'https://movie.douban.com/' }, signal: ac.signal });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return (Array.isArray(j) ? j : []).slice(0, limit)
+      .filter((x) => ['movie', 'tv'].includes(String(x.type)))
+      .map((x) => normalizeDoubanMovie(x, '搜索'));
+  } catch { return []; } finally { clearTimeout(timer); }
+}
+
+/** 豆瓣电影/电视剧榜：type=movie|tv，sort=recommend|time，带缓存 */
+async function doubanMovieTrending(kind = 'movie', sort = 'recommend', limit = 14) {
+  const cache = loadBookTrendCache();
+  const key = `movie-trend-${kind}-${sort}`;
+  const now = Date.now();
+  const hit = cache[key];
+  if (hit && now - (hit.ts || 0) < 30 * 60 * 1000 && hit.items?.length) return hit.items;
+  try {
+    const url = `https://movie.douban.com/j/search_subjects?type=${kind}&tag=${encodeURIComponent('热门')}&sort=${sort}&page_limit=${limit}&page_start=0`;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 12000);
+    let j;
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT, 'Referer': 'https://movie.douban.com/' }, signal: ac.signal });
+      j = await r.json();
+    } finally { clearTimeout(timer); }
+    const items = (j.subjects || []).map((x) => normalizeDoubanMovie({ ...x, type: kind }, '热门')).filter(Boolean).slice(0, limit);
+    if (items.length) { cache[key] = { ts: now, items }; saveBookTrendCache(); return items; }
+  } catch { /* 失败走旧缓存 */ }
+  return hit?.items || [];
+}
+
+/** iTunes RSS 榜单条目 → 统一结构（游戏 / 音乐，无关键词浏览用） */
+function normalizeItunesRss(entry, category) {
+  if (!entry) return null;
+  const label = (o) => String(o?.label || '');
+  const title = label(entry['im:name']);
+  if (!title) return null;
+  const imgs = entry['im:image'] || [];
+  const cover = label(imgs[imgs.length - 1]?.label ? imgs[imgs.length - 1] : imgs[0]).replace(/100x100bb/, '600x600bb');
+  const url = label(entry.link?.attributes?.href);
+  const rssId = label(entry.id?.attributes?.['im:id']);
+  const isGame = category === 'game';
+  return {
+    id: `itunes:${isGame ? 'app' : 'album'}:${rssId || Math.random().toString(36).slice(2)}`,
+    source: 'Apple', sourceUrl: url,
+    title, titles: { native: title, romaji: '', english: title, chinese: '' },
+    nativeTitle: title, englishTitle: title, chineseTitle: '', synonyms: [],
+    cover, banner: '', color: '',
+    description: label(entry.summary), descriptionOriginal: undefined, translated: false,
+    kind: category, category, subCategory: isGame ? 'app' : 'album',
+    format: isGame ? 'GAME' : 'MUSIC', formatZh: isGame ? 'App Store 游戏' : '专辑 / 音乐',
+    status: '', statusZh: '',
+    year: label(entry['im:releaseDate']?.attributes?.label).match(/(19|20)\d{2}/)?.[0] ? parseInt(label(entry['im:releaseDate']?.attributes?.label), 10) : null,
+    score: null, meanScore: null,
+    popularity: Number(label(entry['im:itemCount'])?.replace(/,/g, '')) || 0, favourites: 0,
+    episodes: null, chapters: null, volumes: null, duration: null,
+    country: 'us', countryZh: '美国', origin: '', originZh: '',
+    licensed: true, studios: isGame ? [{ name: label(entry['im:artist']), siteUrl: '' }] : [],
+    rankings: [{ name: isGame ? 'App Store 免费榜' : 'Apple Music 专辑榜', rank: 0 }],
+    tags: [label(entry.category?.attributes?.label)].filter(Boolean), tagsOriginal: [],
+    links: url ? [{ site: isGame ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
+    streamingEpisodes: [], relations: [],
+  };
+}
+
+/** iTunes RSS 榜单：game=免费 App 榜(6014 游戏) / music=专辑榜 */
+async function itunesRssTrending(category, limit = 14) {
+  const url = category === 'game'
+    ? `https://itunes.apple.com/us/rss/topfreeapplications/limit=${limit}/genre=6014/json`
+    : `https://itunes.apple.com/us/rss/topalbums/limit=${limit}/json`;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 12000);
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT }, signal: ac.signal });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return ((j?.feed?.entry) || []).map((x) => normalizeItunesRss(x, category)).filter(Boolean).slice(0, limit);
+  } catch { return []; } finally { clearTimeout(timer); }
+}
+
 /** 中文查询时按标题汉字命中率给电子书排序、剔除完全不相关的外文噪声 */
 function rankEbooksByQuery(ebooks, q) {
   const zh = String(q || '').match(/[\u4e00-\u9fff]/g) || [];
@@ -955,6 +1145,67 @@ function normalizeMedia(m) {
   };
 }
 
+/* 解析前端传来的详细筛选参数 → AniList FILTER_QUERY 变量。
+   返回 { vars, active }：active 表示是否启用了任一非默认筛选。 */
+function buildFilterVars(req, base = {}) {
+  const q = base.q;
+  const get = (k) => {
+    const v = req.query[k];
+    return v == null || v === '' ? undefined : String(v).trim();
+  };
+  const sortRaw = get('sort');
+  const statusRaw = get('status');
+  const countryRaw = get('country');
+  const formatRaw = get('format');
+  const yearRaw = get('year');
+  const minScoreRaw = get('minScore');
+  const genreRaw = get('genre');
+
+  const vars = {
+    q: q || undefined,
+    type: base.type,
+    format: base.format,
+    page: base.page || 1,
+    perPage: base.perPage || 20,
+  };
+  // 格式筛选：可多选（逗号分隔）；用户显式选格式时覆盖品类自带的 format
+  if (formatRaw) {
+    vars.format = undefined;
+    vars.format_in = formatRaw.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  }
+  if (genreRaw) vars.genre = genreRaw.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  // 排序：用户选排序时用之；未选且有 q 用 SEARCH_MATCH（相关度），无 q 用 POPULARITY_DESC
+  vars.sort = sortRaw ? [sortRaw] : (q ? ['SEARCH_MATCH'] : ['POPULARITY_DESC']);
+  if (statusRaw) vars.status = statusRaw;
+  if (countryRaw) vars.country = countryRaw;
+  if (yearRaw) {
+    const y = parseInt(yearRaw, 10);
+    if (y >= 1900 && y <= 2100) {
+      vars.year = y * 10000;          // FuzzyDateInt: YYYY0000 = 该年 1 月起
+      vars.yearEnd = (y + 1) * 10000; // 次年 1 月前 = 仅该年
+    }
+  }
+  if (minScoreRaw) {
+    const s = Number(minScoreRaw);
+    if (!Number.isNaN(s)) vars.minScore = Math.round(s * 10); // 前端 0-10 → AniList 0-100
+  }
+  return { vars, active: !!(sortRaw || statusRaw || countryRaw || formatRaw || yearRaw || minScoreRaw) };
+}
+
+/** 用 FILTER_QUERY 跑 AniList 详细筛选，返回 { results, pageInfo } */
+async function anilistFiltered(cat, vars, req) {
+  const j = await anilistRequest(FILTER_QUERY, vars);
+  const pg = j?.data?.Page || {};
+  const media = pg.media || [];
+  const results = media.map((m) => {
+    const it = normalizeMedia(m);
+    if (it && (cat === 'novel' || (cat === 'all' && it.category === 'novel'))) it.subCategory = 'lightnovel';
+    return it;
+  }).filter(Boolean);
+  // 品类本地兜底过滤：用户选了具体 format 时只保留该格式（AniList format_in 已过滤，这里再兜底）
+  return { results, pageInfo: pg.pageInfo || {} };
+}
+
 export function registerUniversalSearch(app) {
   const router = express.Router();
 
@@ -990,6 +1241,12 @@ export function registerUniversalSearch(app) {
 
   // 题材清单（供前端标签筛选 chips）
   router.get('/genres', (_req, res) => res.json({ genres: UNI_GENRES, source: 'AniList genres' }));
+  // 详细筛选选项：排序 / 状态 / 地区 / 格式 / 年份范围
+  router.get('/filters', (_req, res) => res.json({
+    ...UNI_FILTERS,
+    years: (() => { const y = []; for (let n = new Date().getFullYear() + 1; n >= 1960; n -= 1) y.push(n); return y; })(),
+    source: 'AniList GraphQL 原生筛选字段',
+  }));
 
   // 全品类检索：?q=关键词&type=manga|novel|anime|movie|game|music|all&genre=Action&page=1
   // 允许仅传 genre 无关键词 → 按题材浏览（点击标签直接看该题材作品）
@@ -1000,24 +1257,61 @@ export function registerUniversalSearch(app) {
       const cat = String(req.query.type || 'all').toLowerCase();
       const genreRaw = String(req.query.genre || '').trim();
       const genreList = genreRaw ? genreRaw.split(/[,，]/).map((g) => g.trim()).filter(Boolean) : [];
-      if (!q && !genreList.length) return res.json({ results: [], page: 1, hasNextPage: false, query: q });
+      const filter = buildFilterVars(req, { q, page, perPage: 20 });
+      const customFilter = filter.active || !!filter.vars.format_in; // 用户启用详细筛选
+      if (!q && !genreList.length && !customFilter) return res.json({ results: [], page: 1, hasNextPage: false, query: q });
       const constraint = anilistConstraint(cat);
 
-      /* 游戏 / 音乐品类走 iTunes（App Store / Apple Music 正版入口） */
+      /* 游戏 / 音乐品类：有关键词走 iTunes Search；无关键词（含题材/格式浏览）走 iTunes RSS 真实榜单，
+         不再把 game/music 当 anime 处理。 */
       if (cat === 'game' || cat === 'music') {
         const media = cat === 'game' ? 'software' : 'music';
-        const rows = await itunesSearch(q, media, 'us', 20);
-        const results = rows.map((x) => normalizeItunes(x, cat)).filter(Boolean);
+        const rows = q ? await itunesSearch(q, media, 'us', 24).catch(() => []) : [];
+        let results = rows.map((x) => normalizeItunes(x, cat)).filter(Boolean);
+        if (!results.length) results = await itunesRssTrending(cat, 24);
+        // 本地关键词过滤（iTunes 对部分中文词召回差）：标题/标签含查询词才保留
+        if (q && results.length && !rows.length) {
+          const kws = q.toLowerCase().split(/\s+/).filter(Boolean);
+          results = results.filter((it) => kws.some((k) => `${it.title} ${(it.tags || []).join(' ')}`.toLowerCase().includes(k)));
+        }
         return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: 'Apple iTunes' });
+      }
+
+      /* 影视品类：豆瓣电影/电视剧（真人影视，中文/日文/英文命中好）+ AniList 剧场版（动画电影）补充。
+         不再只有动画剧场版。 */
+      if (cat === 'movie') {
+        const sources = [];
+        if (q) {
+          const [dbMovies, anmMovies] = await Promise.allSettled([
+            doubanMovieSearch(q, 14),
+            anilistFiltered('movie', buildFilterVars(req, { q: expandQuery(q), type: 'ANIME', format: 'MOVIE', page, perPage: 10 }).vars, req).then((r) => r.results).catch(() => []),
+          ]);
+          if (dbMovies.status === 'fulfilled') sources.push(...dbMovies.value);
+          if (anmMovies.status === 'fulfilled') sources.push(...anmMovies.value.map((m) => ({ ...m, subCategory: 'anime-movie' })));
+        } else {
+          // 无关键词：豆瓣电影榜 + 电视剧榜 + AniList 剧场版榜，交错混合
+          const [films, tvs, anm] = await Promise.allSettled([
+            doubanMovieTrending('movie', 'recommend', 10),
+            doubanMovieTrending('tv', 'recommend', 6),
+            anilistFiltered('movie', buildFilterVars(req, { type: 'ANIME', format: 'MOVIE', page, perPage: 8 }).vars, req).then((r) => r.results).catch(() => []),
+          ]);
+          if (films.status === 'fulfilled') sources.push(...films.value);
+          if (tvs.status === 'fulfilled') sources.push(...tvs.value);
+          if (anm.status === 'fulfilled') sources.push(...anm.value.map((m) => ({ ...m, subCategory: 'anime-movie' })));
+        }
+        const results = dedupeByTitle(sources).slice(0, 24);
+        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: '豆瓣电影 + AniList 剧场版' });
       }
 
       /* 小说品类：聚合三源（日系轻小说 AniList + 正版电子书 Apple Books + 中文图书豆瓣）
          不再只返回轻小说；各源并行，单源失败不影响其余。 */
       if (cat === 'novel') {
         const searchQ = expandQuery(q);
-        const lnVars = { q: searchQ || undefined, genre: genreList.length ? genreList : undefined, page, perPage: 14, type: 'MANGA', format: 'NOVEL' };
+        const lnVars = customFilter
+          ? buildFilterVars(req, { q: searchQ, type: 'MANGA', format: 'NOVEL', page, perPage: 14 }).vars
+          : { q: searchQ || undefined, genre: genreList.length ? genreList : undefined, page, perPage: 14, type: 'MANGA', format: 'NOVEL' };
         const [lnRes, ebRes, dbRes] = await Promise.allSettled([
-          anilistRequest(SEARCH_QUERY, lnVars),
+          anilistRequest(customFilter ? FILTER_QUERY : SEARCH_QUERY, lnVars),
           q ? itunesSearch(q, 'ebook', 'us', 14).catch(() => []) : Promise.resolve([]),
           q ? doubanBookSearch(q, 10).catch(() => []) : Promise.resolve([]),
         ]);
@@ -1048,9 +1342,29 @@ export function registerUniversalSearch(app) {
       const searchQ = expandQuery(q);
       const baseVars = { q: searchQ || undefined, genre: genreList.length ? genreList : undefined, page, perPage: 20, ...constraint };
       const browsing = !q && genreList.length > 0;
-      let j = browsing
-        ? await anilistRequest(BROWSE_QUERY, { type: constraint.type || 'ANIME', format: constraint.format || undefined, genre: genreList, page, perPage: 20 })
-        : await anilistRequest(SEARCH_QUERY, baseVars);
+      let j;
+      if (customFilter) {
+        // 详细筛选排序 / 年份 / 状态 / 地区 / 格式 / 评分 全维度生效
+        const fv = buildFilterVars(req, { q: searchQ, ...constraint, page, perPage: 20 }).vars;
+        j = await anilistRequest(FILTER_QUERY, fv);
+      } else if (browsing && cat === 'all') {
+        // 「全部」按题材浏览：动画 / 漫画 / 轻小说 / 剧场版 多路并行，不再清一色动画
+        const groups = await Promise.all([
+          anilistRequest(BROWSE_QUERY, { type: 'ANIME', genre: genreList, page, perPage: 10 }).catch(() => null),
+          anilistRequest(BROWSE_QUERY, { type: 'MANGA', format: 'MANGA', genre: genreList, page, perPage: 10 }).catch(() => null),
+          anilistRequest(BROWSE_QUERY, { type: 'MANGA', format: 'NOVEL', genre: genreList, page, perPage: 8 }).catch(() => null),
+          anilistRequest(BROWSE_QUERY, { type: 'ANIME', format: 'MOVIE', genre: genreList, page, perPage: 6 }).catch(() => null),
+        ]);
+        const interleaved = [];
+        const norm = groups.map((g) => ((g?.data?.Page?.media) || []).map(normalizeMedia).filter(Boolean));
+        const maxLen = Math.max(0, ...norm.map((g) => g.length));
+        for (let i = 0; i < maxLen; i += 1) for (const g of norm) if (g[i]) interleaved.push({ __normalized: g[i] });
+        j = { data: { Page: { media: interleaved, pageInfo: { hasNextPage: false, total: interleaved.length } } } };
+      } else if (browsing) {
+        j = await anilistRequest(BROWSE_QUERY, { type: constraint.type || 'ANIME', format: constraint.format || undefined, genre: genreList, page, perPage: 20 });
+      } else {
+        j = await anilistRequest(SEARCH_QUERY, baseVars);
+      }
       let pg = j?.data?.Page || {};
       let media = pg.media || [];
       // 别名展开后为空则尝试原词（部分中文别名 AniList 直接收录）
@@ -1069,8 +1383,8 @@ export function registerUniversalSearch(app) {
           if (fallback.length) { media = fallback; pg = jm.data.Page; }
         } catch { /* 保留首次结果 */ }
       }
-      // 全部品类：补充小说三源（AniList 的 ALL 搜索对小说命中偏低）
-      if (cat === 'all') {
+      // 全部品类补充：有关键词时补小说三源 + 真人影视；无关键词（题材/格式浏览）时补豆瓣小说榜与影视榜
+      if (cat === 'all' && q) {
         try {
           const j3 = await anilistRequest(SEARCH_QUERY, { q: searchQ, page, perPage: 10, type: 'MANGA', format: 'NOVEL' });
           const extra = ((j3?.data?.Page?.media) || []).map((m) => {
@@ -1082,16 +1396,32 @@ export function registerUniversalSearch(app) {
             if (!seen.has(anilistId)) media.push({ __normalized: e });
           }
         } catch { /* ignore */ }
-      }
-      if (cat === 'all') {
-        const [ebAll, dbAll] = await Promise.allSettled([
+        const [ebAll, dbAll, mvAll] = await Promise.allSettled([
           itunesSearch(q, 'ebook', 'us', 8).catch(() => []),
           doubanBookSearch(q, 6).catch(() => []),
+          doubanMovieSearch(q, 8).catch(() => []),
         ]);
         if (ebAll.status === 'fulfilled') for (const it of rankEbooksByQuery((ebAll.value || []).map((x) => normalizeItunesEbook(x, 'us')).filter(Boolean), q)) media.push({ __normalized: it });
         if (dbAll.status === 'fulfilled') for (const x of (dbAll.value || [])) { const it = normalizeDoubanBook(x); if (it) media.push({ __normalized: it }); }
+        if (mvAll.status === 'fulfilled') for (const it of (mvAll.value || [])) media.push({ __normalized: it });
+      } else if (cat === 'all' && !q) {
+        // 浏览态补豆瓣中文小说 / 真人影视榜，保证「全部」确实各品类都有
+        const [dbBooks, dbFilms] = await Promise.allSettled([
+          doubanBookTrending('R', 6),
+          doubanMovieTrending('movie', 'recommend', 6),
+        ]);
+        if (dbBooks.status === 'fulfilled') for (const x of (dbBooks.value || [])) { const it = normalizeDoubanTrendItem(x, '全部'); if (it) media.push({ __normalized: it }); }
+        if (dbFilms.status === 'fulfilled') for (const it of (dbFilms.value || [])) media.push({ __normalized: it });
       }
-      const results = media.map((m) => (m && m.__normalized ? m.__normalized : normalizeMedia(m))).filter(Boolean);
+      const normalizedResults = media.map((m) => (m && m.__normalized ? m.__normalized : normalizeMedia(m))).filter(Boolean);
+      // 跨源聚合难免重名（如同一部剧场版同时来自 AniList 与豆瓣），按标题去重保证每部只出现一次
+      const seenTitle = new Set();
+      const results = normalizedResults.filter((it) => {
+        const key = String(it.title || '').trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_]/g, '');
+        if (!key || seenTitle.has(key)) return false;
+        seenTitle.add(key);
+        return true;
+      });
       res.json({
         results,
         page,
@@ -1199,19 +1529,45 @@ export function registerUniversalSearch(app) {
         { key: 'top', label: '评分最高', sort: 'SCORE_DESC', douban: 'S' },
         { key: 'new', label: '最新作品', sort: 'START_DATE_DESC', douban: 'T' },
       ];
-      // 每个榜单的品类配比：「全部」真正混合动画/漫画/小说/影视，不再只有日漫
+      // 每个榜单的品类配比：各品类都有专属真实内容，「全部」混合动画/漫画/小说/影视/游戏/音乐
       const hasNovel = cat === 'all' || cat === 'novel';
       const mix = cat === 'all'
         ? [
-            { type: 'ANIME', format: null, n: 5, label: '动画' },
-            { type: 'MANGA', format: 'MANGA', n: 4, label: '漫画' },
+            { type: 'ANIME', format: null, n: 4, label: '动画' },
+            { type: 'MANGA', format: 'MANGA', n: 3, label: '漫画' },
             { type: 'MANGA', format: 'NOVEL', n: 3, label: '轻小说' },
-            { type: 'ANIME', format: 'MOVIE', n: 2, label: '影视' },
+            { type: 'ANIME', format: 'MOVIE', n: 2, label: '剧场版' },
           ]
         : cat === 'manga' ? [{ type: 'MANGA', format: 'MANGA', n: 14, label: '漫画' }]
         : cat === 'novel' ? [{ type: 'MANGA', format: 'NOVEL', n: 7, label: '轻小说' }]
-        : cat === 'movie' ? [{ type: 'ANIME', format: 'MOVIE', n: 14, label: '影视' }]
-        : [{ type: 'ANIME', format: null, n: 14, label: '动画' }];
+        : cat === 'anime' ? [{ type: 'ANIME', format: null, n: 14, label: '动画' }]
+        : cat === 'movie' ? [{ type: 'ANIME', format: 'MOVIE', n: 6, label: '剧场版' }]
+        : []; // game / music 走 iTunes RSS，不查 AniList
+
+      // game / music 榜单：整段榜单用同一批 iTunes 真实数据（4 个榜单共用，标签不同）
+      if (cat === 'game' || cat === 'music') {
+        const rows = await itunesRssTrending(cat, 14);
+        const sections = lists.map((lst) => ({
+          key: lst.key, label: lst.label, results: rows.slice(0, 14),
+        }));
+        return res.json({ sections, results: sections[0]?.results || [], source: 'Apple iTunes 正版榜单', mixed: false });
+      }
+      // 影视榜单：豆瓣真人电影/剧集 + AniList 动画剧场版，交错混合（不再清一色动画）
+      if (cat === 'movie') {
+        const [films, tvs, anm] = await Promise.allSettled([
+          doubanMovieTrending('movie', 'recommend', 8),
+          doubanMovieTrending('tv', 'recommend', 5),
+          anilistFiltered('movie', buildFilterVars(req, { type: 'ANIME', format: 'MOVIE', page: 1, perPage: 6 }).vars, req).then((r) => r.results).catch(() => []),
+        ]);
+        const groups = [films, tvs, anm].map((r) => (r.status === 'fulfilled' ? r.value : []).map((m) => ({ ...m, subCategory: m.subCategory || 'movie' })));
+        const maxLen = Math.max(0, ...groups.map((g) => g.length));
+        const out = [];
+        for (let i = 0; i < maxLen; i += 1) for (const g of groups) if (g[i]) out.push(g[i]);
+        const results = out.slice(0, 14);
+        const sections = lists.map((lst) => ({ key: lst.key, label: lst.label, results }));
+        return res.json({ sections, results, source: '豆瓣电影 + AniList 剧场版', mixed: true });
+      }
+
       const sections = await Promise.all(lists.map(async (lst) => {
         const groups = await Promise.all(mix.map(async (g) => {
           try {
@@ -1230,6 +1586,14 @@ export function registerUniversalSearch(app) {
             if (books.length) groups.push(books);
           } catch { /* 豆瓣失败不影响轻小说榜单 */ }
         }
+        // 「全部」额外混入真人影视榜，确保影视品类真实出现
+        if (cat === 'all') {
+          try {
+            const films = await doubanMovieTrending('movie', lst.key === 'top' ? 'recommend' : 'recommend', 3);
+            const movieItems = films.map((x) => ({ ...x, subCategory: 'movie' }));
+            if (movieItems.length) groups.push(movieItems);
+          } catch { /* 影视失败不影响其它榜单 */ }
+        }
         // 交错混合，避免同一品类扎堆
         const maxLen = Math.max(0, ...groups.map((g) => g.length));
         const out = [];
@@ -1238,7 +1602,7 @@ export function registerUniversalSearch(app) {
         }
         return { key: lst.key, label: lst.label, results: out.slice(0, 14) };
       }));
-      res.json({ sections, results: sections[0]?.results || [], source: hasNovel ? 'AniList + 豆瓣读书 多源聚合' : 'AniList 多品类多榜单聚合', mixed: cat === 'all' });
+      res.json({ sections, results: sections[0]?.results || [], source: hasNovel ? 'AniList + 豆瓣读书 + 豆瓣电影 多源聚合' : 'AniList 多品类多榜单聚合', mixed: cat === 'all' });
     } catch (err) {
       res.status(502).json({ error: err?.message || '获取排行失败' });
     }

@@ -40,6 +40,8 @@
     uniDetail: null, uniSearched: false,
     uniLang: localStorage.getItem('cv_unisearch_lang') || 'auto',
     uniGenre: '', uniGenres: [],
+    // 详细筛选：排序 / 格式 / 状态 / 地区 / 年份 / 评分
+    uniFilters: {}, uniFilterOpts: null, uniShowFilters: false,
     uniSections: [],
     // 全局导入任务：{active, done, total, failed, label, comicId, finished}
     importTask: { active: false, done: 0, total: 0, failed: 0, label: '', comicId: '', finished: false },
@@ -171,6 +173,11 @@
     /* 异步加载题材清单（不阻塞启动），供检索页标签筛选 */
     api('GET', '/api/unisearch/genres', { noCache: true }).then((r) => {
       state.uniGenres = r.genres || [];
+      if (state.view === 'search') renderUniSearch();
+    }).catch(() => {});
+    /* 详细筛选选项（排序/状态/地区/格式/年份） */
+    api('GET', '/api/unisearch/filters', { noCache: true }).then((r) => {
+      state.uniFilterOpts = r;
       if (state.view === 'search') renderUniSearch();
     }).catch(() => {});
   }
@@ -524,11 +531,18 @@
     } catch { /* 翻译失败保留原文 */ }
   }
   async function uniDoSearch(q, page, append) {
-    q = (q || '').trim(); if (!q && !state.uniGenre) return;
+    q = (q || '').trim();
+    const f = state.uniFilters || {};
+    const anyFilter = !!(q || state.uniGenre || f.sort || f.status || f.country || f.format || f.year || f.minScore);
+    if (!anyFilter) return;
     busy(true);
     try {
       const r = await api('GET', '/api/unisearch/search', {
-        query: { q, type: state.uniType, page, genre: state.uniGenre || undefined }, noCache: true,
+        query: {
+          q, type: state.uniType, page, genre: state.uniGenre || undefined,
+          sort: f.sort || undefined, status: f.status || undefined, country: f.country || undefined,
+          format: f.format || undefined, year: f.year || undefined, minScore: f.minScore || undefined,
+        }, noCache: true,
       });
       state.uniQ = q; state.uniSearched = true;
       state.uniResults = append ? (state.uniResults || []).concat(r.results || []) : (r.results || []);
@@ -548,7 +562,8 @@
   }
   async function uniLoadTrending(cat) {
     try {
-      const r = await api('GET', '/api/unisearch/trending', { query: { type: ['all', 'manga', 'novel', 'movie'].includes(cat) ? cat : 'anime' }, noCache: true });
+      // 各品类用各自真实榜单（game/music 走 iTunes、movie 走豆瓣电影+剧场版），不再一律 anime
+      const r = await api('GET', '/api/unisearch/trending', { query: { type: cat }, noCache: true });
       state.uniSections = r.sections || (r.results?.length ? [{ key: 'trending', label: '热门', results: r.results }] : []);
       uniLocalize(state.uniSections.flatMap((s) => s.results || []));
     } catch { state.uniSections = []; }
@@ -633,6 +648,33 @@
         ${state.uniGenres.map((g) => `<button class="uni-genre-chip ${state.uniGenre === g.key ? 'active' : ''}" data-action="uni-genre" data-genre="${esc(g.key)}">${esc(g.label)}</button>`).join('')}
       </div>`;
     }
+    // 详细筛选面板
+    const uf = state.uniFilters || {};
+    const uo = state.uniFilterOpts;
+    const filterCount = Object.keys(uf).length;
+    html += `<div class="uni-filter-bar">
+      <button class="btn sm ${state.uniShowFilters || filterCount ? 'primary' : 'ghost'}" data-action="uni-toggle-filters">⚙ 详细筛选${filterCount ? ` · ${filterCount}` : ''}</button>
+      ${filterCount ? `<button class="btn sm ghost" data-action="uni-reset-filters">清除筛选</button>` : ''}
+    </div>`;
+    if (state.uniShowFilters && uo) {
+      const sel = (key, label, opts) => `<label class="uni-filter-row"><span>${label}</span><select data-action="uni-filter" data-key="${key}">
+        ${opts.map((o) => `<option value="${esc(o.key)}" ${String(uf[key] || '') === String(o.key) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+      </select></label>`;
+      html += `<div class="uni-filter-panel">
+        ${sel('sort', '排序', uo.sort || [])}
+        ${sel('format', '格式', uo.format || [])}
+        ${sel('status', '状态', uo.status || [])}
+        ${sel('country', '地区', uo.country || [])}
+        <label class="uni-filter-row"><span>年份</span><select data-action="uni-filter" data-key="year">
+          <option value="">全部年份</option>
+          ${(uo.years || []).map((y) => `<option value="${y}" ${String(uf.year || '') === String(y) ? 'selected' : ''}>${y} 年</option>`).join('')}
+        </select></label>
+        <label class="uni-filter-row"><span>最低评分</span><select data-action="uni-filter" data-key="minScore">
+          <option value="">不限</option>
+          ${[9, 8.5, 8, 7.5, 7, 6].map((s) => `<option value="${s}" ${String(uf.minScore || '') === String(s) ? 'selected' : ''}>${s} 分以上</option>`).join('')}
+        </select></label>
+      </div>`;
+    }
     if (!state.uniSearched) {
       if (state.uniSections.length) {
         html += state.uniSections.map((s) => `<section class="uni-section"><h2>${esc(s.label)} <span class="muted sm">· 聚合公开元数据库</span></h2>
@@ -650,6 +692,19 @@
     }
     html += `</div>`;
     c.innerHTML = html;
+    // 详细筛选下拉变化：更新条件并立即重新检索（无需关键词，可纯筛选浏览）
+    c.querySelectorAll('select[data-action="uni-filter"]').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const key = sel.dataset.key;
+        const val = sel.value;
+        const next = Object.assign({}, state.uniFilters);
+        if (val) next[key] = val; else delete next[key];
+        state.uniFilters = next;
+        state.uniDetail = null;
+        state.uniSearched = true;
+        await uniDoSearch(state.uniQ, 1, false);
+      });
+    });
   }
   function renderUniDetail() {
     const d = state.uniDetail; if (!d) return;
@@ -2576,6 +2631,11 @@
         await uniDoSearch(q, 1, false);
       }
       else if (a === 'uni-more') await uniDoSearch(state.uniQ, state.uniPage + 1, true);
+      else if (a === 'uni-toggle-filters') { state.uniShowFilters = !state.uniShowFilters; renderUniSearch(); }
+      else if (a === 'uni-reset-filters') {
+        state.uniFilters = {}; state.uniGenre = ''; state.uniDetail = null; state.uniSearched = false;
+        render(); await uniLoadTrending(state.uniType); renderUniSearch();
+      }
       else if (a === 'uni-detail') await uniOpenDetail(el.dataset.id);
       else if (a === 'itb-open') {
         if (state.importTask.comicId) { state.comic = state.importTask.comicId; state.view = 'comic'; render(); }

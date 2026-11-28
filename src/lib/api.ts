@@ -1124,16 +1124,39 @@ export const translation = {
 };
 
 /* ------------------------------ 全品类聚合检索 ------------------------------ */
+/** 全品类检索的详细筛选条件（参考漫画/动漫/小说站点） */
+export interface UniFilters {
+  sort?: string; status?: string; country?: string; format?: string; year?: number | string; minScore?: number | string;
+}
+
 export const unisearch = {
   categories: () =>
     request<{ categories: { key: string; label: string; hint: string }[]; source: string }>('/api/unisearch/categories'),
   genres: () =>
     request<{ genres: { key: string; label: string }[]; source: string }>('/api/unisearch/genres'),
-  search: (q: string, type: string = 'all', page: number = 1, genre: string = '') =>
+  /** 详细筛选选项：排序 / 状态 / 地区 / 格式 / 年份 */
+  filters: () =>
     request<{
+      sort: { key: string; label: string }[]; status: { key: string; label: string }[];
+      country: { key: string; label: string }[]; format: { key: string; label: string }[]; years: number[]; source: string;
+    }>('/api/unisearch/filters'),
+  search: (q: string, type: string = 'all', page: number = 1, genre: string = '', filters: UniFilters = {}) => {
+    const p = new URLSearchParams();
+    if (q) p.set('q', q);
+    p.set('type', type);
+    p.set('page', String(page));
+    if (genre) p.set('genre', genre);
+    if (filters.sort) p.set('sort', filters.sort);
+    if (filters.status) p.set('status', filters.status);
+    if (filters.country) p.set('country', filters.country);
+    if (filters.format) p.set('format', filters.format);
+    if (filters.year) p.set('year', String(filters.year));
+    if (filters.minScore) p.set('minScore', String(filters.minScore));
+    return request<{
       results: UniversalMedia[]; page: number; hasNextPage: boolean; total: number; query: string; source: string;
       category?: string; error?: string;
-    }>(`/api/unisearch/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}&page=${page}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`),
+    }>(`/api/unisearch/search?${p.toString()}`);
+  },
   detail: (id: string) =>
     request<UniversalMedia>(`/api/unisearch/detail?id=${encodeURIComponent(id)}`),
   /** 批量中文本地化：未缓存条目用 GLM 翻译标题/简介/标签后落盘 */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { unisearch, mediaUrl } from '../lib/api';
+import { unisearch, mediaUrl, type UniFilters } from '../lib/api';
 import { Icon } from '../components/Icon';
 import { useErrorToast } from '../components/Toasts';
 import type { UniversalMedia, UniTrendSection } from '../types';
@@ -26,6 +26,11 @@ const DEFAULT_CATEGORIES = [
 
 function score(s: number | null | undefined) {
   return s == null ? '—' : Number(s).toFixed(1);
+}
+
+/** 详细筛选面板的一行：标签 + 下拉控件 */
+function FilterRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="filter-row"><span>{label}</span>{children}</label>;
 }
 
 /** 依据语言偏好，从多语言标题里挑出主显示名 */
@@ -135,6 +140,12 @@ export function SearchPage() {
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [genres, setGenres] = useState<{ key: string; label: string }[]>([]);
   const [genre, setGenre] = useState('');   // 当前题材筛选（AniList genre key，空=不限）
+  const [filters, setFilters] = useState<UniFilters>({}); // 详细筛选：排序/状态/地区/格式/年份/评分
+  const [filterOpts, setFilterOpts] = useState<{
+    sort: { key: string; label: string }[]; status: { key: string; label: string }[];
+    country: { key: string; label: string }[]; format: { key: string; label: string }[]; years: number[];
+  } | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
   const [results, setResults] = useState<UniversalMedia[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -155,6 +166,7 @@ export function SearchPage() {
   useEffect(() => {
     unisearch.categories().then((r) => { if (r.categories?.length) setCategories(r.categories); }).catch(() => {});
     unisearch.genres().then((r) => { if (r.genres?.length) setGenres(r.genres); }).catch(() => {});
+    unisearch.filters().then((r) => setFilterOpts(r)).catch(() => {});
   }, []);
 
   /* 结果里的英文/日文条目批量补中文翻译（缓存命中秒回，未命中 GLM 翻译后落盘）。
@@ -185,7 +197,8 @@ export function SearchPage() {
   }, []);
 
   const loadTrending = useCallback((cat: string) => {
-    unisearch.trending(cat === 'manga' ? 'manga' : cat === 'novel' ? 'novel' : 'anime')
+    // 各品类榜单用各自的真实数据源（game/music 走 iTunes、movie 走豆瓣电影+剧场版），不再一律请求 anime
+    unisearch.trending(cat)
       .then((r) => {
         const secs = r.sections || (r.results?.length ? [{ key: 'trending', label: '热门', results: r.results }] : []);
         setSections(secs);
@@ -208,13 +221,14 @@ export function SearchPage() {
     setShowLang(false);
   }
 
-  const doSearch = useCallback(async (q: string, cat: string, p: number, append = false, g: string = genre) => {
+  const doSearch = useCallback(async (q: string, cat: string, p: number, append = false, g: string = genre, f: UniFilters = filters) => {
     const clean = q.trim();
-    if (!clean && !g) return;
+    const anyFilter = !!(g || f.sort || f.status || f.country || f.format || f.year || f.minScore);
+    if (!clean && !anyFilter) return;
     setLoading(true);
     setSearched(true);
     try {
-      const r = await unisearch.search(clean, cat, p, g);
+      const r = await unisearch.search(clean, cat, p, g, f);
       if (r.error) throw new Error(r.error);
       const list = r.results || [];
       setResults((prev) => append ? [...prev, ...list] : list);
@@ -232,7 +246,7 @@ export function SearchPage() {
     } finally {
       setLoading(false);
     }
-  }, [errorToast, localizeList]);
+  }, [errorToast, localizeList, genre, filters]);
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -243,8 +257,28 @@ export function SearchPage() {
   function switchCategory(cat: string) {
     setCategory(cat);
     setDetail(null);
-    if (query.trim() || genre) doSearch(query, cat, 1, false, genre);
+    const active = !!(query.trim() || genre || filters.sort || filters.status || filters.country || filters.format || filters.year || filters.minScore);
+    if (active) doSearch(query, cat, 1, false, genre, filters);
     else loadTrending(cat);
+  }
+
+  /** 修改任一详细筛选条件：立即用全部条件重新检索（无需关键词，可纯筛选浏览） */
+  function applyFilter(patch: Partial<UniFilters>) {
+    const next = { ...filters, ...patch };
+    // 空值清理，避免传空参数给后端
+    for (const k of Object.keys(next) as (keyof UniFilters)[]) if (next[k] === '' || next[k] == null) delete next[k];
+    setFilters(next);
+    setDetail(null);
+    const active = !!(query.trim() || genre || next.sort || next.status || next.country || next.format || next.year || next.minScore);
+    if (active) doSearch(query, category, 1, false, genre, next);
+    else loadTrending(category);
+  }
+
+  function resetFilters() {
+    setFilters({});
+    setGenre('');
+    setDetail(null);
+    loadTrending(category);
   }
 
   /** 点击题材标签：有关键词则叠加筛选，无关键词则按题材浏览全部 */
@@ -254,7 +288,7 @@ export function SearchPage() {
     setDetail(null);
     setSearched(true);
     setLoading(true);
-    unisearch.search(query.trim(), category, 1, next)
+    unisearch.search(query.trim(), category, 1, next, filters)
       .then((r) => {
         if (r.error) throw new Error(r.error);
         setResults(r.results || []);
@@ -342,6 +376,51 @@ export function SearchPage() {
               {g.label}
             </button>
           ))}
+        </div>
+      )}
+
+      <div className="detail-filter-bar">
+        <button className={`btn sm ${showFilters || Object.keys(filters).length ? 'primary' : 'ghost'}`} onClick={() => setShowFilters((v) => !v)}>
+          <Icon name="filter" size={13} /> 详细筛选{Object.keys(filters).length ? ` · ${Object.keys(filters).length}` : ''}
+        </button>
+        {Object.keys(filters).length > 0 && (
+          <button className="btn sm ghost" onClick={resetFilters}>清除筛选</button>
+        )}
+      </div>
+      {showFilters && filterOpts && (
+        <div className="detail-filter-panel">
+          <FilterRow label="排序">
+            <select value={filters.sort || ''} onChange={(e) => applyFilter({ sort: e.target.value })}>
+              {filterOpts.sort.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </FilterRow>
+          <FilterRow label="格式">
+            <select value={filters.format || ''} onChange={(e) => applyFilter({ format: e.target.value })}>
+              {filterOpts.format.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </FilterRow>
+          <FilterRow label="状态">
+            <select value={filters.status || ''} onChange={(e) => applyFilter({ status: e.target.value })}>
+              {filterOpts.status.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </FilterRow>
+          <FilterRow label="地区">
+            <select value={filters.country || ''} onChange={(e) => applyFilter({ country: e.target.value })}>
+              {filterOpts.country.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </FilterRow>
+          <FilterRow label="年份">
+            <select value={filters.year || ''} onChange={(e) => applyFilter({ year: e.target.value ? Number(e.target.value) : '' })}>
+              <option value="">全部年份</option>
+              {filterOpts.years.map((y) => <option key={y} value={y}>{y} 年</option>)}
+            </select>
+          </FilterRow>
+          <FilterRow label="最低评分">
+            <select value={filters.minScore || ''} onChange={(e) => applyFilter({ minScore: e.target.value ? Number(e.target.value) : '' })}>
+              <option value="">不限</option>
+              {[9, 8.5, 8, 7.5, 7, 6].map((s) => <option key={s} value={s}>{s} 分以上</option>)}
+            </select>
+          </FilterRow>
         </div>
       )}
 

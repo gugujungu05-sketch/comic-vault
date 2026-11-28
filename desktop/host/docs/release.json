@@ -10,7 +10,7 @@
   "buildVersion": "3.4.0",
   "build": 71,
   "releasedAt": 1795872944964,
-  "generatedAt": 1795873027449,
+  "generatedAt": 1795873073787,
   "driveUrl": "https://github.com/gugujungu05-sketch/comic-vault/releases/latest",
   "versionRule": {
     "major": "第 1 段：架构 / 数据格式不兼容的重大改版",
@@ -59,10 +59,10 @@
       "arch": "universal",
       "file": "ComicVault-3.4.0.57.0-android.apk",
       "sizeBytes": 144739,
-      "sha256": "60fd98fd80b796e4ab9d6e65e7dc8e9bd5657b20a45b3355ea620d1af95d5c41",
+      "sha256": "9509e9907cf3bc253f1e3e65215dbf03fd293cfa6ecf4d4e70781bb4e3973326",
       "local": false,
       "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.57.0/ComicVault-3.4.0.57.0-android.apk",
-      "updatedAt": 1795873020729
+      "updatedAt": 1795873073660
     }
   ],
   "mirror": true,

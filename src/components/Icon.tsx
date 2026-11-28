@@ -43,7 +43,8 @@ type IconName =
   | 'clock'
   | 'dice'
   | 'sparkle'
-  | 'x';
+  | 'x'
+  | 'filter';
 
 const paths: Record<IconName, string> = {
   book: 'M4 5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V5Zm4 0v14',
@@ -90,6 +91,7 @@ const paths: Record<IconName, string> = {
   dice: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm2.5 4h.01M16.5 8h.01M12 12h.01M8 16h.01M16 16h.01',
   sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Zm7 11 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z',
   x: 'M6 6l12 12M18 6 6 18',
+  filter: 'M3 5h18l-7 8v6l-4 2v-8L3 5Z',
 };
 
 export function Icon({
