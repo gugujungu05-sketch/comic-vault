@@ -274,6 +274,20 @@ export function installNetworkCredential(): void {
   navigator.serviceWorker
     .register(swUrl, { scope: swBase })
     .then((reg) => {
+      // 主动检查 SW 更新：注册后立刻查一次，之后页面重新可见时再查。
+      // 浏览器默认可能缓存 sw.js 最多 24h，导致发版后旧页面一直看不到新功能；
+      // update() 会绕过 HTTP 缓存重新拉取 sw.js，从而尽快触发升级与 cv-new-version 通知。
+      const checkUpdate = () => { reg.update().catch(() => {}); };
+      checkUpdate();
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) checkUpdate();
+      });
+
+      // 收到 SW 的升级通知后，弹出可点击的更新横幅（不自动刷新，避免打断正在做的事）。
+      navigator.serviceWorker.addEventListener('message', (e) => {
+        if (e?.data?.type === 'cv-new-version') showUpdateBanner();
+      });
+
       if (!code) return;
       const send = () => {
         reg.active?.postMessage({ type: 'cv-sharecode', code });
@@ -289,4 +303,34 @@ export function installNetworkCredential(): void {
     .catch(() => {
       /* 不支持则忽略，已有 fetch/XHR 兜底 */
     });
+}
+
+/** 发现新版本时的更新横幅：点击后清理所有缓存并强制刷新到最新版。 */
+function showUpdateBanner() {
+  const KEY = 'cv-update-dismissed';
+  // 用户本会话主动忽略过则不再打扰
+  try { if (sessionStorage.getItem(KEY) === '1') return; } catch { /* 忽略 */ }
+  if (document.getElementById('cv-update-banner')) return;
+  const bar = document.createElement('div');
+  bar.id = 'cv-update-banner';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML =
+    '<span class="cv-upd-text">发现新版本，更新后可用最新功能</span>' +
+    '<button type="button" class="cv-upd-btn">立即更新</button>' +
+    '<button type="button" class="cv-upd-close" aria-label="稍后">×</button>';
+  const apply = async () => {
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.() ?? [];
+      regs.forEach((r) => r.unregister().catch(() => {}));
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch { /* 清理失败也强制刷新 */ }
+    location.reload();
+  };
+  bar.querySelector('.cv-upd-btn')?.addEventListener('click', apply);
+  bar.querySelector('.cv-upd-close')?.addEventListener('click', () => {
+    bar.remove();
+    try { sessionStorage.setItem(KEY, '1'); } catch { /* 忽略 */ }
+  });
+  (document.body || document.documentElement).appendChild(bar);
 }

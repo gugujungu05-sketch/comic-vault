@@ -7,7 +7,7 @@
  *
  * 重要：/api/ 数据请求永不缓存，保证软件与网站看到的始终是同一份实时数据。
  */
-const CACHE = 'cv-shell-v63';
+const CACHE = 'cv-shell-v64';
 let CODE = null;
 
 self.addEventListener('message', (event) => {
@@ -29,11 +29,23 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  let hadOldCache = false;
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => {
+        const old = keys.filter((k) => k !== CACHE);
+        hadOldCache = old.length > 0;
+        return Promise.all(old.map((k) => caches.delete(k)));
+      })
       .then(() => self.clients.claim())
+      .then(async () => {
+        // 升级完成（删除过旧缓存）后通知所有页面：发现新版本，可提示用户刷新。
+        // 仅真正升级时通知，首次安装（无旧缓存）不打扰用户。
+        if (!hadOldCache) return;
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const c of clients) c.postMessage({ type: 'cv-new-version' });
+      })
       .catch(() => self.clients.claim()),
   );
 });
