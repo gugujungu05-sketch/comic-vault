@@ -65,6 +65,8 @@ export default function SourcesPage() {
   const [detail, setDetail] = useState<(SourceComicDetail & { checked: Set<number>; sourceId?: string; sourceName?: string }) | null>(null);
   const [importing, setImporting] = useState<{ done: number; total: number; failed: number } | null>(null);
   const [importProgressLabel, setImportProgressLabel] = useState('');
+  /** 当前详情页最新发起的导入任务 id：旧任务的残留轮询不得覆盖新任务的标签 */
+  const activeImportTaskRef = useRef('');
   const [importedComicId, setImportedComicId] = useState('');
   const [shelf, setShelf] = useState<OnlineShelfItem[]>([]);
   /** 书架视图：收藏（主动加入） / 历史（在线阅读自动记录），彻底分开显示 */
@@ -517,6 +519,7 @@ export default function SourcesPage() {
       picked: picked.map((c) => ({ title: c.title, url: c.url })),
     });
     importTaskStore.progress(taskId, { total: picked.length });
+    activeImportTaskRef.current = taskId;
     // 轮询后端图片级进度：显示「第 N 话 · 第 x/y 张」，不再长时间卡在 0/N
     // 进度同时写入全局任务栏，返回/切到任何页面都继续可见。按 taskId 隔离，多任务互不串。
     let progAlive = true;
@@ -538,7 +541,8 @@ export default function SourcesPage() {
               : (pg.failed ? ` · 失败 ${pg.failed} 张已跳过` : '');
             if (stalled) warned = true;
             const label = `第 ${curChapter}/${picked.length} 话 · ${pg.chapterTitle || ''} ${pg.imageDone}/${pg.imageTotal} 张${tail}`;
-            setImportProgressLabel(label);
+            // 页面内联标签只反映最新任务，避免旧任务残留轮询覆盖新任务显示；全局任务栏仍各自独立更新。
+            if (activeImportTaskRef.current === taskId) setImportProgressLabel(label);
             importTaskStore.progress(taskId, { label, done: curChapter - 1, total: picked.length });
           }
         } catch { /* 忽略轮询错误 */ }
@@ -580,7 +584,7 @@ export default function SourcesPage() {
       importTaskStore.progress(taskId, { done, total: picked.length, failed, label: `正在导入 ${detail.title} · ${done}/${picked.length} 话` });
     }
     progAlive = false;
-    setImportProgressLabel('');
+    if (activeImportTaskRef.current === taskId) setImportProgressLabel('');
     setImporting(null);
     if (done) {
       importTaskStore.finish(taskId, done, picked.length, failed, comicId);

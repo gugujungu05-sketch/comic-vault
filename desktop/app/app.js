@@ -866,6 +866,8 @@
     if (!picked.length) return toast('请先勾选章节', true);
     const btn = $('#modal [data-action="src-import"]');
     if (btn) btn.disabled = true;
+    // 每次导入生成独立 taskId：后端进度按 taskId 隔离，多任务并行互不串台
+    const taskId = 'src-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     // 轮询后端图片级进度：显示「第 N 话 · 第 x/y 张」，不再卡住不动
     let doneDone = 0;
     let failed = 0;
@@ -874,7 +876,7 @@
       let lastKey = '', lastChangeAt = Date.now();
       while (progAlive) {
         try {
-          const pg = await api('GET', '/api/sources/import/progress', { noCache: true });
+          const pg = await api('GET', '/api/sources/import/progress', { query: { taskId }, noCache: true });
           if (pg && !pg.idle && pg.imageTotal) {
             const key = `${pg.chapterTitle}|${pg.imageDone}|${pg.imageTotal}`;
             if (key !== lastKey) { lastKey = key; lastChangeAt = Date.now(); }
@@ -898,7 +900,7 @@
       try {
         const r = await api('POST', '/api/sources/import', {
           body: {
-            comicId: comicId || undefined, sourceId: state.sourceId, sourceName: '',
+            comicId: comicId || undefined, taskId, sourceId: state.sourceId, sourceName: '',
             title: sc.title, cover: sc.cover, comicUrl: sc.url,
             chapterTitle: picked[k].title, chapterUrl: picked[k].url,
           },

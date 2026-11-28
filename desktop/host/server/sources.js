@@ -473,11 +473,23 @@ export async function importJsChapter(p, onProgress) {
   const pages = new Array(images.length).fill(null);
   const BATCH = 10;
   let failedImages = 0;
+  // 进度必须用「单调计数器」，不能用 i+j+1：并发下载时第 13 张可能先于第 1 张完成，
+  // 用索引当完成数会让进度先报 13 再报 1，表现为「页数一直跳」。
+  // reported 按绝对下标去重，避免「硬超时 catch」与「work finally」对同一张重复计数。
+  let doneCount = 0;
+  const reported = new Set();
+  const reportOne = (idx) => {
+    if (reported.has(idx)) return;
+    reported.add(idx);
+    doneCount += 1;
+    if (typeof onProgress === 'function') onProgress({ imageDone: doneCount, imageTotal: images.length, failed: failedImages });
+  };
   for (let i = 0; i < images.length; i += BATCH) {
     const batch = images.slice(i, i + BATCH);
     // 每张图片再套 45s 硬超时：即便 downloadSourceImage 内部意外挂起，本张也一定返回，
     // 绝不出现「一批卡在第 7 张、后面全部不动」的死等。
     const results = await Promise.all(batch.map(async (imgUrl, j) => {
+      const idx = i + j;
       let tmp = null;
       const work = (async () => {
         try {
@@ -491,7 +503,7 @@ export async function importJsChapter(p, onProgress) {
           failedImages++;
           return null;
         } finally {
-          if (typeof onProgress === 'function') onProgress({ imageDone: i + j + 1, imageTotal: images.length, failed: failedImages });
+          reportOne(idx);
         }
       })();
       try {
@@ -499,7 +511,7 @@ export async function importJsChapter(p, onProgress) {
       } catch (err) {
         failedImages++;
         console.error('[js-sources] 图片硬超时跳过:', err.message);
-        if (typeof onProgress === 'function') onProgress({ imageDone: i + j + 1, imageTotal: images.length, failed: failedImages });
+        reportOne(idx);
         return null;
       }
     }));
