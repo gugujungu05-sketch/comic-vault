@@ -975,6 +975,123 @@ async function itunesRssTrending(category, limit = 14) {
   } catch { return []; } finally { clearTimeout(timer); }
 }
 
+/* ============ 哔哩哔哩中文番剧源 ============
+   番组计划(bgm.tv) 在部分服务器网络不可达，B站 API 是可达的中文二次元条目库：
+   中文标题、中文标签(styles)、地区/年份/评分、正版观看入口齐全，作为中文源补充。 */
+
+const BILI_HEADERS = {
+  'User-Agent': UA_DEFAULT,
+  'Referer': 'https://www.bilibili.com/',
+  'Accept': 'application/json, text/plain, */*',
+  'Accept-Language': 'zh-CN,zh;q=0.9',
+  'Cookie': 'buvid3=comicvault;',
+};
+
+/** 去掉 B站搜索标题里的 <em class="keyword">高亮标签 */
+function biliCleanTitle(s) {
+  return String(s || '')
+    .replace(/<em[^>]*>/gi, '').replace(/<\/em>/gi, '')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .trim();
+}
+
+/** B站条目 → 统一结构（category: anime；中文标题 + 中文标签 + B站观看入口） */
+function normalizeBili(x, rankLabel) {
+  if (!x) return null;
+  const sid = String(x.season_id || x.seasonId || x.media_id || x.id || '').replace(/\D/g, '');
+  const title = biliCleanTitle(x.title || x.season_title || '');
+  if (!sid || !title) return null;
+  const score = x.score ? Number(x.score) : (x.rating ? Number(x.rating.score) : null);
+  const cover = String(x.cover || x.pic || '').replace(/^http:/, 'https:');
+  const areas = Array.isArray(x.areas) ? x.areas.map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean) : [];
+  const styles = Array.isArray(x.styles) ? x.styles.filter(Boolean) : [];
+  const year = x.year ? parseInt(String(x.year), 10) || null
+    : (x.pub_time || x.publish?.pub_time || '').match(/(19|20)\d{2}/)?.[0]
+      ? parseInt(String(x.pub_time || x.publish?.pub_time).match(/(19|20)\d{2}/)[0], 10) : null;
+  const isFinish = x.is_finish === 1 || x.publish?.is_finish === 1;
+  const url = `https://www.bilibili.com/anime/${sid}/`;
+  return {
+    id: `bili:${sid}`,
+    source: '哔哩哔哩',
+    sourceUrl: url,
+    title,
+    titles: { native: title, romaji: '', english: '', chinese: title },
+    nativeTitle: title, englishTitle: '', chineseTitle: title,
+    synonyms: x.subtitle ? [String(x.subtitle)] : [],
+    cover, banner: '', color: '',
+    description: biliCleanTitle(x.desc || ''), descriptionOriginal: undefined, translated: false,
+    kind: 'anime', category: 'anime', subCategory: 'anime',
+    format: 'TV', formatZh: '番剧 / 动画',
+    status: isFinish ? 'FINISHED' : 'RELEASING', statusZh: isFinish ? '已完结' : '连载中',
+    year, score: Number.isFinite(score) ? score : null, meanScore: Number.isFinite(score) ? score : null,
+    popularity: x.stat?.view ? Number(x.stat.view) : 0, favourites: 0,
+    episodes: x.total ? Number(x.total) : null, chapters: null, volumes: null, duration: null,
+    country: areas.includes('日本') ? 'jp' : areas.includes('中国') ? 'cn' : 'other',
+    countryZh: areas[0] || '', origin: '', originZh: areas[0] || '',
+    licensed: true,
+    studios: [],
+    rankings: rankLabel ? [{ name: rankLabel, rank: 0 }] : [],
+    tags: styles.length ? styles : ['动画'], tagsOriginal: styles,
+    links: [{ site: '哔哩哔哩（正版观看）', rawSite: 'bilibili', url, type: 'watch', language: 'zh', color: '#fb7299' }],
+    streamingEpisodes: [], relations: [],
+  };
+}
+
+/** B站中文搜索：双接口兜底 + 严格相关性校验。
+   B站对服务端请求有风控，搜索接口可能返回空/412/串词结果；
+   因此只保留标题真正命中查询词的条目，绝不拿无关内容污染搜索结果。 */
+function biliRelevance(title, q) {
+  const clean = (s) => String(s || '').toLowerCase().replace(/[\s·・:：\-—_()（）!！?？~〜.,'"“”《》]/g, '');
+  const t = clean(title);
+  const k = clean(q);
+  if (!t || !k) return false;
+  if (t.includes(k)) return true;
+  // 查询词较长时，允许任一连续汉字片段(≥2字)命中，兼容"进击的巨人"↔"进击的巨人 最终季"
+  const han = String(q).match(/[\u4e00-\u9fff]{2,}/g) || [];
+  return han.some((seg) => t.includes(seg) && seg.length >= 2);
+}
+
+async function biliSearch(q, limit = 12) {
+  if (!q) return [];
+  const urls = [
+    `https://api.bilibili.com/x/web-interface/search/type?search_type=media_bangumi&keyword=${encodeURIComponent(q)}&page=1`,
+    `https://api.bilibili.com/pgc/season/index/result?keyword=${encodeURIComponent(q)}&season_type=1&page=1&pagesize=${limit}&type=1`,
+  ];
+  const out = [];
+  for (const url of urls) {
+    if (out.length >= limit) break;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 9000);
+    try {
+      const r = await fetch(url, { headers: BILI_HEADERS, signal: ac.signal });
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (j?.code !== 0) continue;
+      const list = j?.data?.result || j?.data?.list || [];
+      for (const x of list) {
+        const item = normalizeBili(x);
+        if (item && biliRelevance(item.title, q)) out.push(item);
+        if (out.length >= limit) break;
+      }
+    } catch { /* 换下一个接口 */ } finally { clearTimeout(timer); }
+  }
+  return out.slice(0, limit);
+}
+
+/** B站中文榜单：pgc 索引，支持 order(热度/评分/最新)、地区、年份、页码筛选 */
+async function biliTrending(order = 3, area = -1, year = -1, limit = 14, page = 1) {
+  const url = `https://api.bilibili.com/pgc/season/index/result?season_version=-1&spoken_language_type=-1&area=${area}&is_finish=-1&copyright=-1&season_status=-1&season_month=-1&year=${year}&style_id=-1&order=${order}&st=1&sort=0&page=${page}&season_type=1&pagesize=${limit}&type=1`;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 12000);
+  try {
+    const r = await fetch(url, { headers: BILI_HEADERS, signal: ac.signal });
+    if (!r.ok) return [];
+    const j = await r.json();
+    if (j?.code !== 0) return [];
+    return ((j?.data?.list) || []).map((x) => normalizeBili(x, '哔哩哔哩')).filter(Boolean).slice(0, limit);
+  } catch { return []; } finally { clearTimeout(timer); }
+}
+
 /** 中文查询时按标题汉字命中率给电子书排序、剔除完全不相关的外文噪声 */
 function rankEbooksByQuery(ebooks, q) {
   const zh = String(q || '').match(/[\u4e00-\u9fff]/g) || [];
@@ -1413,15 +1530,44 @@ export function registerUniversalSearch(app) {
         if (dbBooks.status === 'fulfilled') for (const x of (dbBooks.value || [])) { const it = normalizeDoubanTrendItem(x, '全部'); if (it) media.push({ __normalized: it }); }
         if (dbFilms.status === 'fulfilled') for (const it of (dbFilms.value || [])) media.push({ __normalized: it });
       }
+      /* 哔哩哔哩中文番剧源：有关键词时补中文搜索结果，无关键词浏览时补中文榜单。
+         中文查询时 B站条目优先靠前（中文名/中文标签命中好），跨源重名在下方统一去重。 */
+      if (q && (cat === 'anime' || cat === 'all')) {
+        try {
+          const bili = await biliSearch(q, 14);
+          for (const it of bili) media.push({ __normalized: it });
+        } catch { /* 中文源失败不影响 AniList */ }
+      } else if (!q && cat === 'all') {
+        try {
+          const bili = await biliTrending(3, -1, -1, 8);
+          for (const it of bili) media.push({ __normalized: it });
+        } catch { /* ignore */ }
+      }
       const normalizedResults = media.map((m) => (m && m.__normalized ? m.__normalized : normalizeMedia(m))).filter(Boolean);
       // 跨源聚合难免重名（如同一部剧场版同时来自 AniList 与豆瓣），按标题去重保证每部只出现一次
       const seenTitle = new Set();
-      const results = normalizedResults.filter((it) => {
+      const deduped = normalizedResults.filter((it) => {
         const key = String(it.title || '').trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_]/g, '');
         if (!key || seenTitle.has(key)) return false;
         seenTitle.add(key);
         return true;
       });
+      // 中文查询时把中文网站来源（B站/豆瓣）穿插到前排，让「从中文网站搬来的内容」明显可见；
+      // 非中文查询或含详细筛选时保持原排序，不干扰排序字段的语义。
+      let results = deduped;
+      if (q && /[\u4e00-\u9fff]/.test(q) && !customFilter) {
+        const zhSrc = deduped.filter((it) => /哔哩哔哩|豆瓣/.test(String(it.source || '')));
+        const others = deduped.filter((it) => !/哔哩哔哩|豆瓣/.test(String(it.source || '')));
+        const merged = [];
+        let zi = 0;
+        for (let i = 0; i < others.length; i += 1) {
+          // 每 2 条其它来源插入 1 条中文来源，前排优先展示中文条目
+          if (zi < zhSrc.length && i % 2 === 0) merged.push(zhSrc[zi++]);
+          merged.push(others[i]);
+        }
+        while (zi < zhSrc.length) merged.push(zhSrc[zi++]);
+        results = merged;
+      }
       res.json({
         results,
         page,
@@ -1470,6 +1616,34 @@ export function registerUniversalSearch(app) {
           if (detail.publisher) base.publisher = detail.publisher;
           return res.json(base);
         } catch (err) { return res.status(502).json({ error: err?.message || '获取图书详情失败' }); }
+      }
+
+      /* 哔哩哔哩番剧详情：抓 season 接口补中文简介/标签/评分/话数 */
+      if (id.startsWith('bili:')) {
+        const sid = id.slice('bili:'.length).replace(/\D/g, '');
+        try {
+          const r = await fetch(`https://api.bilibili.com/pgc/view/web/season?season_id=${encodeURIComponent(sid)}`, {
+            headers: BILI_HEADERS, signal: AbortSignal.timeout(15000),
+          });
+          const j = await r.json();
+          const d = j?.result;
+          if (!d) return res.status(404).json({ error: '未找到该番剧' });
+          const base = normalizeBili({
+            season_id: sid, title: d.season_title || d.title,
+            cover: d.cover, desc: d.evaluate || d.detail || d.desc || '',
+            styles: d.styles, areas: d.areas, rating: d.rating,
+            is_finish: d.is_finish, total: d.total,
+            pub_time: d.publish?.pub_time_show || d.pub_time,
+          });
+          if (base) {
+            base.description = stripHtml(String(d.evaluate || d.detail || d.desc || ''));
+            if (d.actors) base.actors = String(d.actors);
+            if (d.staff) base.staffText = String(d.staff);
+            if (d.publish?.pub_time_show) base.releaseInfo = d.publish.pub_time_show;
+            return res.json(base);
+          }
+          return res.status(404).json({ error: '未找到该番剧' });
+        } catch (err) { return res.status(502).json({ error: err?.message || '获取番剧详情失败' }); }
       }
 
       const m = /^anilist:(\d+)$/.exec(id);
@@ -1593,6 +1767,19 @@ export function registerUniversalSearch(app) {
             const movieItems = films.map((x) => ({ ...x, subCategory: 'movie' }));
             if (movieItems.length) groups.push(movieItems);
           } catch { /* 影视失败不影响其它榜单 */ }
+        }
+        // 动画 / 全部：混入哔哩哔哩中文番剧榜（中文标题 + 中文标签），补上中文网站来源。
+        // 各榜单用不同 order + page，避免四个 section 显示同一批条目。
+        if (cat === 'anime' || cat === 'all') {
+          try {
+            // B站 order: 3=热度 2=评分 1=最新 0=综合 4=播放 5=追更
+            const biliCfg = {
+              trending: { order: 3, page: 1 }, popular: { order: 4, page: 2 },
+              top: { order: 2, page: 1 }, new: { order: 1, page: 2 },
+            }[lst.key] || { order: 3, page: 1 };
+            const rows = await biliTrending(biliCfg.order, -1, -1, cat === 'all' ? 4 : 5, biliCfg.page);
+            if (rows.length) groups.push(rows);
+          } catch { /* 中文源失败不影响其它榜单 */ }
         }
         // 交错混合，避免同一品类扎堆
         const maxLen = Math.max(0, ...groups.map((g) => g.length));

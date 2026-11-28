@@ -651,6 +651,7 @@ function MediaCard({ m, pref, onOpen }: { m: UniversalMedia; pref: LangPref; onO
         {m.cover ? <img src={mediaUrl(m.cover)} alt={main} loading="lazy" /> : <div className="cover-ph"><Icon name="book" size={28} /></div>}
         {m.score != null && <span className="media-score"><Icon name="star" size={11} /> {score(m.score)}</span>}
         <span className={`media-kind ${cat.cls}`}>{cat.text}</span>
+        {m.source && m.source !== 'AniList' && <span className="media-source" title={`来源：${m.source}`}>{m.source === '哔哩哔哩' ? 'B站' : m.source.replace(/^(豆瓣|Apple)\s*/, '')}</span>}
         {m.licensed && <span className="media-licensed" title="正版授权">✓</span>}
       </div>
       <div className="media-title" title={main}>{main}</div>

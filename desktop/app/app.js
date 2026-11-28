@@ -624,6 +624,7 @@
     return `<div class="uni-card" data-action="uni-detail" data-id="${esc(m.id)}">
       <div class="uni-cover">${m.cover ? `<img src="${esc(asset(m.cover))}" loading="lazy" />` : '<div class="uni-ph">📖</div>'}
         ${m.licensed ? '<span class="uni-licensed" title="正版授权">✓</span>' : ''}
+        ${m.source && m.source !== 'AniList' ? `<span class="uni-source" title="来源：${esc(m.source)}">${m.source === '哔哩哔哩' ? 'B站' : esc(String(m.source).replace(/^(豆瓣|Apple)\s*/, ''))}</span>` : ''}
         <span class="uni-kind ${cat.cls}">${esc(cat.text)}</span>
         ${m.score != null ? `<span class="uni-score">★ ${Number(m.score).toFixed(1)}</span>` : ''}</div>
       <div class="uni-title" title="${esc(main)}">${esc(main)}</div>
