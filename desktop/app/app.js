@@ -605,7 +605,7 @@
     const cat = uniCatBadge(m);
     const tags = (m.tags || []).slice(0, 3);
     return `<div class="uni-card" data-action="uni-detail" data-id="${esc(m.id)}">
-      <div class="uni-cover">${m.cover ? `<img src="${esc(m.cover)}" loading="lazy" />` : '<div class="uni-ph">📖</div>'}
+      <div class="uni-cover">${m.cover ? `<img src="${esc(asset(m.cover))}" loading="lazy" />` : '<div class="uni-ph">📖</div>'}
         ${m.licensed ? '<span class="uni-licensed" title="正版授权">✓</span>' : ''}
         <span class="uni-kind ${cat.cls}">${esc(cat.text)}</span>
         ${m.score != null ? `<span class="uni-score">★ ${Number(m.score).toFixed(1)}</span>` : ''}</div>
@@ -690,7 +690,7 @@
       <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
       ${d.banner ? `<div class="uni-banner" style="background-image:url('${esc(d.banner)}')"></div>` : ''}
       <div class="uni-detail-body">
-        <div class="uni-detail-cover">${d.cover ? `<img src="${esc(d.cover)}" />` : '<div class="uni-ph">📖</div>'}</div>
+        <div class="uni-detail-cover">${d.cover ? `<img src="${esc(asset(d.cover))}" />` : '<div class="uni-ph">📖</div>'}</div>
         <div class="uni-detail-info">
           <h2>${esc(main)}</h2>
           ${uniSub(d, main) ? `<p class="muted uni-alias">${esc(uniSub(d, main))}</p>` : ''}
@@ -706,7 +706,7 @@
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）</h3><div>${rel.slice(0, 10).map((r) => `<a href="${esc(r.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(r.title)}">${r.cover ? `<img src="${esc(r.cover)}" />` : '📖'}<span>${esc(r.title)}</span></a>`).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）</h3><div>${rel.slice(0, 10).map((r) => `<a href="${esc(r.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(r.title)}">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`).join('')}</div></div>` : ''}
           ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => `<a href="${esc(ch.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.name)}">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span></a>`).join('')}</div></div>` : ''}
         </div>
       </div>

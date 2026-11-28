@@ -192,8 +192,9 @@ async function glmTranslateBatch(items) {
       const title = typeof row.title === 'string' ? row.title.trim() : '';
       const desc = typeof row.desc === 'string' ? row.desc.trim() : '';
       /* 幻觉校验：GLM 偶发把两条结果错位（A 的 id 配 B 的标题/简介）。
-         用输入标题与输出简介的汉字重合度粗判；连续 2 字以上重合视为可信。 */
-      if (src && src.desc && desc) {
+         只在「原文与译文都是 CJK」时用汉字重合度粗判——因为翻译后必然不含原文的拉丁字母，
+         若对拉丁字母原文也做重合校验，会误杀所有「罗马音/英文原名 → 中文」的正常翻译。 */
+      if (src && src.desc && desc && /[\u4e00-\u9fff]/.test(src.desc)) {
         const clean = (s) => String(s).replace(/[\s\W]/g, '');
         const a = clean(src.desc).slice(0, 40);
         const b = clean(desc);
@@ -651,7 +652,7 @@ function normalizeDoubanBook(x) {
     titles: { native: title, romaji: '', english: '', chinese: title },
     nativeTitle: title, englishTitle: '', chineseTitle: title,
     synonyms: [],
-    cover: (x.pic || '').replace(/img\d+\.doubanio/, 'img9.doubanio').replace(/\/s\//, '/l/'),
+    cover: doubanCover((x.pic || '').replace(/img\d+\.doubanio/, 'img9.doubanio').replace(/\/s\//, '/l/')),
     banner: '', color: '',
     description: '', descriptionOriginal: undefined, translated: false,
     kind: 'novel',
@@ -670,6 +671,116 @@ function normalizeDoubanBook(x) {
     tags: ['中文小说'], tagsOriginal: ['中文小说'],
     price: '', currency: 'CNY',
     links: [{ site: '豆瓣读书（详情/出版信息）', rawSite: '豆瓣读书', url, type: 'official', language: 'zh', color: '#2e963f' }],
+    streamingEpisodes: [], relations: [],
+  };
+}
+
+/* ============ 豆瓣小说榜单（一般小说 / 网文 / 实体书，补轻小说之外的品类） ============
+   豆瓣 tag 小说榜按 热度R / 评价S / 出版T 排序，可解析书名/封面/作者/评分/简介。
+   豆瓣有反爬限流：做 30 分钟内存缓存 + 落盘缓存，单次抓取失败不影响整体榜单。 */
+const BOOK_TREND_FILE = path.join(DATA_DIR, 'unisearch-booktrending.json');
+let bookTrendCache = null;
+function loadBookTrendCache() {
+  if (bookTrendCache) return bookTrendCache;
+  try { bookTrendCache = JSON.parse(fs.readFileSync(BOOK_TREND_FILE, 'utf8')); }
+  catch { bookTrendCache = {}; }
+  return bookTrendCache;
+}
+function saveBookTrendCache() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(BOOK_TREND_FILE, JSON.stringify(bookTrendCache || {}, null, 2), 'utf8');
+  } catch { /* 忽略 */ }
+}
+function parseDoubanBookItems(html, limit) {
+  if (!html || !html.includes('subject-list')) return [];
+  const part = html.slice(html.indexOf('subject-list'));
+  const blocks = part.split('<li').slice(1);
+  const out = [];
+  for (const b of blocks) {
+    const id = (b.match(/subject\/(\d+)/) || [])[1];
+    const title = (b.match(/title="([^"]+)"/) || [])[1];
+    if (!id || !title) continue;
+    const cover = (b.match(/<img[^>]*src="([^"]+)"/) || [])[1] || '';
+    const rating = (b.match(/rating_nums">\s*([\d.]+)/) || [])[1] || '';
+    const pub = stripHtml((b.match(/class="pub">\s*([\s\S]*?)<\/div>/) || [])[1] || '');
+    const abstract = stripHtml((b.match(/<p class="subject-abstract[^"]*">\s*([\s\S]*?)<\/p>/) || [])[1] || '');
+    // 出版信息格式：[作者] / 译者 / 出版社 / 年月 / 价格，取首位作者
+    const author = pub.split('/')[0].replace(/^\[[^\]]+\]\s*/, '').trim();
+    const yearM = pub.match(/(19|20)\d{2}/);
+    out.push({
+      id, title: title.trim(),
+      cover: cover.replace(/img\d+\.doubanio/, 'img9.doubanio').replace(/\/s\//, '/l/'),
+      score: rating ? Number(rating) : null,
+      author, year: yearM ? parseInt(yearM[0], 10) : null,
+      description: abstract, pub,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+/** 抓豆瓣小说榜（type: R=热度 S=评价 T=出版时间），带缓存 */
+async function doubanBookTrending(type = 'R', limit = 12) {
+  const cache = loadBookTrendCache();
+  const key = 'tag-novel-' + type;
+  const now = Date.now();
+  const hit = cache[key];
+  if (hit && now - (hit.ts || 0) < 30 * 60 * 1000 && hit.items?.length) return hit.items;
+  try {
+    const url = `https://book.douban.com/tag/${encodeURIComponent('小说')}?type=${type}`;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 15000);
+    let html = '';
+    try {
+      const r = await fetch(url, {
+        headers: { 'User-Agent': UA_DEFAULT, 'Referer': 'https://book.douban.com/' },
+        signal: ac.signal,
+      });
+      html = await r.text();
+    } finally { clearTimeout(timer); }
+    const items = parseDoubanBookItems(html, limit);
+    if (items.length) {
+      cache[key] = { ts: now, items };
+      saveBookTrendCache();
+      return items;
+    }
+  } catch { /* 失败走旧缓存或空 */ }
+  return hit?.items || [];
+}
+/** 豆瓣榜单条目 → 统一结构（复用 normalizeDoubanBook 字段约定） */
+/** 豆瓣封面加代理（浏览器直连会被防盗链 418） */
+function doubanCover(cover) {
+  if (!cover) return '';
+  return `/api/unisearch/cover?u=${encodeURIComponent(cover)}`;
+}
+function normalizeDoubanTrendItem(x, rankLabel) {
+  if (!x || !x.title) return null;
+  const url = `https://book.douban.com/subject/${x.id}/`;
+  return {
+    id: `douban:${x.id}`,
+    source: '豆瓣读书',
+    sourceUrl: url,
+    title: x.title,
+    titles: { native: x.title, romaji: '', english: '', chinese: x.title },
+    nativeTitle: x.title, englishTitle: '', chineseTitle: x.title,
+    synonyms: [],
+    cover: doubanCover(x.cover), banner: '', color: '',
+    description: x.description || '', descriptionOriginal: undefined, translated: false,
+    kind: 'novel', category: 'novel', subCategory: 'book',
+    format: 'BOOK', formatZh: '实体 / 网络小说',
+    status: '', statusZh: '',
+    year: x.year || null,
+    score: x.score || null, meanScore: x.score || null,
+    popularity: 0, favourites: 0,
+    episodes: null, chapters: null, volumes: null, duration: null,
+    country: 'cn', countryZh: '中国', origin: 'BOOK', originZh: '中文图书',
+    licensed: true,
+    author: x.author || '',
+    studios: x.author ? [{ name: x.author, siteUrl: url }] : [],
+    rankings: rankLabel ? [{ name: rankLabel, rank: 0 }] : [],
+    tags: ['中文小说', '网络小说'], tagsOriginal: ['中文小说', '网络小说'],
+    price: '', currency: 'CNY',
+    links: [{ site: '豆瓣读书（详情/正版出版）', rawSite: '豆瓣读书', url, type: 'official', language: 'zh', color: '#2e963f' }],
     streamingEpisodes: [], relations: [],
   };
 }
@@ -1025,7 +1136,7 @@ export function registerUniversalSearch(app) {
           if (detail.description) base.description = detail.description;
           if (detail.year) base.year = detail.year;
           if (detail.score) { base.score = detail.score; base.meanScore = detail.score; }
-          if (detail.cover) base.cover = detail.cover.replace(/\/s\//, '/l/');
+          if (detail.cover) base.cover = doubanCover(detail.cover.replace(/\/s\//, '/l/'));
           if (detail.publisher) base.publisher = detail.publisher;
           return res.json(base);
         } catch (err) { return res.status(502).json({ error: err?.message || '获取图书详情失败' }); }
@@ -1083,21 +1194,22 @@ export function registerUniversalSearch(app) {
     try {
       const cat = String(req.query.type || 'anime').toLowerCase();
       const lists = [
-        { key: 'trending', label: '正在热播', sort: 'TRENDING_DESC' },
-        { key: 'popular', label: '人气最高', sort: 'POPULARITY_DESC' },
-        { key: 'top', label: '评分最高', sort: 'SCORE_DESC' },
-        { key: 'new', label: '最新作品', sort: 'START_DATE_DESC' },
+        { key: 'trending', label: '正在热播', sort: 'TRENDING_DESC', douban: 'R' },
+        { key: 'popular', label: '人气最高', sort: 'POPULARITY_DESC', douban: 'R' },
+        { key: 'top', label: '评分最高', sort: 'SCORE_DESC', douban: 'S' },
+        { key: 'new', label: '最新作品', sort: 'START_DATE_DESC', douban: 'T' },
       ];
       // 每个榜单的品类配比：「全部」真正混合动画/漫画/小说/影视，不再只有日漫
+      const hasNovel = cat === 'all' || cat === 'novel';
       const mix = cat === 'all'
         ? [
             { type: 'ANIME', format: null, n: 5, label: '动画' },
             { type: 'MANGA', format: 'MANGA', n: 4, label: '漫画' },
-            { type: 'MANGA', format: 'NOVEL', n: 3, label: '小说' },
+            { type: 'MANGA', format: 'NOVEL', n: 3, label: '轻小说' },
             { type: 'ANIME', format: 'MOVIE', n: 2, label: '影视' },
           ]
         : cat === 'manga' ? [{ type: 'MANGA', format: 'MANGA', n: 14, label: '漫画' }]
-        : cat === 'novel' ? [{ type: 'MANGA', format: 'NOVEL', n: 14, label: '小说' }]
+        : cat === 'novel' ? [{ type: 'MANGA', format: 'NOVEL', n: 7, label: '轻小说' }]
         : cat === 'movie' ? [{ type: 'ANIME', format: 'MOVIE', n: 14, label: '影视' }]
         : [{ type: 'ANIME', format: null, n: 14, label: '动画' }];
       const sections = await Promise.all(lists.map(async (lst) => {
@@ -1110,6 +1222,14 @@ export function registerUniversalSearch(app) {
               .map((m) => ({ ...m, subCategory: m.category === 'novel' ? 'lightnovel' : m.subCategory || m.category }));
           } catch { return []; }
         }));
+        // 小说品类/全部：加入豆瓣中文小说榜（一般小说 / 网文 / 实体书），不再只有日系轻小说
+        if (hasNovel) {
+          try {
+            const rows = await doubanBookTrending(lst.douban, cat === 'novel' ? 7 : 3);
+            const books = rows.map((x) => normalizeDoubanTrendItem(x, lst.label)).filter(Boolean);
+            if (books.length) groups.push(books);
+          } catch { /* 豆瓣失败不影响轻小说榜单 */ }
+        }
         // 交错混合，避免同一品类扎堆
         const maxLen = Math.max(0, ...groups.map((g) => g.length));
         const out = [];
@@ -1118,10 +1238,35 @@ export function registerUniversalSearch(app) {
         }
         return { key: lst.key, label: lst.label, results: out.slice(0, 14) };
       }));
-      res.json({ sections, results: sections[0]?.results || [], source: 'AniList 多品类多榜单聚合', mixed: cat === 'all' });
+      res.json({ sections, results: sections[0]?.results || [], source: hasNovel ? 'AniList + 豆瓣读书 多源聚合' : 'AniList 多品类多榜单聚合', mixed: cat === 'all' });
     } catch (err) {
       res.status(502).json({ error: err?.message || '获取排行失败' });
     }
+  });
+
+  /* 封面代理：豆瓣图片有防盗链，浏览器直连会被 418。服务端带 Referer 转发。
+     白名单只放行已知图片域名，避免被当成任意 URL 代理。 */
+  router.get('/cover', async (req, res) => {
+    const url = String(req.query.u || '');
+    let u;
+    try { u = new URL(url); } catch { return res.status(400).end('bad url'); }
+    const host = u.hostname.toLowerCase();
+    const allowed = /(\.doubanio\.com|\.douban\.com|s4-anilist-cdn\.com|anilist\.co|appleusercontent\.com|mzstatic\.com)$/.test(host);
+    if (!allowed || !/^https:$/.test(u.protocol)) return res.status(403).end('host not allowed');
+    try {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 12000);
+      const headers = { 'User-Agent': UA_DEFAULT };
+      if (host.includes('douban')) headers.Referer = 'https://book.douban.com/';
+      let r = await fetch(url, { headers, signal: ac.signal, redirect: 'follow' });
+      clearTimeout(timer);
+      if (!r.ok) return res.status(502).end('upstream ' + r.status);
+      const ct = r.headers.get('content-type') || 'image/jpeg';
+      const buf = Buffer.from(await r.arrayBuffer());
+      res.setHeader('Content-Type', ct.startsWith('image/') ? ct : 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(buf);
+    } catch { return res.status(502).end('fetch failed'); }
   });
 
   app.use('/api/unisearch', router);

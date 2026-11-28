@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { unisearch } from '../lib/api';
+import { unisearch, mediaUrl } from '../lib/api';
 import { Icon } from '../components/Icon';
 import { useErrorToast } from '../components/Toasts';
 import type { UniversalMedia, UniTrendSection } from '../types';
@@ -403,7 +403,7 @@ export function SearchPage() {
             {detail.banner && <div className="detail-banner" style={{ backgroundImage: `url(${detail.banner})` }} />}
             <div className="detail-body">
               <div className="detail-cover-wrap">
-                {detail.cover ? <img src={detail.cover} alt={detail.title} /> : <div className="cover-ph"><Icon name="book" size={32} /></div>}
+                {detail.cover ? <img src={mediaUrl(detail.cover)} alt={detail.title} /> : <div className="cover-ph"><Icon name="book" size={32} /></div>}
               </div>
               <div className="detail-info">
                 <h2>{displayTitle(detail, langPref)}</h2>
@@ -523,7 +523,7 @@ export function SearchPage() {
                     <div className="rel-row">
                       {detail.relations.slice(0, 10).map((r) => (
                         <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer" title={r.title}>
-                          {r.cover ? <img src={r.cover} alt="" /> : <div className="rel-ph"><Icon name="book" size={18} /></div>}
+                          {r.cover ? <img src={mediaUrl(r.cover)} alt="" /> : <div className="rel-ph"><Icon name="book" size={18} /></div>}
                           <span>{r.title}</span>
                         </a>
                       ))}
@@ -569,7 +569,7 @@ function MediaCard({ m, pref, onOpen }: { m: UniversalMedia; pref: LangPref; onO
   return (
     <div className="media-card" onClick={onOpen} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
       <div className="media-cover">
-        {m.cover ? <img src={m.cover} alt={main} loading="lazy" /> : <div className="cover-ph"><Icon name="book" size={28} /></div>}
+        {m.cover ? <img src={mediaUrl(m.cover)} alt={main} loading="lazy" /> : <div className="cover-ph"><Icon name="book" size={28} /></div>}
         {m.score != null && <span className="media-score"><Icon name="star" size={11} /> {score(m.score)}</span>}
         <span className={`media-kind ${cat.cls}`}>{cat.text}</span>
         {m.licensed && <span className="media-licensed" title="正版授权">✓</span>}
