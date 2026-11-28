@@ -39,6 +39,8 @@ function saveI18n() {
     fs.writeFileSync(I18N_FILE, JSON.stringify(i18nCache || {}, null, 2), 'utf8');
   } catch { /* 缓存写失败不影响功能 */ }
 }
+/* 详情杂项翻译去重：同一条目并发打开只触发一次后台 GLM 翻译 */
+const metaInFlight = new Set();
 function getI18n(id) { return loadI18n()[id] || null; }
 function putI18n(id, patch) {
   const c = loadI18n();
@@ -215,6 +217,86 @@ async function glmTranslateBatch(items) {
 function loadDbSafe() {
   try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'db.json'), 'utf8')); }
   catch { return null; }
+}
+
+/* 详情「杂项字段」中文化：角色名 / 制作人员 / 制作公司 / 榜单语境 / 相关作品标题 / 分集标题。
+   这些字段 AniList 返回英文或罗马音（Frieren / MADHOUSE / highest rated all time），
+   标题简介翻译函数 glmTranslate 不覆盖它们，用户看到「角色介绍什么都还是英文」。
+   做法：把去重后的字符串数组一次性交给 GLM 翻译，按 index 回填并做幻觉校验，落盘缓存。 */
+async function glmTranslateMeta(items) {
+  const db = loadDbSafe();
+  const t = (db?.settings && db.settings.translate) || {};
+  const key = String(t.apiKey || '');
+  const baseUrl = String(t.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
+  const model = String(t.model || 'glm-5.3-flash');
+  if (!key || !items.length) return {};
+  // 精简 prompt：思考模型对长 prompt + 多条字符串很慢（30 条偶发 >95s 超时）。
+  // 优先保留角色/相关作品/制作/榜单，分集标题只取前面几条，总量控制在 24 条内。
+  const prompt = '你是ACG翻译。把数组每条字符串翻成简体中文：人名用通用译名(无则音译)，公司名用通行译名，榜单语境翻成简短中文，作品名用通用译名，分集标题翻成自然中文。只输出等长JSON数组，元素格式{"i":序号,"zh":"中文"}，不要多余文字。\n' + JSON.stringify(items);
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 95000);
+  try {
+    const r = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      // 独立连接：长驻服务的全局 fetch 连接池常被发现页预热/并发请求占满，
+      // 导致这里的 GLM 调用排队 90s+；Connection: close 用短连接绕开。
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}`, 'Connection': 'close' },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 4096 }),
+      signal: ac.signal,
+    });
+    if (!r.ok) return {};
+    const j = await r.json();
+    let content = j?.choices?.[0]?.message?.content;
+    if (content && typeof content === 'string' && content.includes('<think>')) {
+      content = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    }
+    if (!content) return {};
+    const match = String(content).match(/\[[\s\S]*\]/);
+    if (!match) return {};
+    const arr = JSON.parse(match[0]);
+    const out = {};
+    for (const row of (Array.isArray(arr) ? arr : [])) {
+      const i = Number(row?.i);
+      const zh = typeof row?.zh === 'string' ? row.zh.trim() : '';
+      if (!Number.isInteger(i) || i < 0 || i >= items.length || !zh) continue;
+      const src = items[i];
+      // 幻觉校验：拉丁字母原文译文必须含汉字（防 GLM 错位/原样返回）；已是中文则保留
+      if (/[A-Za-z]/.test(src) && !/[\u4e00-\u9fff]/.test(zh)) continue;
+      out[src] = zh;
+    }
+    return out;
+  } catch { return {}; }
+  finally { clearTimeout(timer); }
+}
+/* 把 metaMap 应用到详情条目的各字段；原文存到 xxxOriginal 供「查看原文」 */
+function applyMetaZh(item, map) {
+  if (!map || !Object.keys(map).length) return;
+  const tr = (s) => (map[s] || s);
+  if (item.characters) for (const c of item.characters) {
+    if (c.name && map[c.name]) c.nameOriginal = c.name;
+    if (c.name) c.name = tr(c.name);
+    if (c.nativeName && map[c.nativeName]) c.nativeName = tr(c.nativeName);
+  }
+  if (item.staff) for (const s of item.staff) {
+    if (s.name && map[s.name]) s.nameOriginal = s.name;
+    if (s.name) s.name = tr(s.name);
+  }
+  if (item.studios) for (const s of item.studios) {
+    if (s.name && map[s.name]) s.nameOriginal = s.name;
+    if (s.name) s.name = tr(s.name);
+  }
+  if (item.rankings) for (const r of item.rankings) {
+    if (r.context && map[r.context]) r.contextOriginal = r.context;
+    if (r.context) r.context = tr(r.context);
+  }
+  if (item.relations) for (const r of item.relations) {
+    if (r.title && map[r.title]) r.titleOriginal = r.title;
+    if (r.title) r.title = tr(r.title);
+  }
+  if (item.streamingEpisodes) for (const e of item.streamingEpisodes) {
+    if (e.title && map[e.title]) e.titleOriginal = e.title;
+    if (e.title) e.title = tr(e.title);
+  }
 }
 
 /* 分类：把 AniList 的 format 归到更好理解的品类，供前端筛选 */
@@ -1673,7 +1755,8 @@ export function registerUniversalSearch(app) {
         site: watchSiteName(e.site), title: e.title || '', url: e.url || '', thumbnail: e.thumbnail || '',
       }));
       // 详情按需中文化：无缓存时翻译标题/简介/标签并落盘（一次性，后续命中缓存）
-      if (!getI18n(id)) {
+      const cachedI18n = getI18n(id);
+      if (!cachedI18n) {
         const zh = await glmTranslate({
           title: media.title?.native || media.title?.romaji || '',
           desc: item.descriptionOriginal || item.description || '',
@@ -1685,6 +1768,38 @@ export function registerUniversalSearch(app) {
           if (zh.desc) { item.descriptionOriginal = item.description; item.description = zh.desc; }
           if (zh.tags?.length) item.tags = zh.tags;
           item.translated = true;
+        }
+      }
+      // 杂项字段（角色名/制作/榜单/相关作品/分集）中文化：独立缓存键 metaMap。
+      // GLM 思考模型翻译多条字符串要 20-35s，不能阻塞详情打开：
+      //   命中缓存 → 立即套用中文；未命中 → 先返回原文（metaPending=true），后台翻译并落盘，
+      //   前端收到 metaPending 后隔几秒重取一次即可拿到中文（后续打开直接命中缓存）。
+      const metaMap = cachedI18n?.metaMap;
+      if (metaMap) applyMetaZh(item, metaMap);
+      else {
+        item.metaPending = true;
+        // 优先级：角色名 / 制作人员 / 制作公司 / 榜单语境 / 相关作品 / 分集标题。
+        // 只保留拉丁字母或假名的条目（已是中文的无需翻译，如 B 站来源）。
+        const needZh = (s) => !!s && /[\u3040-\u30ff\u0400-\u04ffA-Za-z]/.test(s);
+        const rawStrings = [
+          ...(item.characters || []).map((c) => c.name),
+          ...(item.relations || []).map((r) => r.title),
+          ...(item.studios || []).map((s) => s.name),
+          ...(item.rankings || []).map((r) => r.context).filter(Boolean),
+          ...(item.staff || []).map((s) => s.name),
+          ...(item.streamingEpisodes || []).slice(0, 18).map((e) => e.title),
+        ].filter(needZh);
+        const uniq = [...new Set(rawStrings)].slice(0, 24);
+        if (uniq.length && !metaInFlight.has(id)) {
+          metaInFlight.add(id);
+          glmTranslateMeta(uniq).then(async (map) => {
+            // 大批量偶发超时返回空：降级只翻角色名（最重要），保证至少角色是中文。
+            if (!Object.keys(map).length && (item.characters || []).length) {
+              const names = [...new Set((item.characters || []).map((c) => c.name).filter(needZh))].slice(0, 12);
+              if (names.length) map = await glmTranslateMeta(names);
+            }
+            if (Object.keys(map).length) putI18n(id, { metaMap: map });
+          }).catch(() => {}).finally(() => metaInFlight.delete(id));
         }
       }
       res.json(item);

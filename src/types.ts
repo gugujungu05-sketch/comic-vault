@@ -304,15 +304,17 @@ export interface UniversalMedia {
   origin?: string;       // 原作来源：MANGA / LIGHT_NOVEL ...
   originZh?: string;
   licensed?: boolean;    // 是否有正版授权
-  studios?: { name: string; siteUrl: string }[];
-  rankings?: { rank: number; context: string; year: number | null }[];
+  studios?: { name: string; nameOriginal?: string; siteUrl: string }[];
+  rankings?: { rank: number; context: string; contextOriginal?: string; year: number | null }[];
   tags: string[];
   tagsOriginal?: string[];
   links: { site: string; rawSite?: string; url: string; type: 'watch' | 'official' | 'social' | 'info'; language?: string; color?: string }[];
-  streamingEpisodes?: { site: string; title: string; url: string; thumbnail: string }[];
-  relations?: { relation: string; id: string; title: string; cover: string; format?: string; kind: string; sourceUrl: string }[];
-  characters?: { name: string; nativeName?: string; image: string; sourceUrl: string }[];
-  staff?: { name: string; image: string; sourceUrl: string }[];
+  streamingEpisodes?: { site: string; title: string; titleOriginal?: string; url: string; thumbnail: string }[];
+  relations?: { relation: string; id: string; title: string; titleOriginal?: string; cover: string; format?: string; kind: string; sourceUrl: string }[];
+  characters?: { name: string; nameOriginal?: string; nativeName?: string; image: string; sourceUrl: string }[];
+  staff?: { name: string; nameOriginal?: string; image: string; sourceUrl: string }[];
+  /** 杂项字段（角色/制作/榜单等）首次打开时后台翻译中，前端稍后重取一次即可拿到中文 */
+  metaPending?: boolean;
 }
 
 /** 检索首页多榜单分区 */

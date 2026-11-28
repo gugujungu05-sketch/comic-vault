@@ -162,6 +162,8 @@ export function SearchPage() {
   const [showLang, setShowLang] = useState(false);
   const [translating, setTranslating] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const detailRefreshRef = useRef<number[]>([]);
+  useEffect(() => () => { detailRefreshRef.current.forEach((t) => window.clearTimeout(t)); }, []);
 
   useEffect(() => {
     unisearch.categories().then((r) => { if (r.categories?.length) setCategories(r.categories); }).catch(() => {});
@@ -310,7 +312,21 @@ export function SearchPage() {
     setDetailLoading(true);
     setDetail(m);
     try {
-      if (/^anilist:/.test(m.id)) setDetail(await unisearch.detail(m.id));
+      if (/^anilist:/.test(m.id)) {
+        const d = await unisearch.detail(m.id);
+        setDetail(d);
+        // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞），
+        // 隔几秒重取一次把译文取回；缓存后下次打开直接是中文。
+        if (d.metaPending) {
+          const timer = window.setTimeout(async () => {
+            try {
+              const fresh = await unisearch.detail(m.id);
+              setDetail((cur) => (cur && cur.id === m.id ? fresh : cur));
+            } catch { /* 后台刷新失败不影响已显示的详情 */ }
+          }, 6000);
+          detailRefreshRef.current.push(timer);
+        }
+      }
     } catch (err) {
       errorToast(err);
     } finally {
@@ -601,7 +617,7 @@ export function SearchPage() {
                     <h3>相关作品（{detail.relations.length}）</h3>
                     <div className="rel-row">
                       {detail.relations.slice(0, 10).map((r) => (
-                        <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer" title={r.title}>
+                        <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer" title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}` : r.title}>
                           {r.cover ? <img src={mediaUrl(r.cover)} alt="" /> : <div className="rel-ph"><Icon name="book" size={18} /></div>}
                           <span>{r.title}</span>
                         </a>
@@ -615,7 +631,7 @@ export function SearchPage() {
                     <h3>主要角色</h3>
                     <div className="rel-row">
                       {detail.characters.map((c, i) => (
-                        <a key={i} className="rel-item" href={c.sourceUrl} target="_blank" rel="noreferrer" title={c.name}>
+                        <a key={i} className="rel-item" href={c.sourceUrl} target="_blank" rel="noreferrer" title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}` : c.name}>
                           {c.image ? <img src={c.image} alt="" /> : <div className="rel-ph"><Icon name="user" size={18} /></div>}
                           <span>{c.name}</span>
                         </a>

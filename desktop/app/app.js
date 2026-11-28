@@ -557,6 +557,16 @@
     try {
       const d = await api('GET', '/api/unisearch/detail', { query: { id }, noCache: true });
       state.uniDetail = d; renderUniDetail();
+      // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞），
+      // 隔几秒重取一次把译文取回；缓存后下次打开直接是中文。
+      if (d && d.metaPending) {
+        setTimeout(async () => {
+          try {
+            const fresh = await api('GET', '/api/unisearch/detail', { query: { id }, noCache: true });
+            if (state.uniDetail && state.uniDetail.id === id) { state.uniDetail = fresh; renderUniDetail(); }
+          } catch (e) { /* 后台刷新失败不影响已显示的详情 */ }
+        }, 6000);
+      }
     } catch (err) { toast(err.message, true); }
     finally { busy(false); }
   }
@@ -764,8 +774,8 @@
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）</h3><div>${rel.slice(0, 10).map((r) => `<a href="${esc(r.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(r.title)}">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => `<a href="${esc(ch.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.name)}">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span></a>`).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）</h3><div>${rel.slice(0, 10).map((r) => `<a href="${esc(r.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => `<a href="${esc(ch.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.nameOriginal && ch.nameOriginal !== ch.name ? ch.name + ' · ' + ch.nameOriginal : ch.name)}">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span></a>`).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
