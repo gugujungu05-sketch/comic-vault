@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { importTaskStore, type ImportTask } from '../lib/importTask';
+import { runImportCycle } from '../lib/importRunner';
 import { mediaUrl } from '../lib/api';
+import { useToast } from './Toasts';
 import { Icon } from './Icon';
 
 /** 把在线来源封面转换成可访问的绝对地址（走图片代理，带源 id）。 */
@@ -26,6 +28,7 @@ export function DownloadButton() {
   const tasks = useSyncExternalStore(importTaskStore.subscribe, importTaskStore.getSnapshot);
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
+  const toast = useToast();
   const wrapRef = useRef<HTMLDivElement>(null);
 
   // 点击面板外部关闭
@@ -49,6 +52,36 @@ export function DownloadButton() {
     if (t.comicId) navigate(`/comic/${t.comicId}`);
     importTaskStore.clear(t.id);
     setOpen(false);
+  }
+
+  /** 重新导入：用任务里保存的章节上下文重跑一遍，传 comicId 续导，已入库章节自动跳过 */
+  function reimport(t: ImportTask) {
+    const ctx = t.ctx;
+    if (!ctx || !ctx.picked || !ctx.picked.length) {
+      toast('这个任务没有可重新导入的章节信息，请到在线来源重新选择导入');
+      return;
+    }
+    if (t.active && !t.finished) {
+      toast('该任务还在导入中，暂停或完成后再重新导入');
+      return;
+    }
+    // 清掉旧记录，以续导 comicId 新建任务；服务端按章节标题/来源 URL 去重，只补失败/中断的章节。
+    importTaskStore.clear(t.id);
+    const taskId = importTaskStore.start(`重新导入 ${ctx.title} · 0/${ctx.picked.length} 话`, ctx);
+    importTaskStore.progress(taskId, { total: ctx.picked.length });
+    setOpen(false);
+    toast(`已开始重新导入《${ctx.title}》`);
+    runImportCycle(ctx, t.comicId, taskId).then((r) => {
+      if (r.done) {
+        importTaskStore.finish(taskId, r.done, r.total, r.failed, r.comicId);
+        toast(`重新导入完成：成功 ${r.done} 话${r.failed ? `，失败 ${r.failed} 话` : ''}`);
+      } else {
+        importTaskStore.clear(taskId);
+      }
+    }).catch(() => {
+      importTaskStore.clear(taskId);
+      toast('重新导入失败，请稍后重试');
+    });
   }
 
   return (
@@ -133,16 +166,22 @@ export function DownloadButton() {
                     </div>
 
                     <div className="dl-actions">
-                      {!t.finished ? (
+                      {!t.finished && (
                         <button className="dl-act" onClick={() => importTaskStore.setPaused(t.id, !t.paused)}>
                           <Icon name={t.paused ? 'play' : 'menu'} size={13} />
                           {t.paused ? '继续' : '暂停'}
                         </button>
-                      ) : t.comicId ? (
+                      )}
+                      {ctx?.picked && ctx.picked.length > 0 && (t.finished || t.paused) && (
+                        <button className="dl-act dl-act-reimport" onClick={() => reimport(t)} title="重新导入：已入库章节自动跳过，只补失败 / 中断的章节">
+                          <Icon name="refresh" size={13} /> 重新导入
+                        </button>
+                      )}
+                      {t.finished && t.comicId && (
                         <button className="dl-act dl-act-primary" onClick={() => viewComic(t)}>
                           <Icon name="book" size={13} /> 查看
                         </button>
-                      ) : null}
+                      )}
                     </div>
                   </div>
                 );

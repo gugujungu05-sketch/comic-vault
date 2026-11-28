@@ -32,7 +32,9 @@ fs.rmSync(HOST, { recursive: true, force: true });
 fs.mkdirSync(path.join(HOST, 'server'), { recursive: true });
 
 for (const f of fs.readdirSync(path.join(ROOT, 'server'))) {
-  if (f.endsWith('.js')) fs.copyFileSync(path.join(ROOT, 'server', f), path.join(HOST, 'server', f));
+  // .cjs 也要带上：MangaFire 书源运行时 require('./mangafire-vrf.cjs') 生成 vrf 路径，
+  // 漏拷会让桌面端 / APK 的 MangaFire 源直接加载失败。
+  if (f.endsWith('.js') || f.endsWith('.cjs')) fs.copyFileSync(path.join(ROOT, 'server', f), path.join(HOST, 'server', f));
 }
 // 在线书源脚本目录（js-sources.js 引擎按此目录加载 Ciallo 书源），必须整目录带上
 const JS_SRC = path.join(ROOT, 'server', 'js-sources');

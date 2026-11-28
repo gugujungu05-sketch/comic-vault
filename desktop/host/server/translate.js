@@ -100,13 +100,17 @@ function cfg() {
   let model = String(t.model || def.model || '');
   // 自动修复历史坏配置：
   //  1) glm-4v-flash 定位文字框极差（全挤角落），几乎"翻译没用"；
-  //  2) glm-4.1v-thinking-flash 是 thinking 模型，思考链常混入 content 导致 JSON 解析失败 =
-  //     "翻译没文字"。实测 glm-4.6v 定位准、thought 与 content 分离、翻译质量高，作为默认视觉模型。
-  if (/bigmodel\.cn/i.test(String(t.baseUrl || '')) && /^(glm-4v-flash|glm-4\.1v-thinking-flash)$/i.test(model)) {
-    model = 'glm-4.6v';
+  //  2) glm-4.1v-thinking-flash / glm-5.4 是 thinking 模型且思考链/预算问题导致 content 空 =
+  //     "翻译没文字"。用户实测 glm-5.3-flash 密钥可用、识图准、思考链与正文分离，作为默认视觉模型。
+  //  glm-5.4 是纯文本旗舰无视觉权限（用户实测），一律改到 5.3-flash。
+  if (/bigmodel\.cn/i.test(String(t.baseUrl || '')) && /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-5\.4|glm-5)$/i.test(model)) {
+    model = 'glm-5.3-flash';
   }
   // 谷歌免费后端需要一个视觉模型来识别文字框（参考 Venera：本机 OCR，这里用视觉模型代替本机 OCR）。
-  let detectorModel = String(t.detectorModel || 'glm-4.6v');
+  let detectorModel = String(t.detectorModel || 'glm-5.3-flash');
+  if (/bigmodel\.cn/i.test(String(t.baseUrl || '')) && /^(glm-4\.6v|glm-5\.4)$/i.test(detectorModel)) {
+    detectorModel = 'glm-5.3-flash';
+  }
   return {
     provider,
     detectorModel,
@@ -273,8 +277,15 @@ async function callOpenAICompatible(conf, buf) {
   const base = String(conf.baseUrl || '');
   const model = String(conf.model || '');
   if (/bigmodel\.cn/i.test(base)) {
-    // 老 flash 严格 1024；thinking/plus/air 等新型号给足空间
-    body.max_tokens = /glm-4v-flash$/i.test(model) ? 1024 : 4096;
+    // 老 flash 严格 1024；
+    // glm-5.3-flash / glm-5.x / glm-4.5/4.6 等 thinking 模型「强制思考」（无法关闭），
+    // 思考链走 reasoning_content 会占用 max_tokens 预算。给太小（如 4096）时，
+    // 复杂页面思考链把预算吃光 → content 为空 = "翻译没文字显示"。
+    // 实测 glm-5.3-flash 思考约 1300 token、正文 JSON 可达 2000+，16384 保证译文不被挤掉。
+    // 注意：不要传 thinking 参数——5.3-flash 传 disabled/low 会报 1210，默认思考即可。
+    if (/glm-4v-flash$/i.test(model)) body.max_tokens = 1024;
+    else if (/glm-5|glm-4\.5|glm-4\.6|thinking/i.test(model)) body.max_tokens = 16384;
+    else body.max_tokens = 4096;
   }
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 120000);

@@ -270,6 +270,10 @@ label.field > span { display: block; margin-bottom: 5px; font-weight: 600; }
   flex: none; border: 1px solid var(--accent); background: var(--accent); color: #fff;
   border-radius: 7px; padding: 5px 11px; font-size: 11px; cursor: pointer;
 }
+.import-taskbar .itb-btn.itb-reimport {
+  border-color: var(--accent); background: transparent; color: var(--accent);
+}
+.import-taskbar .itb-btn.itb-reimport:hover { background: var(--accent-soft); }
 .import-taskbar .itb-close {
   flex: none; border: 0; background: none; color: var(--muted); font-size: 18px;
   line-height: 1; cursor: pointer; padding: 0 2px;

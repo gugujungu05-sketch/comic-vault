@@ -2599,6 +2599,8 @@ html, body, #root { overscroll-behavior-x: none; }
 .dl-act:hover { background: color-mix(in srgb, var(--border) 75%, transparent); }
 .dl-act-primary { color: #fff; background: var(--accent, #7c6cff); border-color: transparent; }
 .dl-act-primary:hover { filter: brightness(1.08); }
+.dl-act-reimport { color: var(--accent, #7c6cff); border-color: color-mix(in srgb, var(--accent, #7c6cff) 45%, transparent); }
+.dl-act-reimport:hover { background: color-mix(in srgb, var(--accent, #7c6cff) 16%, transparent); }
 
 @media (max-width: 720px) {
   .dl-panel { right: -40px; }

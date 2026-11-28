@@ -75,9 +75,11 @@
     const status = t.finished
       ? `<b>${t.failed ? `完成 · 失败 ${t.failed} 话` : '导入完成'}</b>`
       : `<b>${esc(t.label || '正在导入…')}</b><span>${t.done}/${t.total || '?'} 话${t.failed ? ` · 失败 ${t.failed}` : ''}</span>`;
+    const canReimport = t.finished && t.ctx && t.ctx.picked && t.ctx.picked.length;
     box.innerHTML = `<div class="itb-icon">${t.finished ? '✓' : '⇩'}</div>
       <div class="itb-body">${status}
         ${t.finished ? '' : `<div class="itb-track"><i style="width:${pct}%"></i></div>`}</div>
+      ${canReimport ? `<button class="itb-btn itb-reimport" data-action="itb-reimport" title="重新导入：已入库章节自动跳过，只补失败/中断的">↻ 重新导入</button>` : ''}
       ${t.finished && t.comicId ? `<button class="itb-btn" data-action="itb-open">查看</button>` : ''}
       <button class="itb-close" data-action="itb-close" aria-label="关闭">×</button>`;
   }
@@ -859,16 +861,19 @@
     const label = $('#modal .muted');
     if (label) label.textContent = `共 ${(state.srcComic?.chapters || []).length} 话，已选 ${state.srcChecked.size} 话`;
   }
-  async function srcImport() {
-    const sc = state.srcComic;
-    if (!sc) return;
-    const picked = (sc.chapters || []).filter((_, j) => state.srcChecked.has(j));
-    if (!picked.length) return toast('请先勾选章节', true);
+  /**
+   * 逐章导入执行器：详情页导入 与 任务栏「重新导入」共用。
+   * @param ctx { sourceId, sourceName, title, cover, comicUrl, picked:[{title,url}] }
+   * @param comicId 续导用的已有书 id（重新导入时传入，服务端跳过已入库章节，只补失败/中断的）
+   * @param opts { verb } 文案前缀（导入 / 重新导入）
+   */
+  async function runSrcImportCycle(ctx, comicId, opts = {}) {
+    const verb = opts.verb || '正在导入';
+    const picked = ctx.picked || [];
     const btn = $('#modal [data-action="src-import"]');
     if (btn) btn.disabled = true;
     // 每次导入生成独立 taskId：后端进度按 taskId 隔离，多任务并行互不串台
     const taskId = 'src-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-    // 轮询后端图片级进度：显示「第 N 话 · 第 x/y 张」，不再卡住不动
     let doneDone = 0;
     let failed = 0;
     let progAlive = true;
@@ -888,20 +893,19 @@
         await new Promise((r) => setTimeout(r, 400));
       }
     })();
-    // 续导：同一本书（来源+书名）上次导入建的书 id 存在本地，中断后重新导入直接续，不再另建一本
-    const resumeKey = 'cv_resume_' + state.sourceId + '_' + encodeURIComponent(sc.title).slice(0, 60);
-    let comicId = '';
-    try { comicId = localStorage.getItem(resumeKey) || ''; } catch { /* 忽略 */ }
-    state.importTask = { active: true, done: 0, total: picked.length, failed: 0, label: `正在导入 ${sc.title}`, comicId: '', finished: false };
+    // 续导兜底：同一本书（来源+书名）上次导入建的书 id 存在本地，前端没传时按本地记录找回
+    const resumeKey = 'cv_resume_' + ctx.sourceId + '_' + encodeURIComponent(ctx.title).slice(0, 60);
+    if (!comicId) { try { comicId = localStorage.getItem(resumeKey) || ''; } catch { /* 忽略 */ } }
+    state.importTask = { active: true, done: 0, total: picked.length, failed: 0, label: `${verb} ${ctx.title}`, comicId: '', finished: false, ctx };
     saveImportTask(); renderImportTask();
     for (let k = 0; k < picked.length; k++) {
       const el = $('#busyLabel');
-      if (el) el.textContent = `导入中 ${k + 1}/${picked.length}…`;
+      if (el) el.textContent = `${verb} ${k + 1}/${picked.length}…`;
       try {
         const r = await api('POST', '/api/sources/import', {
           body: {
-            comicId: comicId || undefined, taskId, sourceId: state.sourceId, sourceName: '',
-            title: sc.title, cover: sc.cover, comicUrl: sc.url,
+            comicId: comicId || undefined, taskId, sourceId: ctx.sourceId, sourceName: ctx.sourceName || '',
+            title: ctx.title, cover: ctx.cover, comicUrl: ctx.comicUrl,
             chapterTitle: picked[k].title, chapterUrl: picked[k].url,
           },
         });
@@ -912,15 +916,39 @@
         doneDone++;
         state.importTask.done = doneDone;
         state.importTask.failed = failed;
-        state.importTask.label = `正在导入 ${sc.title} · ${k + 1}/${picked.length} 话`;
+        state.importTask.label = `${verb} ${ctx.title} · ${k + 1}/${picked.length} 话`;
         saveImportTask(); renderImportTask();
       } catch { failed++; }
     }
     progAlive = false;
     closeModal();
-    state.importTask = { active: false, done: picked.length - failed, total: picked.length, failed, label: '', comicId, finished: true };
+    state.importTask = { active: false, done: picked.length - failed, total: picked.length, failed, label: '', comicId, finished: true, ctx };
     saveImportTask(); renderImportTask();
-    toast(`导入完成：成功 ${picked.length - failed} 话${failed ? `，失败 ${failed} 话` : ''}`);
+    toast(`${verb === '重新导入' ? '重新导入' : '导入'}完成：成功 ${picked.length - failed} 话${failed ? `，失败 ${failed} 话` : ''}`);
+  }
+  async function srcImport() {
+    const sc = state.srcComic;
+    if (!sc) return;
+    const picked = (sc.chapters || []).filter((_, j) => state.srcChecked.has(j));
+    if (!picked.length) return toast('请先勾选章节', true);
+    await runSrcImportCycle({
+      sourceId: state.sourceId, sourceName: '', title: sc.title,
+      cover: sc.cover, comicUrl: sc.url,
+      picked: picked.map((ch) => ({ title: ch.title, url: ch.url })),
+    }, '', { verb: '正在导入' });
+  }
+  /** 任务栏「重新导入」：用任务保存的 ctx 续导，已入库章节自动跳过，只补失败/中断的 */
+  async function srcReimport() {
+    const ctx = state.importTask && state.importTask.ctx;
+    if (!ctx || !ctx.picked || !ctx.picked.length) {
+      toast('该任务没有可重新导入的章节信息，请到在线来源重新选择导入', true);
+      return;
+    }
+    if (state.importTask.active && !state.importTask.finished) {
+      toast('该任务还在导入中，请稍后再试', true);
+      return;
+    }
+    await runSrcImportCycle(ctx, state.importTask.comicId || '', { verb: '重新导入' });
   }
   /** 在线小说整本导入：走后端 /api/online/:sourceKey/import-book 抓取全文并自动分章入库 */
   async function srcImportBook(bookId) {
@@ -2554,6 +2582,7 @@
         state.importTask = { active: false, done: 0, total: 0, failed: 0, label: '', comicId: '', finished: false };
         saveImportTask(); renderImportTask();
       }
+      else if (a === 'itb-reimport') await srcReimport();
       else if (a === 'itb-close') {
         state.importTask = { active: false, done: 0, total: 0, failed: 0, label: '', comicId: '', finished: false };
         saveImportTask(); renderImportTask();

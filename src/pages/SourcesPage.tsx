@@ -8,6 +8,7 @@ import { useErrorToast, useToast } from '../components/Toasts';
 import { useSession } from '../lib/session';
 import { online as onlineApi, sources as sourcesApi, mediaUrl } from '../lib/api';
 import { importTaskStore } from '../lib/importTask';
+import { runImportCycle } from '../lib/importRunner';
 import { onlineShelfLocal } from '../lib/onlineShelfLocal';
 import { blockedTags, LOTTERY_SCOPE, allScope, normalizeTag } from '../lib/blockedTags';
 import type {
@@ -512,83 +513,27 @@ export default function SourcesPage() {
     const picked = chapters.filter((_, i) => detail.checked.has(i));
     if (!picked.length) return toast('请先勾选要导入的章节');
     setImporting({ done: 0, total: picked.length, failed: 0 });
-    const taskId = importTaskStore.start(`正在导入 ${detail.title} · 0/${picked.length} 话`, {
+    const ctx = {
       sourceId: detailSourceId, sourceName: detailSourceName, title: detail.title,
       cover: detail.cover, comicUrl: detail.bookId || detail.url,
       bookId: detail.bookId || detail.url, kind: detail.kind || 'comic',
       picked: picked.map((c) => ({ title: c.title, url: c.url })),
-    });
+    };
+    const taskId = importTaskStore.start(`正在导入 ${detail.title} · 0/${picked.length} 话`, ctx);
     importTaskStore.progress(taskId, { total: picked.length });
     activeImportTaskRef.current = taskId;
-    // 轮询后端图片级进度：显示「第 N 话 · 第 x/y 张」，不再长时间卡在 0/N
-    // 进度同时写入全局任务栏，返回/切到任何页面都继续可见。按 taskId 隔离，多任务互不串。
-    let progAlive = true;
-    let curChapter = 1;
-    (async () => {
-      let lastKey = '';
-      let lastChangeAt = Date.now();
-      let warned = false;
-      while (progAlive) {
-        try {
-          const pg = await sourcesApi.importProgress(taskId);
-          if (!pg.idle && pg.imageTotal) {
-            // 进度变化则刷新"最后变化时间"；同一帧停留 >45s 视为可能卡住，给出可感知提示。
-            const key = `${pg.chapterTitle}|${pg.imageDone}|${pg.imageTotal}`;
-            if (key !== lastKey) { lastKey = key; lastChangeAt = Date.now(); warned = false; }
-            const stalled = Date.now() - lastChangeAt > 45000;
-            const tail = stalled
-              ? (warned ? ' · 网络较慢，正在重试…' : ' · 正在重试…')
-              : (pg.failed ? ` · 失败 ${pg.failed} 张已跳过` : '');
-            if (stalled) warned = true;
-            const label = `第 ${curChapter}/${picked.length} 话 · ${pg.chapterTitle || ''} ${pg.imageDone}/${pg.imageTotal} 张${tail}`;
-            // 页面内联标签只反映最新任务，避免旧任务残留轮询覆盖新任务显示；全局任务栏仍各自独立更新。
-            if (activeImportTaskRef.current === taskId) setImportProgressLabel(label);
-            importTaskStore.progress(taskId, { label, done: curChapter - 1, total: picked.length });
-          }
-        } catch { /* 忽略轮询错误 */ }
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    })();
-    let comicId = '';
-    let failed = 0;
-    let done = 0;
-    for (const ch of picked) {
-      // 暂停：任务栏点「暂停」后，导入循环在每话开始前等待，点「继续」再往下走（只影响本任务）。
-      while (importTaskStore.isPaused(taskId)) {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      curChapter = done + 1;
-      try {
-        const r = await sourcesApi.importChapter({
-          comicId: comicId || undefined,
-          taskId,
-          sourceId: detailSourceId,
-          sourceName: detailSourceName,
-          title: detail.title,
-          cover: detail.cover,
-          comicUrl: detail.bookId || detail.url,
-          bookId: detail.bookId || detail.url,
-          chapterTitle: ch.title,
-          chapterUrl: ch.url,
-        });
-        if (!comicId) {
-          comicId = r.comicId;
-          setImportedComicId(r.comicId);
-        }
-        done++;
-      } catch (err) {
-        failed++;
-        if (failed === 1) errorToast(err, '导入失败');
-      }
-      setImporting({ done, total: picked.length, failed });
-      importTaskStore.progress(taskId, { done, total: picked.length, failed, label: `正在导入 ${detail.title} · ${done}/${picked.length} 话` });
-    }
-    progAlive = false;
+    const r = await runImportCycle(ctx, '', taskId, {
+      isActive: () => activeImportTaskRef.current === taskId,
+      onImageLabel: (label) => { if (activeImportTaskRef.current === taskId) setImportProgressLabel(label); },
+      onChapterProgress: (done, total, failed) => setImporting({ done, total, failed }),
+      onComicId: (id) => setImportedComicId(id),
+      onFirstError: (err) => errorToast(err, '导入失败'),
+    });
     if (activeImportTaskRef.current === taskId) setImportProgressLabel('');
     setImporting(null);
-    if (done) {
-      importTaskStore.finish(taskId, done, picked.length, failed, comicId);
-      toast(`导入完成：成功 ${done} 话${failed ? `，失败 ${failed} 话` : ''}`);
+    if (r.done) {
+      importTaskStore.finish(taskId, r.done, r.total, r.failed, r.comicId);
+      toast(`导入完成：成功 ${r.done} 话${r.failed ? `，失败 ${r.failed} 话` : ''}`);
     } else {
       importTaskStore.clear(taskId);
     }
