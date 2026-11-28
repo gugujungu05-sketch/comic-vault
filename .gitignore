@@ -19,3 +19,6 @@ __pycache__/
 scripts/api-push.py
 # Pages 官网（完整 SPA，从 dist 构建拷入；必须进仓库供 Pages 部署）
 !/dist-pages/**
+
+# 运行时服务 PID
+server.pid
