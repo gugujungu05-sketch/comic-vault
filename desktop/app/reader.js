@@ -467,7 +467,7 @@
         stage.innerHTML = `<article class="novel-article" style="font-size:${fontSize}px">` +
           novelSegs.map((seg, si) => {
             const t = cs[seg.idx]?.title || '正文';
-            return `<section class="novel-seg">${si === 0 ? `<h1>${esc(t)}</h1>` : `<h2 class="novel-seg-title">${esc(t)}</h2>`}` +
+            return `<section class="novel-seg" data-idx="${seg.idx}">${si === 0 ? `<h1>${esc(t)}</h1>` : `<h2 class="novel-seg-title">${esc(t)}</h2>`}` +
               novelBlocksHtml(seg.text) + `</section>`;
           }).join('') +
           (novelLoadingMore ? '<div class="r-webtoon-edge done">正在加载下一章…</div>' : '') +
@@ -521,7 +521,7 @@
           lastCi = item.ci;
         }
         if (itemWide(item)) {
-          rowsHtml += `<div class="r-wt-row" data-cols="1">` +
+          rowsHtml += `<div class="r-wt-row" data-cols="1" data-ci="${item.ci}">` +
             mediaHtml(item.p, 'full', srcFor(item.p, item.chapId), '', '跨页大图') + `</div>`;
           k += 1;
           continue;
@@ -529,7 +529,7 @@
         const row = [];
         while (k < imgs.length && row.length < scrollCols && !itemWide(imgs[k])) row.push(imgs[k++]);
         if (!row.length) row.push(imgs[k++]);
-        rowsHtml += `<div class="r-wt-row" data-cols="${row.length}">` +
+        rowsHtml += `<div class="r-wt-row" data-cols="${row.length}" data-ci="${row[0].ci}">` +
           row.map((it) => mediaHtml(it.p, it.half, srcFor(it.p, it.chapId), '', '')).join('') + `</div>`;
       }
       stage.innerHTML =
@@ -688,8 +688,22 @@
       index = Math.round(novelRatio * 1000);
       $('#slider').value = index;
       if (!novelContinuous) $('#pageInfo').textContent = `${Math.round(novelRatio * 100)}%`;
-      // 小说连续阅读：滚到底部自动续下一章
-      if (novelContinuous && novelRatio > 0.985) loadNovelMore();
+      // 小说连续阅读：按视口顶部所在段反推当前章节，更新 chapterId 让书架记录滑动到的那一话
+      if (novelContinuous && novelSegs.length) {
+        const stageTop = st.getBoundingClientRect().top;
+        const anchorY = stageTop + st.clientHeight * 0.25;
+        let segIdx = novelSegs[0].idx;
+        st.querySelectorAll('.novel-seg[data-idx]').forEach((seg) => {
+          if (seg.getBoundingClientRect().top <= anchorY) segIdx = Number(seg.dataset.idx);
+        });
+        const activeCh = (comic.chapters || [])[segIdx];
+        if (activeCh && activeCh.id !== chapterId) {
+          chapterId = activeCh.id;
+          const sel = $('#chapterSelect');
+          if (sel) sel.value = chapterId;
+        }
+        if (novelRatio > 0.985) loadNovelMore();
+      }
       reportProgress();
       return;
     }
@@ -698,7 +712,22 @@
     const chained = linkChapters && cs.length > 1;
     const ratio = st.scrollTop / Math.max(1, st.scrollHeight - st.clientHeight);
     if (chained) {
-      // 链式连续：滚到底追加下一话、滚到顶追加上一话，全程不跳变
+      // 链式连续：滚到底追加下一话、滚到顶追加上一话，全程不跳变。
+      // 关键：滑动跨章时 chapterId 不会变，这里按视口顶部所在行反推当前章节并上报进度，
+      // 否则书架只记录最初进入的那一话。
+      const stageTop = st.getBoundingClientRect().top;
+      const anchorY = stageTop + Math.min(80, st.clientHeight * 0.15);
+      let ci = chainStart;
+      st.querySelectorAll('.r-wt-row[data-ci]').forEach((row) => {
+        if (row.getBoundingClientRect().top <= anchorY) ci = Number(row.dataset.ci);
+      });
+      const activeCh = cs[ci];
+      if (activeCh && activeCh.id !== chapterId) {
+        chapterId = activeCh.id;
+        const sel = $('#chapterSelect');
+        if (sel) sel.value = chapterId;
+        reportProgress();
+      }
       if (ratio >= 0.985 && chainEnd < cs.length - 1) {
         chainEnd += 1; buildChainImgs(); draw();
         $('#pageInfo').textContent = `连续 · ${chainStart + 1}-${chainEnd + 1} 话`;
