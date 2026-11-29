@@ -219,6 +219,37 @@ function loadDbSafe() {
   catch { return null; }
 }
 
+/* 后台预热中文译名：榜单/搜索结果里未翻译的 AniList 条目，自动批量送 GLM 翻译并落盘缓存。
+ * 这样即使用户前端缓存了旧版本（不会主动调 /localize），只要重新拉了榜单数据，
+ * 服务端就会把中文备好，前端一 rebuild 就是中文标题+中文简介。
+ * 纯后台、去重、限流，绝不阻塞接口响应。 */
+const warmInFlight = new Set();
+function warmTranslateBackground(items) {
+  try {
+    const pending = (items || []).filter((m) => {
+      if (!m || !String(m.id || '').startsWith('anilist:')) return false;
+      if (getI18n(m.id) || warmInFlight.has(m.id)) return false;
+      const hasZh = /[\u4e00-\u9fff]/.test(String(m.title || '')) && !/[\u3040-\u30ff]/.test(String(m.title || ''));
+      // 已是中文标题且简介也中文的无需翻译
+      if (hasZh && /[\u4e00-\u9fff]/.test(String(m.description || ''))) return false;
+      return true;
+    }).slice(0, 12);
+    if (!pending.length) return;
+    pending.forEach((m) => warmInFlight.add(m.id));
+    setImmediate(async () => {
+      try {
+        const map = await glmTranslateBatch(pending.map((m) => ({
+          id: m.id, title: m.title || '', desc: m.description || '', tags: m.tagsOriginal || m.tags || [],
+        })));
+        for (const [id, zh] of Object.entries(map)) {
+          if (zh && (zh.title || zh.desc)) putI18n(id, zh);
+        }
+      } catch { /* 预热失败不影响功能，下次再试 */ }
+      finally { pending.forEach((m) => warmInFlight.delete(m.id)); }
+    });
+  } catch { /* 忽略 */ }
+}
+
 /* 详情「杂项字段」中文化：角色名 / 制作人员 / 制作公司 / 榜单语境 / 相关作品标题 / 分集标题。
    这些字段 AniList 返回英文或罗马音（Frieren / MADHOUSE / highest rated all time），
    标题简介翻译函数 glmTranslate 不覆盖它们，用户看到「角色介绍什么都还是英文」。
@@ -1650,6 +1681,8 @@ export function registerUniversalSearch(app) {
         while (zi < zhSrc.length) merged.push(zhSrc[zi++]);
         results = merged;
       }
+      // 后台预热未翻译条目的中文（不阻塞响应）
+      warmTranslateBackground(results.map((m) => m?.__normalized || m));
       res.json({
         results,
         page,
@@ -1904,6 +1937,8 @@ export function registerUniversalSearch(app) {
         }
         return { key: lst.key, label: lst.label, results: out.slice(0, 14) };
       }));
+      // 后台预热未翻译条目的中文译名（不阻塞本次响应，缓存后前端即中文）
+      warmTranslateBackground(sections.flatMap((s) => s.results || []));
       res.json({ sections, results: sections[0]?.results || [], source: hasNovel ? 'AniList + 豆瓣读书 + 豆瓣电影 多源聚合' : 'AniList 多品类多榜单聚合', mixed: cat === 'all' });
     } catch (err) {
       res.status(502).json({ error: err?.message || '获取排行失败' });
