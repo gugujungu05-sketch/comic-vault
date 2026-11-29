@@ -701,6 +701,7 @@
           chapterId = activeCh.id;
           const sel = $('#chapterSelect');
           if (sel) sel.value = chapterId;
+          reportProgress(true); // 切章立即上报，避免 4 秒节流漏掉当前话
         }
         if (novelRatio > 0.985) loadNovelMore();
       }
@@ -726,7 +727,7 @@
         chapterId = activeCh.id;
         const sel = $('#chapterSelect');
         if (sel) sel.value = chapterId;
-        reportProgress();
+        reportProgress(true); // 切章立即上报，避免 4 秒节流漏掉当前话
       }
       if (ratio >= 0.985 && chainEnd < cs.length - 1) {
         chainEnd += 1; buildChainImgs(); draw();
