@@ -25,7 +25,7 @@ const UA_DEFAULT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
    因此采用两层策略：① 常见标签/枚举用本地映射即时中文化；② 标题/简介用 GLM 文本翻译后落盘缓存，
    只翻一次（详情打开时按需），后续命中缓存不再消耗 token。参考 VeneraX「识别/翻译解耦 + 预翻译缓存」思路。 */
 
-const I18N_FILE = path.join(DATA_DIR, 'unisearch-i18n.json');
+const I18N_FILE = path.join(DATA_DIR, 'unisearch-i18n-v2.json');
 let i18nCache = null;
 function loadI18n() {
   if (i18nCache) return i18nCache;
@@ -353,6 +353,71 @@ const KANA_OR_HANGUL = /[\u3040-\u30ff\uac00-\ud7af]/;
 function isChineseNative(s) {
   const str = String(s || '');
   return /[\u4e00-\u9fff\uf900-\ufaff]/.test(str) && !KANA_OR_HANGUL.test(str);
+}
+
+/* 本地中文译名词典（罗马音/英文/片假名 → 中文）。
+   云端环境运行时无法落盘，GLM 后台翻译写不进缓存，导致角色/相关作品一直是英文。
+   这里内置热门作品的角色/作品/声优通用译名，零延迟、零成本、无错位、云端立即可用；
+   冷门条目仍走 AniList native（汉字）或 GLM 后台兜底（本地环境能落盘）。 */
+const NAME_ZH = {
+  // 电锯人
+  'Denji':'电次','デンジ':'电次','Reze':'蕾塞','レゼ':'蕾塞','Makima':'玛奇玛','マキマ':'玛奇玛',
+  'Power':'帕瓦','パワー':'帕瓦','Beam':'比姆','ビーム':'比姆','Aki Hayakawa':'早川秋','早川アキ':'早川秋',
+  'Kobeni Higashiyama':'东山小红','Himeno':'姬野','Angel Devil':'天使恶魔','天使の悪魔':'天使恶魔',
+  'Pochita':'波奇塔','Kishibe':'岸边','Yoshida':'吉田','Fami':'法米','Yoru':'夜','Bouryoku no Majin':'暴力魔人','Nyaako':'喵子','Fairouz Ai':'菲鲁兹·蓝','IRIS OUT':'IRIS OUT',
+  'Chainsaw Man':'电锯人','Chainsaw Man: Reze-hen':'电锯人 蕾塞篇','Chainsaw Man: Shikaku-hen':'电锯人 剧场版',
+  'Tomori Kusunoki':'楠木灯','户谷菊之介':'户谷菊之介','Kikunosuke Toya':'户谷菊之介',
+  // 常见制作公司 / 原作者
+  'MAPPA':'MAPPA','Tatsuki Fujimoto':'藤本树','ufotable':'ufotable','Kyoto Animation':'京都动画',
+  'MADHOUSE':'Madhouse','A-1 Pictures':'A-1 Pictures','Wit Studio':'WIT STUDIO','Bones':'BONES',
+  'Shaft':'SHAFT','Studio Ghibli':'吉卜力工作室','Toei Animation':'东映动画','Pierrot':'小丑社',
+  // 葬送的芙莉莲
+  'Frieren':'芙莉莲','Himmel':'辛美尔','Fern':'菲伦','Stark':'修塔尔克','Sein':'塞因',
+  'Sousou no Frieren':'葬送的芙莉莲',
+  // 你的名字 / 新海诚
+  'Kimi no Na wa.':'你的名字。','Kimi no Na wa':'你的名字。','Tenki no Ko':'天气之子','Suzume':'铃芽之旅',
+  'Mitsuha Miyamizu':'宫水三叶','Taki Tachibana':'立花泷','Tsukasa Fujii':'藤井司','Yotsuha Miyamizu':'宫水四叶',
+  'Mone Kamishiraishi':'上白石萌音','Ryuunosuke Kamiki':'神木隆之介',
+  // 咒术回战
+  'Yuji Itadori':'虎杖悠仁','Gojo Satoru':'五条悟','Megumi Fushiguro':'伏黑惠','Nobara Kugisaki':'钉崎野蔷薇',
+  'Sukuna':'宿傩','Aoi Todo':'东堂葵','Jujutsu Kaisen':'咒术回战',
+  // 鬼灭之刃
+  'Tanjiro Kamado':'灶门炭治郎','Nezuko Kamado':'灶门祢豆子','Zenitsu Agatsuma':'我妻善逸',
+  'Inosuke Hashibira':'嘴平伊之助','Giyu Tomioka':'富冈义勇','Kimetsu no Yaiba':'鬼灭之刃',
+  // 进击的巨人
+  'Eren Jaeger':'艾伦·耶格尔','Mikasa Ackerman':'三笠·阿克曼','Armin Arlert':'阿尔敏',
+  'Levi Ackerman':'利威尔·阿克曼','Shingeki no Kyojin':'进击的巨人',
+  // 海贼王 / 火影 / 死神 / 银魂
+  'Monkey D. Luffy':'蒙奇·D·路飞','Roronoa Zoro':'罗罗诺亚·索隆','Nami':'娜美','ONE PIECE':'海贼王',
+  'Naruto Uzumaki':'漩涡鸣人','Sasuke Uchiha':'宇智波佐助','NARUTO':'火影忍者','BORUTO':'博人传',
+  'Ichigo Kurosaki':'黑崎一护','BLEACH':'死神','Gintoki Sakata':'坂田银时','Shinpachi Shimura':'志村新八',
+  'Kagura':'神乐','Shinsuke Takasugi':'高杉晋助','Gintama':'银魂',
+  // 欢迎来到实力至上主义教室
+  'Kiyotaka Ayanokoji':'绫小路清隆','Suzune Horikita':'堀北铃音','Kei Karuizawa':'轻井泽惠',
+  'Arisu Sakayanagi':'坂柳有栖','Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e':'欢迎来到实力至上主义的教室',
+  // 辉夜 / 春物 / 实教等常见
+  'Kaguya Shinomiya':'四宫辉夜','Miyuki Shirogane':'白银御行','Kaguya-sama':'辉夜大小姐想让我告白',
+  'Houtarou Oreki':'折木奉太郎','Eru Chitanda':'千反田爱瑠','OreGairu':'我的青春恋爱物语果然有问题',
+  // 榜单语境
+  'highest rated all time':'史上评分最高','most popular all time':'史上最热门',
+  'highest rated':'评分最高','most popular':'最热门','top rated':'评分最高',
+  'favorite':'最受欢迎','trending':'正在热播',
+};
+function zhName(s) {
+  const key = String(s || '').trim();
+  return NAME_ZH[key] || '';
+}
+/* 统一的「中文名 + 原文」挑选：
+   ① native 是纯汉字 → 直接用（最权威）；② 查本地词典；③ 都不中 → 用罗马音原文(original)，
+   留待 GLM 后台兜底翻译。返回 { display, original }，original 供「查看原文」及 applyMetaZh 匹配。 */
+function pickName(full, native) {
+  const romaji = String(full || '').trim();
+  const nat = String(native || '').trim();
+  if (isChineseNative(nat)) return { display: nat, original: romaji || nat };
+  const dict = zhName(romaji) || zhName(nat);
+  if (dict) return { display: dict, original: romaji || nat };
+  const display = romaji || nat;
+  return { display, original: display };
 }
 
 /* 分类：把 AniList 的 format 归到更好理解的品类，供前端筛选 */
@@ -1409,7 +1474,12 @@ function normalizeMedia(m) {
   const rawTags = (m.genres || []).concat((m.tags || []).filter((t) => !t.isMediaSpoiler).map((t) => t.name));
   const tags = [...new Set(rawTags)].slice(0, 24);
   const studios = ((m.studios?.nodes) || []).map((s) => ({ name: s.name, siteUrl: s.siteUrl || '' }));
-  const rankings = (m.rankings || []).slice(0, 6).map((r) => ({ rank: r.rank, context: r.context, year: r.year || null }));
+  const rankings = (m.rankings || []).slice(0, 6).map((r) => ({
+    rank: r.rank,
+    context: zhName(r.context) || r.context,   // 榜单语境本地中文（highest rated→评分最高）
+    contextOriginal: zhName(r.context) ? r.context : undefined,
+    year: r.year || null,
+  }));
   const id = `anilist:${m.id}`;
   const cached = getI18n(id);                         // GLM 翻译缓存（标题/简介）
   const zhFromAlias = pickChineseTitle(title, synonyms);
@@ -1941,51 +2011,44 @@ export function registerUniversalSearch(app) {
       if (item.category === 'novel') item.subCategory = 'lightnovel';
       item.relations = ((media.relations?.edges || []).map((e) => {
         const t = e.node?.title || {};
-        // 中文优先：native 是纯汉字名（如繁中作品）直接用；含假名（「君の名は。」）则用
-        // romaji 作原文交给 GLM 翻成「你的名字。」，避免把日文假名当成中文展示。
-        const native = t.native || '';
-        const zhNative = isChineseNative(native);
-        const original = t.romaji || t.english || (zhNative ? '' : native);
+        const p = pickName(t.romaji || t.english, t.native);
         return {
           relation: e.relationType,
           id: `anilist:${e.node?.id}`,
-          title: zhNative ? native : original,
-          titleOriginal: zhNative ? '' : original,
+          title: p.display,
+          titleOriginal: p.display !== p.original ? p.original : '',
           cover: e.node?.coverImage?.large || '',
           format: e.node?.format || '',
           kind: String(e.node?.type || '').toLowerCase(),
           sourceUrl: e.node?.siteUrl || '',
         };
       }));
-      // 角色：AniList 的 native 多为日文汉字，与中文通用译名高度一致（宫水三叶/立花泷），
-      // 直接作为中文名展示，比 GLM 音译更准；full（罗马音）作原文。附日文声优（native 即汉字名）。
+      // 角色/声优/制作：native 纯汉字直接用；片假名/罗马音查本地词典（如 Denji→电次）；
+      // 都没有则保留原文，交 GLM 后台兜底（本地环境能落盘）。附日文声优。
       item.characters = (media.characters?.edges || []).map((e) => {
         const c = e.node || {};
-        const native = c.name?.native || '';
-        const zhNative = isChineseNative(native);
+        const p = pickName(c.name?.full, c.name?.native);
         const vas = (e.voiceActors || []).map((v) => {
-          const vn = v.name?.native || '';
-          const vzh = isChineseNative(vn);
+          const vp = pickName(v.name?.full, v.name?.native);
           return {
-            name: vzh ? vn : (v.name?.full || ''),
-            nameOriginal: vzh ? '' : (v.name?.full || ''),
+            name: vp.display,
+            nameOriginal: vp.display !== vp.original ? vp.original : '',
             image: v.image?.large || '',
           };
         });
         return {
-          name: zhNative ? native : (c.name?.full || ''),
-          nameOriginal: zhNative ? '' : (c.name?.full || ''),
-          nativeName: native,
+          name: p.display,
+          nameOriginal: p.display !== p.original ? p.original : '',
+          nativeName: c.name?.native || '',
           image: c.image?.large || '', sourceUrl: c.siteUrl || '',
           voiceActors: vas,
         };
       });
       item.staff = (media.staff?.nodes || []).map((s) => {
-        const native = s.name?.native || '';
-        const zhNative = isChineseNative(native);
+        const p = pickName(s.name?.full, s.name?.native);
         return {
-          name: zhNative ? native : (s.name?.full || ''),
-          nameOriginal: zhNative ? '' : (s.name?.full || ''),
+          name: p.display,
+          nameOriginal: p.display !== p.original ? p.original : '',
           image: s.image?.large || '', sourceUrl: s.siteUrl || '',
         };
       });
@@ -2015,31 +2078,34 @@ export function registerUniversalSearch(app) {
       const metaMap = cachedI18n?.metaMap;
       if (metaMap) applyMetaZh(item, metaMap);
       else {
-        item.metaPending = true;
-        // 优先级：角色名 / 制作人员 / 制作公司 / 榜单语境 / 相关作品 / 分集标题。
-        // 只保留拉丁字母或假名的条目（已是中文的无需翻译，如 B 站来源）。
+        // 只把「展示名仍是外文」的条目送 GLM：词典/native 已中文化的不再触发翻译。
+        // 这样热门作品（本地词典覆盖）无需 GLM、无 metaPending，云端不会因无法落盘而卡在英文。
+        const isCjk = (s) => /[\u4e00-\u9fff\uf900-\ufaff]/.test(String(s || ''));
         const needZh = (s) => !!s && /[\u3040-\u30ff\u0400-\u04ffA-Za-z]/.test(s);
+        const pendingOf = (display, original) => (display && !isCjk(display) && needZh(display)) ? (original || display) : null;
         const rawStrings = [
-          // 角色/声优/制作/相关的罗马音原文放 xxxOriginal，才是需要 GLM 翻译的；native 汉字名已直接用
-          ...(item.characters || []).map((c) => c.nameOriginal),
-          ...(item.characters || []).flatMap((c) => (c.voiceActors || []).map((v) => v.nameOriginal)),
-          ...(item.relations || []).map((r) => r.titleOriginal),
-          ...(item.studios || []).map((s) => s.name),
-          ...(item.rankings || []).map((r) => r.context).filter(Boolean),
-          ...(item.staff || []).map((s) => s.nameOriginal),
-          ...(item.streamingEpisodes || []).slice(0, 12).map((e) => e.title),
-        ].filter(needZh);
+          ...(item.characters || []).map((c) => pendingOf(c.name, c.nameOriginal)),
+          ...(item.characters || []).flatMap((c) => (c.voiceActors || []).map((v) => pendingOf(v.name, v.nameOriginal))),
+          ...(item.relations || []).map((r) => pendingOf(r.title, r.titleOriginal)),
+          // studios / rankings 已在本地词典处理或本就是通用公司名，不走 GLM（避免无意义的 80s 等待）
+          // rankings 已在 normalizeMedia 用本地词典翻译
+          ...(item.staff || []).map((s) => pendingOf(s.name, s.nameOriginal)),
+          // 分集标题多为英文站点追番标题，翻译收益低且 GLM 云端无法落盘，不再触发后台翻译
+        ].filter(Boolean);
         const uniq = [...new Set(rawStrings)].slice(0, 24);
-        if (uniq.length && !metaInFlight.has(id)) {
-          metaInFlight.add(id);
-          glmTranslateMeta(uniq).then(async (map) => {
-            // 大批量偶发超时返回空：降级只翻角色名（最重要），保证至少角色是中文。
-            if (!Object.keys(map).length && (item.characters || []).length) {
-              const names = [...new Set((item.characters || []).map((c) => c.nameOriginal).filter(needZh))].slice(0, 12);
-              if (names.length) map = await glmTranslateMeta(names);
-            }
-            if (Object.keys(map).length) putI18n(id, { metaMap: map });
-          }).catch(() => {}).finally(() => metaInFlight.delete(id));
+        if (uniq.length) {
+          item.metaPending = true;  // 仅当确有外文条目需翻译时才标记
+          if (!metaInFlight.has(id)) {
+            metaInFlight.add(id);
+            glmTranslateMeta(uniq).then(async (map) => {
+              // 大批量偶发超时返回空：降级只翻角色名（最重要），保证至少角色是中文。
+              if (!Object.keys(map).length && (item.characters || []).length) {
+                const names = [...new Set((item.characters || []).map((c) => pendingOf(c.name, c.nameOriginal)).filter(Boolean))].slice(0, 12);
+                if (names.length) map = await glmTranslateMeta(names);
+              }
+              if (Object.keys(map).length) putI18n(id, { metaMap: map });
+            }).catch(() => {}).finally(() => metaInFlight.delete(id));
+          }
         }
       }
       res.json(item);
