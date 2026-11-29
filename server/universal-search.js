@@ -734,6 +734,7 @@ function normalizeItunes(x, category) {
     popularity: x.trackCount || 0, favourites: 0,
     episodes: null, chapters: null, volumes: null, duration: null,
     country: x.country || 'us',
+    countryZh: x.country === 'cn' ? '中国' : x.country === 'jp' ? '日本' : '美国',
     origin: '', licensed: true, studios: [], rankings: [],
     tags: [x.primaryGenreName, x.genreName].filter(Boolean),
     links: url ? [{ site: category === 'game' ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
@@ -1040,7 +1041,7 @@ async function doubanMovieTrending(kind = 'movie', sort = 'recommend', limit = 1
 }
 
 /** iTunes RSS 榜单条目 → 统一结构（游戏 / 音乐，无关键词浏览用） */
-function normalizeItunesRss(entry, category) {
+function normalizeItunesRss(entry, category, opts = {}) {
   if (!entry) return null;
   const label = (o) => String(o?.label || '');
   const title = label(entry['im:name']);
@@ -1050,13 +1051,21 @@ function normalizeItunesRss(entry, category) {
   const url = label(entry.link?.attributes?.href);
   const rssId = label(entry.id?.attributes?.['im:id']);
   const isGame = category === 'game';
+  const country = opts.country || 'us';
+  const countryZh = country === 'cn' ? '中国' : '美国';
+  const chartName = isGame
+    ? ({ topfreeapplications: 'App Store 免费榜', topgrossingapplications: 'App Store 畅销榜', toppaidapplications: 'App Store 付费榜', newapplications: 'App Store 新游榜' }[opts.chart] || 'App Store 游戏榜')
+    : 'Apple Music 专辑榜';
+  // 中文标题即主标题（中国区 App Store 榜单本身是中文），无需再翻译
+  const zhTitle = /[\u4e00-\u9fff]/.test(title) ? title : '';
   return {
     id: `itunes:${isGame ? 'app' : 'album'}:${rssId || Math.random().toString(36).slice(2)}`,
     source: 'Apple', sourceUrl: url,
-    title, titles: { native: title, romaji: '', english: title, chinese: '' },
-    nativeTitle: title, englishTitle: title, chineseTitle: '', synonyms: [],
+    title, titles: { native: title, romaji: '', english: title, chinese: zhTitle },
+    nativeTitle: title, englishTitle: title, chineseTitle: zhTitle, synonyms: [],
+    translated: !!zhTitle,
     cover, banner: '', color: '',
-    description: label(entry.summary), descriptionOriginal: undefined, translated: false,
+    description: label(entry.summary), descriptionOriginal: undefined,
     kind: category, category, subCategory: isGame ? 'app' : 'album',
     format: isGame ? 'GAME' : 'MUSIC', formatZh: isGame ? 'App Store 游戏' : '专辑 / 音乐',
     status: '', statusZh: '',
@@ -1064,27 +1073,28 @@ function normalizeItunesRss(entry, category) {
     score: null, meanScore: null,
     popularity: Number(label(entry['im:itemCount'])?.replace(/,/g, '')) || 0, favourites: 0,
     episodes: null, chapters: null, volumes: null, duration: null,
-    country: 'us', countryZh: '美国', origin: '', originZh: '',
+    country, countryZh, origin: '', originZh: '',
     licensed: true, studios: isGame ? [{ name: label(entry['im:artist']), siteUrl: '' }] : [],
-    rankings: [{ name: isGame ? 'App Store 免费榜' : 'Apple Music 专辑榜', rank: 0 }],
+    rankings: [{ name: chartName, rank: 0 }],
     tags: [label(entry.category?.attributes?.label)].filter(Boolean), tagsOriginal: [],
     links: url ? [{ site: isGame ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
     streamingEpisodes: [], relations: [],
   };
 }
 
-/** iTunes RSS 榜单：game=免费 App 榜(6014 游戏) / music=专辑榜 */
-async function itunesRssTrending(category, limit = 14) {
-  const url = category === 'game'
-    ? `https://itunes.apple.com/us/rss/topfreeapplications/limit=${limit}/genre=6014/json`
-    : `https://itunes.apple.com/us/rss/topalbums/limit=${limit}/json`;
+/** iTunes RSS 榜单：game=App Store 中国区榜单(6014 游戏) / music=专辑榜；chart 可指定免费/畅销/付费/新游 */
+async function itunesRssTrending(category, limit = 14, opts = {}) {
+  const country = opts.country || 'cn';
+  const chart = category === 'game' ? (opts.chart || 'topfreeapplications') : 'topalbums';
+  const genre = category === 'game' ? 'genre=6014/' : '';
+  const url = `https://itunes.apple.com/${country}/rss/${chart}/limit=${limit}/${genre}json`;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 12000);
   try {
     const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT }, signal: ac.signal });
     if (!r.ok) return [];
     const j = await r.json();
-    return ((j?.feed?.entry) || []).map((x) => normalizeItunesRss(x, category)).filter(Boolean).slice(0, limit);
+    return ((j?.feed?.entry) || []).map((x) => normalizeItunesRss(x, category, { chart, country })).filter(Boolean).slice(0, limit);
   } catch { return []; } finally { clearTimeout(timer); }
 }
 
@@ -1496,15 +1506,29 @@ export function registerUniversalSearch(app) {
          不再把 game/music 当 anime 处理。 */
       if (cat === 'game' || cat === 'music') {
         const media = cat === 'game' ? 'software' : 'music';
-        const rows = q ? await itunesSearch(q, media, 'us', 24).catch(() => []) : [];
-        let results = rows.map((x) => normalizeItunes(x, cat)).filter(Boolean);
-        if (!results.length) results = await itunesRssTrending(cat, 24);
+        // 中国区优先（中文名/国产游戏召回好），美国区补充（英文名游戏），去重合并
+        const [cnRows, usRows] = await Promise.all([
+          q ? itunesSearch(q, media, 'cn', 24).catch(() => []) : Promise.resolve([]),
+          q ? itunesSearch(q, media, 'us', 24).catch(() => []) : Promise.resolve([]),
+        ]);
+        const seen = new Set();
+        const rows = [...cnRows.map((x) => ({ ...x, _country: 'cn' })), ...usRows.map((x) => ({ ...x, _country: 'us' }))].filter((x) => {
+          const k = x.trackId || x.collectionId || x.trackName;
+          if (!k || seen.has(k)) return false;
+          seen.add(k); return true;
+        });
+        let results = rows.map((x) => {
+          const m = normalizeItunes(x, cat);
+          if (m) { m.country = x._country || x.country || 'us'; m.countryZh = m.country === 'cn' ? '中国' : '美国'; }
+          return m;
+        }).filter(Boolean);
+        if (!results.length) results = await itunesRssTrending(cat, 24, { country: 'cn' });
         // 本地关键词过滤（iTunes 对部分中文词召回差）：标题/标签含查询词才保留
         if (q && results.length && !rows.length) {
           const kws = q.toLowerCase().split(/\s+/).filter(Boolean);
           results = results.filter((it) => kws.some((k) => `${it.title} ${(it.tags || []).join(' ')}`.toLowerCase().includes(k)));
         }
-        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: 'Apple iTunes' });
+        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: 'App Store 中国区 + 美国区（正版）' });
       }
 
       /* 影视品类：豆瓣电影/电视剧（真人影视，中文/日文/英文命中好）+ AniList 剧场版（动画电影）补充。
@@ -1866,13 +1890,22 @@ export function registerUniversalSearch(app) {
         : cat === 'movie' ? [{ type: 'ANIME', format: 'MOVIE', n: 6, label: '剧场版' }]
         : []; // game / music 走 iTunes RSS，不查 AniList
 
-      // game / music 榜单：整段榜单用同一批 iTunes 真实数据（4 个榜单共用，标签不同）
+      // game / music 榜单：4 个榜单各用不同真实榜单（免费/畅销/付费/新游），不再同一批数据重复
       if (cat === 'game' || cat === 'music') {
-        const rows = await itunesRssTrending(cat, 14);
-        const sections = lists.map((lst) => ({
-          key: lst.key, label: lst.label, results: rows.slice(0, 14),
-        }));
-        return res.json({ sections, results: sections[0]?.results || [], source: 'Apple iTunes 正版榜单', mixed: false });
+        const chartByKey = cat === 'game'
+          ? { trending: 'topfreeapplications', popular: 'topgrossingapplications', top: 'toppaidapplications', new: 'topfreeapplications' }
+          : { trending: 'topalbums', popular: 'topalbums', top: 'topalbums', new: 'topalbums' };
+        const fetched = await Promise.all(lists.map((lst) =>
+          itunesRssTrending(cat, lst.key === 'new' && cat === 'game' ? 34 : 14,
+            { chart: chartByKey[lst.key], country: 'cn' }).catch(() => [])));
+        const sections = lists.map((lst, i) => {
+          // "最新作品"用免费榜靠后的一段（14-27名），与其他榜单错开，避免重复
+          let rows = fetched[i] || [];
+          if (lst.key === 'new' && cat === 'game') rows = rows.slice(14, 28);
+          rows = rows.map((it, idx) => ({ ...it, rankings: [{ name: it.rankings?.[0]?.name || 'App Store 游戏榜', rank: idx + 1 }] }));
+          return { key: lst.key, label: lst.label, results: rows };
+        });
+        return res.json({ sections, results: sections[0]?.results || [], source: 'App Store 中国区正版榜单', mixed: false });
       }
       // 影视榜单：豆瓣真人电影/剧集 + AniList 动画剧场版，交错混合（不再清一色动画）
       if (cat === 'movie') {
