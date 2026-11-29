@@ -333,4 +333,15 @@ function showUpdateBanner() {
     try { sessionStorage.setItem(KEY, '1'); } catch { /* 忽略 */ }
   });
   (document.body || document.documentElement).appendChild(bar);
+
+  // 关键：新版本已装好但未接管时，旧页面会一直停留在旧界面。
+  // 8 秒后自动清缓存强制刷新一次（不依赖用户点横幅），用 localStorage 标记防止死循环。
+  const AUTO_KEY = 'cv-auto-updated-at';
+  let already = 0;
+  try { already = Number(localStorage.getItem(AUTO_KEY) || 0); } catch { /* 忽略 */ }
+  const now = Date.now();
+  if (now - already > 60_000) {
+    try { localStorage.setItem(AUTO_KEY, String(now)); } catch { /* 忽略 */ }
+    setTimeout(apply, 8000);
+  }
 }
