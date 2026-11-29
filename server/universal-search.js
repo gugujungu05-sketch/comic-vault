@@ -1864,14 +1864,24 @@ export function registerUniversalSearch(app) {
          此前遗漏该分支，影视条目点开详情直接 400「无效的条目 ID」。 */
       if (id.startsWith('douban-movie:')) {
         const mid = id.slice('douban-movie:'.length);
+        // 前端把列表项作为 hint 传来：云端环境抓豆瓣详情页常失败，用 hint 兜底，
+        // 避免把列表里已有的正确标题/封面/评分覆盖成「豆瓣电影」占位符。
+        let hint = {};
+        try { hint = JSON.parse(String(req.query.hint || '{}')); } catch { /* 忽略 */ }
         try {
           const d = await doubanMovieDetail(mid);
-          const base = normalizeDoubanMovie({ id: mid, title: d.title || '豆瓣电影', url: `https://movie.douban.com/subject/${mid}/` }, '豆瓣电影');
+          const title = d.title || hint.title || '豆瓣电影';
+          const base = normalizeDoubanMovie({
+            id: mid, title,
+            url: `https://movie.douban.com/subject/${mid}/`,
+            cover: hint.cover || '',
+          }, '豆瓣电影');
           if (!base) return res.status(404).json({ error: '未找到该影视' });
-          if (d.title) { base.title = d.title; base.titles.native = d.title; base.titles.chinese = d.title; base.chineseTitle = d.title; }
+          base.title = title; base.titles.native = title; base.titles.chinese = title; base.chineseTitle = title;
           if (d.description) base.description = d.description;
-          if (d.score != null) { base.score = d.score; base.meanScore = d.score; }
-          if (d.year) base.year = d.year;
+          const score = d.score != null ? d.score : (hint.score != null ? Number(hint.score) : null);
+          if (score != null) { base.score = score; base.meanScore = score; }
+          if (d.year || hint.year) base.year = d.year || hint.year;
           return res.json(base);
         } catch (err) { return res.status(502).json({ error: err?.message || '获取影视详情失败' }); }
       }

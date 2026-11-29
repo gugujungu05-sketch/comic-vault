@@ -1157,8 +1157,13 @@ export const unisearch = {
       category?: string; error?: string;
     }>(`/api/unisearch/search?${p.toString()}`);
   },
-  detail: (id: string) =>
-    request<UniversalMedia>(`/api/unisearch/detail?id=${encodeURIComponent(id)}`),
+  detail: (id: string, hint?: { title?: string; cover?: string; score?: number | null; year?: number | null }) => {
+    const p = new URLSearchParams();
+    p.set('id', id);
+    // 列表项兜底：影视/游戏等来源详情页抓取失败时，用列表已有数据避免占位符覆盖
+    if (hint) p.set('hint', JSON.stringify(hint));
+    return request<UniversalMedia>(`/api/unisearch/detail?${p.toString()}`);
+  },
   /** 批量中文本地化：未缓存条目用 GLM 翻译标题/简介/标签后落盘 */
   localize: (items: { id: string; title: string; desc: string; tags: string[] }[]) =>
     request<{ localized: Record<string, { title: string; desc: string; tags: string[] }>; source: string }>(

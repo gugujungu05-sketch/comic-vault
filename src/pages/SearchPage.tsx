@@ -316,34 +316,41 @@ export function SearchPage() {
     detailPollStep.current = [];
     setDetailLoading(true);
     setDetail(m);
+    // 列表项作兜底：详情接口失败或返回占位符时，至少保留列表已有的正确标题/封面/评分
+    const hint = { title: m.title, cover: m.cover, score: m.score, year: m.year };
     try {
-      if (/^anilist:/.test(m.id)) {
-        const d = await unisearch.detail(m.id);
-        setDetail(d);
-        // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
-        // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空，
-        // 导致用户一直看到英文。改为多次递增轮询（6/16/30/48/70 秒），
-        // 直到 metaPending 消失（译文已落盘）才停止；下次打开直接命中缓存。
-        if (d.metaPending) {
-          const poll = async () => {
-            try {
-              const fresh = await unisearch.detail(m.id);
-              setDetail((cur) => (cur && cur.id === m.id ? fresh : cur));
-              // 拿到译文后停止；仍在翻译则安排下一次重取
-              if (fresh.metaPending) {
-                const nextDelay = detailPollStep.current[0];
-                if (nextDelay) {
-                  detailPollStep.current.shift();
-                  const t = window.setTimeout(poll, nextDelay);
-                  detailRefreshRef.current.push(t);
-                }
+      const d = await unisearch.detail(m.id, hint);
+      // 详情字段合并到列表项上：接口返回空/占位符字段不覆盖列表已有数据
+      const merged: UniversalMedia = {
+        ...m, ...d,
+        title: d.title && d.title !== '豆瓣电影' && d.title !== '豆瓣图书' ? d.title : m.title,
+        cover: d.cover || m.cover,
+        score: d.score ?? m.score,
+      };
+      setDetail(merged);
+      // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
+      // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空，
+      // 导致用户一直看到英文。改为多次递增轮询（6/16/30/48/70 秒），
+      // 直到 metaPending 消失（译文已落盘）才停止；下次打开直接命中缓存。
+      if (d.metaPending) {
+        const poll = async () => {
+          try {
+            const fresh = await unisearch.detail(m.id, hint);
+            setDetail((cur) => (cur && cur.id === m.id ? { ...cur, ...fresh, metaPending: fresh.metaPending } : cur));
+            // 拿到译文后停止；仍在翻译则安排下一次重取
+            if (fresh.metaPending) {
+              const nextDelay = detailPollStep.current[0];
+              if (nextDelay) {
+                detailPollStep.current.shift();
+                const t = window.setTimeout(poll, nextDelay);
+                detailRefreshRef.current.push(t);
               }
-            } catch { /* 后台刷新失败不影响已显示的详情 */ }
-          };
-          detailPollStep.current = [10000, 14000, 18000, 22000];
-          const first = window.setTimeout(poll, 6000);
-          detailRefreshRef.current.push(first);
-        }
+            }
+          } catch { /* 后台刷新失败不影响已显示的详情 */ }
+        };
+        detailPollStep.current = [10000, 14000, 18000, 22000];
+        const first = window.setTimeout(poll, 6000);
+        detailRefreshRef.current.push(first);
       }
     } catch (err) {
       errorToast(err);

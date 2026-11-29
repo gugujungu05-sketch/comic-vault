@@ -554,9 +554,20 @@
   }
   async function uniOpenDetail(id) {
     busy(true);
+    // 列表项作兜底：详情接口失败/占位符时保留列表已有的正确标题/封面/评分
+    const listItem = (state.uniResults || []).find((x) => x && x.id === id)
+      || (state.uniSections || []).flatMap((s) => s.results || []).find((x) => x && x.id === id);
+    const hint = listItem ? { title: listItem.title, cover: listItem.cover, score: listItem.score, year: listItem.year } : null;
+    const hintQuery = hint ? { hint: JSON.stringify(hint) } : {};
     try {
-      const d = await api('GET', '/api/unisearch/detail', { query: { id }, noCache: true });
-      state.uniDetail = d; renderUniDetail();
+      const d = await api('GET', '/api/unisearch/detail', { query: { id, ...hintQuery }, noCache: true });
+      const merged = d && !d.error ? {
+        ...(listItem || {}), ...d,
+        title: (d.title && d.title !== '豆瓣电影' && d.title !== '豆瓣图书') ? d.title : (listItem ? listItem.title : d.title),
+        cover: d.cover || (listItem ? listItem.cover : ''),
+        score: d.score ?? (listItem ? listItem.score : null),
+      } : d;
+      state.uniDetail = merged; renderUniDetail();
       // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
       // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空。
       // 改为多次递增轮询（6/16/30/48/70 秒），拿到译文（metaPending 消失）即停。
@@ -565,8 +576,8 @@
         let step = 0;
         const poll = async () => {
           try {
-            const fresh = await api('GET', '/api/unisearch/detail', { query: { id }, noCache: true });
-            if (state.uniDetail && state.uniDetail.id === id) { state.uniDetail = fresh; renderUniDetail(); }
+            const fresh = await api('GET', '/api/unisearch/detail', { query: { id, ...hintQuery }, noCache: true });
+            if (state.uniDetail && state.uniDetail.id === id) { state.uniDetail = { ...state.uniDetail, ...fresh, metaPending: fresh.metaPending }; renderUniDetail(); }
             if (fresh && fresh.metaPending && step < delays.length) {
               setTimeout(poll, delays[step++]);
             }
