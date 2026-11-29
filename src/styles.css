@@ -2879,6 +2879,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .rel-item { flex: 0 0 84px; text-decoration: none; color: var(--text, #333); }
 .rel-item img { width: 84px; height: 120px; object-fit: cover; border-radius: 8px; display: block; }
 .rel-item span { font-size: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; }
+.rel-item .rel-cv { display: block; font-size: 9px; font-style: normal; color: var(--muted, #888); line-height: 1.3; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ---------- 全品类聚合检索：语言切换 / 多榜单 / 多语言 / 正版信息 ---------- */
 .search-page .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .lang-switch { position: relative; flex: none; }

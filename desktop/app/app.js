@@ -557,15 +557,22 @@
     try {
       const d = await api('GET', '/api/unisearch/detail', { query: { id }, noCache: true });
       state.uniDetail = d; renderUniDetail();
-      // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞），
-      // 隔几秒重取一次把译文取回；缓存后下次打开直接是中文。
+      // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
+      // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空。
+      // 改为多次递增轮询（6/16/30/48/70 秒），拿到译文（metaPending 消失）即停。
       if (d && d.metaPending) {
-        setTimeout(async () => {
+        const delays = [6000, 10000, 14000, 18000, 22000];
+        let step = 0;
+        const poll = async () => {
           try {
             const fresh = await api('GET', '/api/unisearch/detail', { query: { id }, noCache: true });
             if (state.uniDetail && state.uniDetail.id === id) { state.uniDetail = fresh; renderUniDetail(); }
+            if (fresh && fresh.metaPending && step < delays.length) {
+              setTimeout(poll, delays[step++]);
+            }
           } catch (e) { /* 后台刷新失败不影响已显示的详情 */ }
-        }, 6000);
+        };
+        setTimeout(poll, delays[step++]);
       }
     } catch (err) { toast(err.message, true); }
     finally { busy(false); }
@@ -775,7 +782,7 @@
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
           ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）</h3><div>${rel.slice(0, 10).map((r) => `<a href="${esc(r.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => `<a href="${esc(ch.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.nameOriginal && ch.nameOriginal !== ch.name ? ch.name + ' · ' + ch.nameOriginal : ch.name)}">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span></a>`).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => { const cv = ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name; return `<a href="${esc(ch.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.name + (cv ? ' · CV ' + cv : ''))}">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</a>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);

@@ -163,6 +163,7 @@ export function SearchPage() {
   const [translating, setTranslating] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const detailRefreshRef = useRef<number[]>([]);
+  const detailPollStep = useRef<number[]>([]);
   useEffect(() => () => { detailRefreshRef.current.forEach((t) => window.clearTimeout(t)); }, []);
 
   useEffect(() => {
@@ -309,22 +310,39 @@ export function SearchPage() {
   }
 
   async function openDetail(m: UniversalMedia) {
+    // 切换详情时取消上一次尚未执行的译文轮询，避免无效请求
+    detailRefreshRef.current.forEach((t) => window.clearTimeout(t));
+    detailRefreshRef.current = [];
+    detailPollStep.current = [];
     setDetailLoading(true);
     setDetail(m);
     try {
       if (/^anilist:/.test(m.id)) {
         const d = await unisearch.detail(m.id);
         setDetail(d);
-        // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞），
-        // 隔几秒重取一次把译文取回；缓存后下次打开直接是中文。
+        // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
+        // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空，
+        // 导致用户一直看到英文。改为多次递增轮询（6/16/30/48/70 秒），
+        // 直到 metaPending 消失（译文已落盘）才停止；下次打开直接命中缓存。
         if (d.metaPending) {
-          const timer = window.setTimeout(async () => {
+          const poll = async () => {
             try {
               const fresh = await unisearch.detail(m.id);
               setDetail((cur) => (cur && cur.id === m.id ? fresh : cur));
+              // 拿到译文后停止；仍在翻译则安排下一次重取
+              if (fresh.metaPending) {
+                const nextDelay = detailPollStep.current[0];
+                if (nextDelay) {
+                  detailPollStep.current.shift();
+                  const t = window.setTimeout(poll, nextDelay);
+                  detailRefreshRef.current.push(t);
+                }
+              }
             } catch { /* 后台刷新失败不影响已显示的详情 */ }
-          }, 6000);
-          detailRefreshRef.current.push(timer);
+          };
+          detailPollStep.current = [10000, 14000, 18000, 22000];
+          const first = window.setTimeout(poll, 6000);
+          detailRefreshRef.current.push(first);
         }
       }
     } catch (err) {
@@ -630,12 +648,16 @@ export function SearchPage() {
                   <div className="detail-rel">
                     <h3>主要角色</h3>
                     <div className="rel-row">
-                      {detail.characters.map((c, i) => (
-                        <a key={i} className="rel-item" href={c.sourceUrl} target="_blank" rel="noreferrer" title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}` : c.name}>
-                          {c.image ? <img src={c.image} alt="" /> : <div className="rel-ph"><Icon name="user" size={18} /></div>}
-                          <span>{c.name}</span>
-                        </a>
-                      ))}
+                      {detail.characters.map((c, i) => {
+                        const cv = c.voiceActors?.[0]?.name;
+                        return (
+                          <a key={i} className="rel-item" href={c.sourceUrl} target="_blank" rel="noreferrer" title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}` : (c.name + (cv ? ` · CV ${cv}` : ''))}>
+                            {c.image ? <img src={c.image} alt="" /> : <div className="rel-ph"><Icon name="user" size={18} /></div>}
+                            <span>{c.name}</span>
+                            {cv && <em className="rel-cv">CV {cv}</em>}
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

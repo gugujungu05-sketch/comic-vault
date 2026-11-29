@@ -517,6 +517,7 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .uni-rel a { flex:0 0 84px; text-decoration:none; color:var(--text); }
 .uni-rel img { width:84px; height:120px; object-fit:cover; border-radius:8px; display:block; }
 .uni-rel span { font-size:10px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin-top:4px; }
+.uni-rel .rel-cv { display:block; font-size:9px; font-style:normal; color:var(--muted,#888); margin-top:1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* 全品类检索增强：多榜单 / 多语言 / 正版 */
 .uni-section { margin-bottom:20px; }
 .uni-section h2 { font-size:15px; margin:0 0 12px; }

@@ -253,7 +253,12 @@ function warmTranslateBackground(items) {
 /* 详情「杂项字段」中文化：角色名 / 制作人员 / 制作公司 / 榜单语境 / 相关作品标题 / 分集标题。
    这些字段 AniList 返回英文或罗马音（Frieren / MADHOUSE / highest rated all time），
    标题简介翻译函数 glmTranslate 不覆盖它们，用户看到「角色介绍什么都还是英文」。
-   做法：把去重后的字符串数组一次性交给 GLM 翻译，按 index 回填并做幻觉校验，落盘缓存。 */
+   做法：把去重后的字符串数组一次性交给 GLM 翻译，用「原文→译文」配对回填并做幻觉校验，落盘缓存。
+
+   ⚠️ 重要修复（2026-11-29）：旧实现用 {"i":序号,"zh":...} 让 GLM 只回填序号，
+   但思考模型 glm-5.3-flash 输出的序号经常整体错位一位（实测把「立花泷」的译文标到
+   「宫水三叶」的序号上），导致缓存里 5 条 metaMap 全部串位（角色张冠李戴）。
+   新实现要求 GLM 在每条里原样回带 src 原文，用它做 key 精确回填，从根源杜绝错位。 */
 async function glmTranslateMeta(items) {
   const db = loadDbSafe();
   const t = (db?.settings && db.settings.translate) || {};
@@ -263,7 +268,8 @@ async function glmTranslateMeta(items) {
   if (!key || !items.length) return {};
   // 精简 prompt：思考模型对长 prompt + 多条字符串很慢（30 条偶发 >95s 超时）。
   // 优先保留角色/相关作品/制作/榜单，分集标题只取前面几条，总量控制在 24 条内。
-  const prompt = '你是ACG翻译。把数组每条字符串翻成简体中文：人名用通用译名(无则音译)，公司名用通行译名，榜单语境翻成简短中文，作品名用通用译名，分集标题翻成自然中文。只输出等长JSON数组，元素格式{"i":序号,"zh":"中文"}，不要多余文字。\n' + JSON.stringify(items);
+  // src 必须原样照抄输入（不翻译、不改写），用它在服务端精确匹配，避免按序号错位的老问题。
+  const prompt = '你是ACG翻译。把数组每条字符串翻成简体中文：人名用通用译名(无则音译)，公司名用通行译名，榜单语境翻成简短中文，作品名用通用译名，分集标题翻成自然中文。只输出JSON数组，每个元素为{"src":"原文","zh":"中文"}，src必须逐字照抄输入的原文(不翻译不改写)，顺序可变但要一一对应，不要多余文字。\n' + JSON.stringify(items);
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 95000);
   try {
@@ -285,49 +291,68 @@ async function glmTranslateMeta(items) {
     const match = String(content).match(/\[[\s\S]*\]/);
     if (!match) return {};
     const arr = JSON.parse(match[0]);
+    const itemSet = new Set(items);
     const out = {};
     for (const row of (Array.isArray(arr) ? arr : [])) {
-      const i = Number(row?.i);
+      // 用原文精确匹配；同时兼容模型万一仍返回旧格式 i 的情况（不信任 i，只信任 src）
+      const src = typeof row?.src === 'string' ? row.src.trim() : '';
       const zh = typeof row?.zh === 'string' ? row.zh.trim() : '';
-      if (!Number.isInteger(i) || i < 0 || i >= items.length || !zh) continue;
-      const src = items[i];
-      // 幻觉校验：拉丁字母原文译文必须含汉字（防 GLM 错位/原样返回）；已是中文则保留
-      if (/[A-Za-z]/.test(src) && !/[\u4e00-\u9fff]/.test(zh)) continue;
+      if (!src || !zh || !itemSet.has(src)) continue;
+      // 幻觉校验：拉丁字母/假名原文的译文必须含汉字（防原样返回/错位）；已是中文则保留
+      if (/[\u3040-\u30ffA-Za-z]/.test(src) && !/[\u4e00-\u9fff]/.test(zh)) continue;
+      // 防「张冠李戴」：译文不应与另一条输入的原文相同（模型串行症状）
+      if (itemSet.has(zh) && zh !== src) continue;
       out[src] = zh;
     }
     return out;
   } catch { return {}; }
   finally { clearTimeout(timer); }
 }
-/* 把 metaMap 应用到详情条目的各字段；原文存到 xxxOriginal 供「查看原文」 */
+/* 把 metaMap 应用到详情条目的各字段；原文存到 xxxOriginal 供「查看原文」。
+   角色/制作/相关作品现在中文优先用 AniList native（汉字），罗马音原文放 xxxOriginal；
+   GLM 翻译的 key 是罗马音原文，所以对这些条目要翻译 xxxOriginal 回填到展示字段。 */
 function applyMetaZh(item, map) {
   if (!map || !Object.keys(map).length) return;
   const tr = (s) => (map[s] || s);
   if (item.characters) for (const c of item.characters) {
-    if (c.name && map[c.name]) c.nameOriginal = c.name;
-    if (c.name) c.name = tr(c.name);
-    if (c.nativeName && map[c.nativeName]) c.nativeName = tr(c.nativeName);
+    // 原文（罗马音）命中译文 → 覆盖展示名；native 已是中文则不动
+    const orig = c.nameOriginal || c.name;
+    const zh = map[orig];
+    if (zh) { c.nameOriginal = orig; c.name = zh; }
+    for (const v of (c.voiceActors || [])) {
+      const vo = v.nameOriginal || v.name;
+      const vzh = map[vo];
+      if (vzh) { v.nameOriginal = vo; v.name = vzh; }
+    }
   }
   if (item.staff) for (const s of item.staff) {
-    if (s.name && map[s.name]) s.nameOriginal = s.name;
-    if (s.name) s.name = tr(s.name);
+    const orig = s.nameOriginal || s.name;
+    const zh = map[orig];
+    if (zh) { s.nameOriginal = orig; s.name = zh; }
   }
   if (item.studios) for (const s of item.studios) {
-    if (s.name && map[s.name]) s.nameOriginal = s.name;
-    if (s.name) s.name = tr(s.name);
+    if (s.name && map[s.name]) { s.nameOriginal = s.name; s.name = tr(s.name); }
   }
   if (item.rankings) for (const r of item.rankings) {
-    if (r.context && map[r.context]) r.contextOriginal = r.context;
-    if (r.context) r.context = tr(r.context);
+    if (r.context && map[r.context]) { r.contextOriginal = r.context; r.context = tr(r.context); }
   }
   if (item.relations) for (const r of item.relations) {
-    if (r.title && map[r.title]) r.titleOriginal = r.title;
-    if (r.title) r.title = tr(r.title);
+    const orig = r.titleOriginal || r.title;
+    const zh = map[orig];
+    if (zh) { r.titleOriginal = orig; r.title = zh; }
   }
   if (item.streamingEpisodes) for (const e of item.streamingEpisodes) {
-    if (e.title && map[e.title]) e.titleOriginal = e.title;
-    if (e.title) e.title = tr(e.title);
+    if (e.title && map[e.title]) { e.titleOriginal = e.title; e.title = tr(e.title); }
   }
+}
+
+/* native 是否为「可当中文直接展示」的汉字名：含汉字且不含日文假名/韩文。
+   AniList native 对中文作品/人名常返回繁中或日文汉字（宮水三葉/立花瀧/上白石萌音），
+   可直接展示；但「君の名は。」含假名，就不能当中文，须走 romaji→GLM 翻译。 */
+const KANA_OR_HANGUL = /[\u3040-\u30ff\uac00-\ud7af]/;
+function isChineseNative(s) {
+  const str = String(s || '');
+  return /[\u4e00-\u9fff\uf900-\ufaff]/.test(str) && !KANA_OR_HANGUL.test(str);
 }
 
 /* 分类：把 AniList 的 format 归到更好理解的品类，供前端筛选 */
@@ -486,8 +511,13 @@ const DETAIL_QUERY = `
     Media(id: $id) {
       ${MEDIA_FIELDS}
       relations { edges { relationType node { id type format title { romaji native english } coverImage { large } siteUrl } } }
-      characters(sort: [ROLE, RELEVANCE], perPage: 10) { nodes { name { full native } image { large } siteUrl } }
-      staff(sort: RELEVANCE, perPage: 8) { nodes { name { full } image { large } siteUrl } }
+      characters(sort: [ROLE, RELEVANCE], perPage: 12) {
+        edges {
+          node { name { full native } image { large } siteUrl }
+          voiceActors(language: JAPANESE, sort: [RELEVANCE]) { name { full native } image { large } }
+        }
+      }
+      staff(sort: RELEVANCE, perPage: 8) { nodes { name { full native } image { large } siteUrl } }
       streamingEpisodes { site title url thumbnail }
     }
   }
@@ -707,36 +737,62 @@ async function itunesSearch(q, media, country = 'us', limit = 12) {
   } finally { clearTimeout(timer); }
 }
 
-/** iTunes 条目 → 统一结构（正版入口指向 App Store / Apple Music） */
+/** iTunes 条目 → 统一结构（正版入口指向 App Store / Apple Music）
+    2026-11-29 增强：补齐评分 / 开发商 / 发行日期 / 时长 / 价格 / 类型等真实字段，
+    此前这些字段被丢弃（score/studios 恒为 null/[]），详情显得"数据不准/不全"。 */
 function normalizeItunes(x, category) {
   if (!x) return null;
   const cover = x.artworkUrl100 || x.artworkUrl512 || x.artworkUrl60 || '';
-  const hiCover = cover.replace(/100x100bb/, '600x600bb');
+  const hiCover = cover.replace(/100x100bb/, '600x600bb').replace(/60x60bb/, '600x600bb');
   const url = x.trackViewUrl || x.collectionViewUrl || x.artistViewUrl || '';
+  const title = x.trackName || x.collectionName || '';
+  // iTunes 评分是 0-5，统一成 AniList 风格的 0-100，便于前端统一展示
+  const rating = typeof x.averageUserRating === 'number' ? x.averageUserRating
+    : (typeof x.averageUserRatingForCurrentVersion === 'number' ? x.averageUserRatingForCurrentVersion : null);
+  const score100 = rating != null ? Math.round(rating * 20) : null;
+  const ratingCount = x.userRatingCount || x.userRatingCountForCurrentVersion || 0;
+  const developer = x.artistName || x.sellerName || '';
+  const releaseDate = x.releaseDate ? String(x.releaseDate).slice(0, 10) : '';
+  const genres = [x.primaryGenreName, ...(Array.isArray(x.genres) ? x.genres : [])].filter(Boolean);
+  const durationMs = x.trackTimeMillis || 0;
+  const durationMin = durationMs ? Math.round(durationMs / 60000) : null;
+  const price = x.formattedPrice || (x.price == null ? '' : `¥${x.price}`);
+  const descParts = [x.description, x.shortDescription].filter(Boolean);
+  const extraBits = [
+    developer ? `开发商 / 作者：${developer}` : '',
+    releaseDate ? `发行日期：${releaseDate}` : '',
+    durationMin ? `时长：${durationMin} 分钟` : '',
+    price ? `价格：${price}` : '',
+  ].filter(Boolean);
+  const description = stripHtml(descParts.join('\n')) || extraBits.join('\n');
   return {
     id: `itunes:${x.trackId || x.collectionId || Math.random().toString(36).slice(2)}`,
     source: 'Apple',
     sourceUrl: url,
-    title: x.trackName || x.collectionName || '',
-    titles: { native: x.trackName || '', romaji: '', english: x.trackName || '', chinese: '' },
-    nativeTitle: x.trackName || '',
-    englishTitle: x.trackName || '',
+    title,
+    titles: { native: title, romaji: '', english: title, chinese: '' },
+    nativeTitle: title,
+    englishTitle: title,
     chineseTitle: '',
     synonyms: [],
-    cover: hiCover, banner: '', color: x.artworkUrl100 ? '' : '',
-    description: stripHtml(x.description || x.shortDescription || ''),
+    cover: hiCover, banner: x.bannerUrl || '', color: '',
+    description,
     kind: category === 'game' ? 'game' : 'music',
     category,
     format: category === 'game' ? 'GAME' : 'MUSIC',
     status: '',
     year: x.releaseDate ? new Date(x.releaseDate).getFullYear() : null,
-    score: null, meanScore: null,
-    popularity: x.trackCount || 0, favourites: 0,
-    episodes: null, chapters: null, volumes: null, duration: null,
+    releaseDate,
+    score: score100, meanScore: score100, ratingCount,
+    popularity: x.trackCount || ratingCount || 0, favourites: 0,
+    episodes: null, chapters: null, volumes: null, duration: durationMin,
     country: x.country || 'us',
     countryZh: x.country === 'cn' ? '中国' : x.country === 'jp' ? '日本' : '美国',
-    origin: '', licensed: true, studios: [], rankings: [],
-    tags: [x.primaryGenreName, x.genreName].filter(Boolean),
+    origin: '', licensed: true,
+    studios: developer ? [{ name: developer, siteUrl: x.artistViewUrl || x.sellerUrl || url }] : [],
+    rankings: [],
+    tags: genres.length ? genres : [x.primaryGenreName, x.genreName].filter(Boolean),
+    price,
     links: url ? [{ site: category === 'game' ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
     streamingEpisodes: [], relations: [],
   };
@@ -1286,6 +1342,36 @@ async function doubanBookDetail(id) {
   } finally { clearTimeout(timer); }
 }
 
+/* 豆瓣电影/剧集详情：桌面版详情页有反爬（302→sec.douban.com 403），改用移动版 m.douban.com，
+   其 og:description 里含「片名豆瓣评分：X.X 简介：……」，一次请求即可拿到评分+中文简介。 */
+async function doubanMovieDetail(id) {
+  const url = `https://m.douban.com/movie/subject/${id}/`;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' },
+      signal: ac.signal,
+    });
+    if (!r.ok) return {};
+    const h = await r.text();
+    const og = h.match(/property="og:description"\s+content="([^"]+)"/)?.[1] || '';
+    const text = og.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    const scoreMatch = text.match(/豆瓣评分[：:]\s*([\d.]+)/);
+    const descMatch = text.match(/简介[：:]\s*([\s\S]+)$/);
+    const ogTitle = h.match(/property="og:title"\s+content="([^"]+)"/)?.[1]
+      || h.match(/<title>\s*([\s\S]*?)<\/title>/)?.[1] || '';
+    const title = stripHtml(ogTitle).replace(/\s*[-–—]\s*(电影|电视剧|剧集|豆瓣).*$/, '').trim();
+    return {
+      score: scoreMatch ? Number(scoreMatch[1]) : null,
+      description: descMatch ? descMatch[1].trim() : text.trim(),
+      title,
+      // 年份不强抓：移动版页面里的年份常是页脚其它内容（误抓成 2031），宁缺勿错
+      year: null,
+    };
+  } finally { clearTimeout(timer); }
+}
+
 /* 从多语言标题与同义词中挑出中文名（含简/繁），供中文界面优先显示。
    注意：日文标题里的汉字（如"進撃の巨人""無職転生"）不是中文名，必须排除假名；
    同时用一批已知日式汉字词做黑名单，避免把纯汉字的日文原名误当中文。 */
@@ -1553,7 +1639,16 @@ export function registerUniversalSearch(app) {
           if (tvs.status === 'fulfilled') sources.push(...tvs.value);
           if (anm.status === 'fulfilled') sources.push(...anm.value.map((m) => ({ ...m, subCategory: 'anime-movie' })));
         }
-        const results = dedupeByTitle(sources).slice(0, 24);
+        let results = dedupeByTitle(sources).slice(0, 24);
+        // 兜底：通用词/冷门词两源都无结果时，回退豆瓣真实榜单，避免影视页空白
+        if (!results.length && q) {
+          const fallback = await Promise.allSettled([
+            doubanMovieTrending('movie', 'recommend', 12),
+            doubanMovieTrending('tv', 'recommend', 6),
+          ]);
+          for (const f of fallback) if (f.status === 'fulfilled') sources.push(...f.value);
+          results = dedupeByTitle(sources).slice(0, 24);
+        }
         return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: '豆瓣电影 + AniList 剧场版' });
       }
 
@@ -1726,6 +1821,32 @@ export function registerUniversalSearch(app) {
     try {
       const id = String(req.query.id || '');
 
+      /* App Store 游戏 / Apple Music 音乐详情（id 形如 itunes:123456）
+         此前遗漏该分支，导致游戏/音乐条目点开详情直接 400「无效的条目 ID」。
+         lookup 用国家先 cn 后 us 探测；根据 wrapperType/kind 判定品类。 */
+      if (id.startsWith('itunes:')) {
+        const tid = id.slice('itunes:'.length);
+        try {
+          let x = null, usedCountry = 'cn';
+          for (const country of ['cn', 'us']) {
+            const r = await fetch(`https://itunes.apple.com/lookup?id=${encodeURIComponent(tid)}&country=${country}`, {
+              headers: { 'User-Agent': UA_DEFAULT }, signal: AbortSignal.timeout(15000),
+            });
+            const j = await r.json();
+            if ((j.results || [])[0]) { x = j.results[0]; usedCountry = country; break; }
+          }
+          if (!x) return res.status(404).json({ error: '未找到该应用或音乐' });
+          const wrapper = String(x.wrapperType || '');
+          const kind = String(x.kind || '');
+          const isGame = wrapper === 'software' || kind === 'software' || /software/i.test(kind);
+          const cat = isGame ? 'game' : 'music';
+          const item = normalizeItunes(x, cat);
+          item.country = usedCountry;
+          item.countryZh = usedCountry === 'cn' ? '中国' : '美国';
+          return res.json(item);
+        } catch (err) { return res.status(502).json({ error: err?.message || '获取详情失败' }); }
+      }
+
       /* Apple Books 电子书详情 */
       if (id.startsWith('itunes-ebook:')) {
         const tid = id.slice('itunes-ebook:'.length);
@@ -1737,6 +1858,22 @@ export function registerUniversalSearch(app) {
           const item = normalizeItunesEbook(x, 'us');
           return res.json(item);
         } catch (err) { return res.status(502).json({ error: err?.message || '获取电子书详情失败' }); }
+      }
+
+      /* 豆瓣电影/剧集详情（影视品类搜索用的 douban-movie: 前缀）
+         此前遗漏该分支，影视条目点开详情直接 400「无效的条目 ID」。 */
+      if (id.startsWith('douban-movie:')) {
+        const mid = id.slice('douban-movie:'.length);
+        try {
+          const d = await doubanMovieDetail(mid);
+          const base = normalizeDoubanMovie({ id: mid, title: d.title || '豆瓣电影', url: `https://movie.douban.com/subject/${mid}/` }, '豆瓣电影');
+          if (!base) return res.status(404).json({ error: '未找到该影视' });
+          if (d.title) { base.title = d.title; base.titles.native = d.title; base.titles.chinese = d.title; base.chineseTitle = d.title; }
+          if (d.description) base.description = d.description;
+          if (d.score != null) { base.score = d.score; base.meanScore = d.score; }
+          if (d.year) base.year = d.year;
+          return res.json(base);
+        } catch (err) { return res.status(502).json({ error: err?.message || '获取影视详情失败' }); }
       }
 
       /* 豆瓣图书详情：抓页面补简介/作者/出版社/评分 */
@@ -1792,22 +1929,56 @@ export function registerUniversalSearch(app) {
       if (!media) return res.status(404).json({ error: '未找到' });
       const item = normalizeMedia(media);
       if (item.category === 'novel') item.subCategory = 'lightnovel';
-      item.relations = ((media.relations?.edges || []).map((e) => ({
-        relation: e.relationType,
-        id: `anilist:${e.node?.id}`,
-        title: e.node?.title?.romaji || e.node?.title?.native || '',
-        cover: e.node?.coverImage?.large || '',
-        format: e.node?.format || '',
-        kind: String(e.node?.type || '').toLowerCase(),
-        sourceUrl: e.node?.siteUrl || '',
-      })));
-      item.characters = (media.characters?.nodes || []).map((c) => ({
-        name: c.name?.full || '', nativeName: c.name?.native || '',
-        image: c.image?.large || '', sourceUrl: c.siteUrl || '',
+      item.relations = ((media.relations?.edges || []).map((e) => {
+        const t = e.node?.title || {};
+        // 中文优先：native 是纯汉字名（如繁中作品）直接用；含假名（「君の名は。」）则用
+        // romaji 作原文交给 GLM 翻成「你的名字。」，避免把日文假名当成中文展示。
+        const native = t.native || '';
+        const zhNative = isChineseNative(native);
+        const original = t.romaji || t.english || (zhNative ? '' : native);
+        return {
+          relation: e.relationType,
+          id: `anilist:${e.node?.id}`,
+          title: zhNative ? native : original,
+          titleOriginal: zhNative ? '' : original,
+          cover: e.node?.coverImage?.large || '',
+          format: e.node?.format || '',
+          kind: String(e.node?.type || '').toLowerCase(),
+          sourceUrl: e.node?.siteUrl || '',
+        };
       }));
-      item.staff = (media.staff?.nodes || []).map((s) => ({
-        name: s.name?.full || '', image: s.image?.large || '', sourceUrl: s.siteUrl || '',
-      }));
+      // 角色：AniList 的 native 多为日文汉字，与中文通用译名高度一致（宫水三叶/立花泷），
+      // 直接作为中文名展示，比 GLM 音译更准；full（罗马音）作原文。附日文声优（native 即汉字名）。
+      item.characters = (media.characters?.edges || []).map((e) => {
+        const c = e.node || {};
+        const native = c.name?.native || '';
+        const zhNative = isChineseNative(native);
+        const vas = (e.voiceActors || []).map((v) => {
+          const vn = v.name?.native || '';
+          const vzh = isChineseNative(vn);
+          return {
+            name: vzh ? vn : (v.name?.full || ''),
+            nameOriginal: vzh ? '' : (v.name?.full || ''),
+            image: v.image?.large || '',
+          };
+        });
+        return {
+          name: zhNative ? native : (c.name?.full || ''),
+          nameOriginal: zhNative ? '' : (c.name?.full || ''),
+          nativeName: native,
+          image: c.image?.large || '', sourceUrl: c.siteUrl || '',
+          voiceActors: vas,
+        };
+      });
+      item.staff = (media.staff?.nodes || []).map((s) => {
+        const native = s.name?.native || '';
+        const zhNative = isChineseNative(native);
+        return {
+          name: zhNative ? native : (s.name?.full || ''),
+          nameOriginal: zhNative ? '' : (s.name?.full || ''),
+          image: s.image?.large || '', sourceUrl: s.siteUrl || '',
+        };
+      });
       item.streamingEpisodes = (media.streamingEpisodes || []).map((e) => ({
         site: watchSiteName(e.site), title: e.title || '', url: e.url || '', thumbnail: e.thumbnail || '',
       }));
@@ -1839,12 +2010,14 @@ export function registerUniversalSearch(app) {
         // 只保留拉丁字母或假名的条目（已是中文的无需翻译，如 B 站来源）。
         const needZh = (s) => !!s && /[\u3040-\u30ff\u0400-\u04ffA-Za-z]/.test(s);
         const rawStrings = [
-          ...(item.characters || []).map((c) => c.name),
-          ...(item.relations || []).map((r) => r.title),
+          // 角色/声优/制作/相关的罗马音原文放 xxxOriginal，才是需要 GLM 翻译的；native 汉字名已直接用
+          ...(item.characters || []).map((c) => c.nameOriginal),
+          ...(item.characters || []).flatMap((c) => (c.voiceActors || []).map((v) => v.nameOriginal)),
+          ...(item.relations || []).map((r) => r.titleOriginal),
           ...(item.studios || []).map((s) => s.name),
           ...(item.rankings || []).map((r) => r.context).filter(Boolean),
-          ...(item.staff || []).map((s) => s.name),
-          ...(item.streamingEpisodes || []).slice(0, 18).map((e) => e.title),
+          ...(item.staff || []).map((s) => s.nameOriginal),
+          ...(item.streamingEpisodes || []).slice(0, 12).map((e) => e.title),
         ].filter(needZh);
         const uniq = [...new Set(rawStrings)].slice(0, 24);
         if (uniq.length && !metaInFlight.has(id)) {
@@ -1852,7 +2025,7 @@ export function registerUniversalSearch(app) {
           glmTranslateMeta(uniq).then(async (map) => {
             // 大批量偶发超时返回空：降级只翻角色名（最重要），保证至少角色是中文。
             if (!Object.keys(map).length && (item.characters || []).length) {
-              const names = [...new Set((item.characters || []).map((c) => c.name).filter(needZh))].slice(0, 12);
+              const names = [...new Set((item.characters || []).map((c) => c.nameOriginal).filter(needZh))].slice(0, 12);
               if (names.length) map = await glmTranslateMeta(names);
             }
             if (Object.keys(map).length) putI18n(id, { metaMap: map });
