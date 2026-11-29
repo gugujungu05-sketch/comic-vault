@@ -308,7 +308,7 @@ export interface UniversalMedia {
   rankings?: { rank: number; context: string; contextOriginal?: string; year: number | null }[];
   tags: string[];
   tagsOriginal?: string[];
-  links: { site: string; rawSite?: string; url: string; type: 'watch' | 'official' | 'social' | 'info'; language?: string; color?: string }[];
+  links: { site: string; rawSite?: string; url: string; type: 'watch' | 'official' | 'social' | 'info' | 'zh'; language?: string; color?: string }[];
   streamingEpisodes?: { site: string; title: string; titleOriginal?: string; url: string; thumbnail: string }[];
   relations?: { relation: string; id: string; title: string; titleOriginal?: string; cover: string; format?: string; kind: string; sourceUrl: string }[];
   characters?: { name: string; nameOriginal?: string; nativeName?: string; image: string; sourceUrl: string; voiceActors?: { name: string; nameOriginal?: string; image: string }[] }[];

@@ -2942,6 +2942,10 @@ html, body, #root { overscroll-behavior-x: none; }
 .watch-link small { opacity: .7; }
 .watch-link.official { color: var(--accent, #5b8def); border-color: color-mix(in srgb, var(--accent, #5b8def) 40%, transparent); }
 .watch-link.social { color: var(--muted, #888); }
+.zh-links { border-left: 3px solid #e60026; padding-left: 10px; }
+.zh-links h3 { color: #e60026; }
+.watch-link.zh { color: #c53030; border-color: color-mix(in srgb, #e60026 45%, transparent); background: color-mix(in srgb, #e60026 8%, transparent); }
+.watch-link.zh:hover { background: color-mix(in srgb, #e60026 16%, transparent); }
 .episode-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px;
   max-height: 190px; overflow: auto;

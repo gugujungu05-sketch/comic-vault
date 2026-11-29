@@ -539,6 +539,9 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .uni-name-chip { font-size:11px; padding:3px 8px; border-radius:6px; background:var(--surface-2); border:1px solid var(--border); }
 .uni-link.official { color:var(--accent); border-color:var(--accent); }
 .uni-link.social { color:var(--muted); }
+.uni-zh-links { border-left:3px solid #e60026; padding-left:10px; }
+.uni-zh-links h3 { color:#e60026; }
+.uni-link.zh { color:#e60026; border-color:#e60026; background:rgba(230,0,38,.08); }
 .uni-eps { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:6px; max-height:190px; overflow:auto; }
 .uni-ep { display:inline-flex; gap:6px; font-size:11px; text-decoration:none; color:var(--text); background:var(--surface-2); border:1px solid var(--border); border-radius:7px; padding:5px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .uni-ep:hover { border-color:var(--accent); color:var(--accent); }

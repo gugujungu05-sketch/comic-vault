@@ -762,6 +762,40 @@ function watchSiteName(site) {
   return WATCH_SITE_ZH[site] || site || '观看平台';
 }
 
+/* 中文网站入口：为详情补充中文权威站/百科/正版平台的「直接看介绍」搜索链接。
+   之前外链几乎全是 AniList / Crunchyroll / Twitter 等英文站，用户点开跳英文。
+   这里按品类给出中文站搜索链接（用中文名做关键词，命中率高、零成本、无需 API），
+   让每个条目都能一键到中文站看剧情/角色/评分/正版观看信息。
+   site 名带「（中文）」后缀便于前端识别与排序；rawSite 保留纯站名。 */
+function zhSiteLinks(title, category) {
+  const q = String(title || '').trim();
+  if (!q) return [];
+  const enc = encodeURIComponent(q);
+  const out = [];
+  const add = (site, url, color) => out.push({ site, rawSite: site.replace(/（中文）$/, ''), url, type: 'zh', language: 'zh', color });
+  // 通用中文二次元百科（覆盖动画/漫画/小说/角色）
+  add('萌娘百科（中文）', `https://zh.moegirl.org.cn/${enc}`, '#2b6cb0');
+  add('百度百科（中文）', `https://baike.baidu.com/item/${enc}`, '#2932e1');
+  add('哔哩哔哩（中文）', `https://search.bilibili.com/all?keyword=${enc}`, '#fb7299');
+  if (category === 'movie') {
+    add('豆瓣电影（中文）', `https://search.douban.com/movie/subject_search?search_text=${enc}`, '#2e963f');
+    add('猫眼电影（中文）', `https://www.maoyan.com/query?keyword=${enc}`, '#f03d37');
+  } else if (category === 'game') {
+    add('TapTap（中文）', `https://www.taptap.cn/search?q=${enc}`, '#ff6500');
+    add('App Store 中国（正版）', `https://apps.apple.com/cn/search?term=${enc}`, '#fa2d48');
+  } else if (category === 'music') {
+    add('网易云音乐（中文）', `https://music.163.com/#/search/m/?s=${enc}`, '#e60026');
+    add('QQ音乐（中文）', `https://y.qq.com/n/ryqq/search?w=${enc}`, '#31c27c');
+  } else if (category === 'novel') {
+    add('豆瓣读书（中文）', `https://search.douban.com/book/subject_search?search_text=${enc}`, '#2e963f');
+  } else {
+    // 动画 / 漫画：正版观看与百科
+    add('哔哩哔哩漫画（中文）', `https://manga.bilibili.com/search?keyword=${enc}`, '#fb7299');
+    add('豆瓣（中文）', `https://search.douban.com/subject_search?search_text=${enc}`, '#2e963f');
+  }
+  return out.slice(0, 6);
+}
+
 async function anilistRequest(query, variables) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 25000);
@@ -2107,6 +2141,16 @@ export function registerUniversalSearch(app) {
             }).catch(() => {}).finally(() => metaInFlight.delete(id));
           }
         }
+      }
+      // 中文网站入口：用中文名（优先）构造搜索链接，放在外链最前面由前端展示。
+      // 若本来源已有中文站链接（豆瓣/B站/App Store 中国），则不再重复注入。
+      const hasZh = (item.links || []).some((l) => l.type === 'zh' || /豆瓣|哔哩|网易云|QQ音乐|TapTap|百度百科|萌娘/.test(l.site || ''));
+      if (!hasZh) {
+        const zhTitle = item.chineseTitle || item.titles?.chinese || item.title || '';
+        const zh = zhSiteLinks(zhTitle, item.category);
+        // 去重：与已有链接 URL 相同的丢弃
+        const seen = new Set((item.links || []).map((l) => l.url));
+        item.links = [...(item.links || []), ...zh.filter((l) => !seen.has(l.url))];
       }
       res.json(item);
     } catch (err) {

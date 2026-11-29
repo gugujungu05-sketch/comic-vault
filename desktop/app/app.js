@@ -552,12 +552,12 @@
     } catch (err) { toast(err.message, true); }
     finally { busy(false); }
   }
-  async function uniOpenDetail(id) {
+  async function uniOpenDetail(id, passedHint) {
     busy(true);
     // 列表项作兜底：详情接口失败/占位符时保留列表已有的正确标题/封面/评分
     const listItem = (state.uniResults || []).find((x) => x && x.id === id)
       || (state.uniSections || []).flatMap((s) => s.results || []).find((x) => x && x.id === id);
-    const hint = listItem ? { title: listItem.title, cover: listItem.cover, score: listItem.score, year: listItem.year } : null;
+    const hint = passedHint || (listItem ? { title: listItem.title, cover: listItem.cover, score: listItem.score, year: listItem.year } : null);
     const hintQuery = hint ? { hint: JSON.stringify(hint) } : {};
     try {
       const d = await api('GET', '/api/unisearch/detail', { query: { id, ...hintQuery }, noCache: true });
@@ -740,6 +740,7 @@
     const watch = (d.links || []).filter((l) => l.type === 'watch');
     const official = (d.links || []).filter((l) => l.type === 'official');
     const social = (d.links || []).filter((l) => l.type === 'social');
+    const zhLinks = (d.links || []).filter((l) => l.type === 'zh');
     const rel = d.relations || [];
     const chars = d.characters || [];
     const eps = d.streamingEpisodes || [];
@@ -787,13 +788,14 @@
           ${d.descriptionOriginal && d.descriptionOriginal !== d.description ? `<details class="uni-desc-orig"><summary>查看原文</summary><p>${esc(d.descriptionOriginal)}</p></details>` : ''}
           ${d.tags && d.tags.length ? `<div class="uni-tags">${d.tags.slice(0, 20).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
           ${d.synonyms?.length ? `<details class="uni-names"><summary>多语言译名（${d.synonyms.length}）</summary><div>${d.synonyms.map((n) => `<span class="uni-name-chip">${esc(n)}</span>`).join('')}</div></details>` : ''}
+          ${zhLinks.length ? `<div class="uni-links uni-zh-links"><h3>🌐 中文网站 · 直接看介绍（${zhLinks.length}）</h3><div>${zhLinks.map((l) => `<a class="uni-link zh" href="${esc(l.url)}" target="_blank" rel="noreferrer" title="在${esc(l.site)}查看介绍">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${watch.length ? `<div class="uni-links"><h3>▶ 哪里能看 · 正版观看平台（${watch.length}）</h3><div>${watch.map((l) => `<a class="uni-link" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}${l.language ? ` · ${esc(l.language)}` : ''}</a>`).join('')}</div></div>` : ''}
           ${official.length ? `<div class="uni-links"><h3>🌐 正版发布 · 官方网站</h3><div>${official.map((l) => `<a class="uni-link official" href="${esc(l.url)}" target="_blank" rel="noreferrer">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）</h3><div>${rel.slice(0, 10).map((r) => `<a href="${esc(r.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => { const cv = ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name; return `<a href="${esc(ch.sourceUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.name + (cv ? ' · CV ' + cv : ''))}">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</a>`; }).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title, cover: r.cover })); return `<a href="${esc(r.sourceUrl)}" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`; }).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => { const cv = ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name; const zhCharUrl = `https://zh.moegirl.org.cn/${encodeURIComponent(ch.name)}`; return `<a href="${esc(zhCharUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.name + (cv ? ' · CV ' + cv : ''))}（点击看中文介绍）">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</a>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
@@ -2666,6 +2668,13 @@
         render(); await uniLoadTrending(state.uniType); renderUniSearch();
       }
       else if (a === 'uni-detail') await uniOpenDetail(el.dataset.id);
+      else if (a === 'uni-related') {
+        // 相关作品站内打开：用列表项做 hint 兜底，避免跳英文 AniList
+        const rid = el.dataset.id || '';
+        let hint = {};
+        try { hint = JSON.parse(el.dataset.hint || '{}'); } catch (e) { /* ignore */ }
+        if (rid) await uniOpenDetail(rid, hint);
+      }
       else if (a === 'itb-open') {
         if (state.importTask.comicId) { state.comic = state.importTask.comicId; state.view = 'comic'; render(); }
         state.importTask = { active: false, done: 0, total: 0, failed: 0, label: '', comicId: '', finished: false };

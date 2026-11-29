@@ -362,6 +362,17 @@ export function SearchPage() {
   const watchLinks = useMemo(() => (m: UniversalMedia) => (m.links || []).filter((l) => l.type === 'watch'), []);
   const officialLinks = useMemo(() => (m: UniversalMedia) => (m.links || []).filter((l) => l.type === 'official'), []);
   const socialLinks = useMemo(() => (m: UniversalMedia) => (m.links || []).filter((l) => l.type === 'social'), []);
+  const zhLinks = useMemo(() => (m: UniversalMedia) => (m.links || []).filter((l) => l.type === 'zh'), []);
+
+  // 站内打开作品详情：相关作品点击后不再跳英文 AniList，而是直接在本站加载详情。
+  // 仅当条目 id 可被引擎识别（anilist:/bili:/douban 等）时站内打开，否则退回外链。
+  const openRelated = (id: string, title: string, cover?: string) => {
+    if (!id || !/^(anilist|bili|douban|itunes|itunes-ebook):/.test(id)) return false;
+    // stub 仅作占位：openDetail 会立即用详情接口数据覆盖，故用 unknown 断言跳过必填字段检查
+    const stub = { id, title, cover: cover || '', category: 'anime', links: [], source: '' } as unknown as UniversalMedia;
+    openDetail(stub);
+    return true;
+  };
 
   return (
     <div className="page search-page">
@@ -581,6 +592,19 @@ export function SearchPage() {
                   </details>
                 )}
 
+                {zhLinks(detail).length > 0 && (
+                  <div className="detail-links zh-links">
+                    <h3><Icon name="globe" size={14} /> 中文网站 · 直接看介绍（{zhLinks(detail).length}）</h3>
+                    <div className="link-grid">
+                      {zhLinks(detail).map((l, i) => (
+                        <a key={i} className="watch-link zh" href={l.url} target="_blank" rel="noreferrer" title={`在${l.site}查看介绍`}>
+                          <Icon name="globe" size={12} /> {l.site}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {watchLinks(detail).length > 0 && (
                   <div className="detail-links">
                     <h3><Icon name="play" size={14} /> 哪里能看 · 正版观看平台（{watchLinks(detail).length}）</h3>
@@ -642,7 +666,9 @@ export function SearchPage() {
                     <h3>相关作品（{detail.relations.length}）</h3>
                     <div className="rel-row">
                       {detail.relations.slice(0, 10).map((r) => (
-                        <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer" title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}` : r.title}>
+                        <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer"
+                          onClick={(e) => { if (openRelated(r.id, r.title, r.cover)) e.preventDefault(); }}
+                          title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内看详情）` : `${r.title}（点击站内看详情）`}>
                           {r.cover ? <img src={mediaUrl(r.cover)} alt="" /> : <div className="rel-ph"><Icon name="book" size={18} /></div>}
                           <span>{r.title}</span>
                         </a>
@@ -657,8 +683,10 @@ export function SearchPage() {
                     <div className="rel-row">
                       {detail.characters.map((c, i) => {
                         const cv = c.voiceActors?.[0]?.name;
+                        // 角色无独立站内条目，点击跳中文百科（萌娘百科）搜角色中文名，而非英文 AniList
+                        const zhCharUrl = `https://zh.moegirl.org.cn/${encodeURIComponent(c.name)}`;
                         return (
-                          <a key={i} className="rel-item" href={c.sourceUrl} target="_blank" rel="noreferrer" title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}` : (c.name + (cv ? ` · CV ${cv}` : ''))}>
+                          <a key={i} className="rel-item" href={zhCharUrl} target="_blank" rel="noreferrer" title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}（点击看中文介绍）` : `${c.name}${cv ? ` · CV ${cv}` : ''}（点击看中文介绍）`}>
                             {c.image ? <img src={c.image} alt="" /> : <div className="rel-ph"><Icon name="user" size={18} /></div>}
                             <span>{c.name}</span>
                             {cv && <em className="rel-cv">CV {cv}</em>}
