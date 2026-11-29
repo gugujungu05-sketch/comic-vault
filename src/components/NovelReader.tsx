@@ -190,16 +190,19 @@ export function NovelReader({
     let activeIdx = chapterIndex;
     let segRatio = r;
     if (continuousRef.current && segmentsRef.current.length) {
-      // 视口上 1/5 处落在哪一段，就认为正在读哪一章
-      const anchor = el.scrollTop + el.clientHeight * 0.2;
+      // 用相对视口的 rect 计算，避免 offsetTop 相对 offsetParent 导致坐标系不一致、activeIdx 卡在第一章。
+      // 视口上方 1/4 处落在哪一段，就认为正在读哪一章。
+      const stageTop = el.getBoundingClientRect().top;
+      const anchorY = stageTop + el.clientHeight * 0.25;
       for (const s of segmentsRef.current) {
         const node = segRefs.current[s.idx];
-        if (node && node.offsetTop <= anchor) activeIdx = s.idx;
+        if (node && node.getBoundingClientRect().top <= anchorY) activeIdx = s.idx;
       }
       const node = segRefs.current[activeIdx];
       if (node) {
+        const rect = node.getBoundingClientRect();
         segRatio = Math.min(1, Math.max(0,
-          (el.scrollTop - node.offsetTop + el.clientHeight * 0.3) / Math.max(1, node.offsetHeight),
+          (anchorY - rect.top) / Math.max(1, rect.height),
         ));
       }
       if (r > 0.98) loadMore();

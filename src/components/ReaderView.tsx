@@ -269,6 +269,7 @@ export function ReaderView({
   /* 链式跨章：向前扩展（prepend 上一话）后需要把滚动位置补偿回来，保持视觉连续 */
   const pendingScrollComp = useRef<{ heightBefore: number; topBefore: number } | null>(null);
   const chainTip = useRef({ start: chapterIndex, end: chapterIndex });
+  const progressTimer = useRef<number | null>(null);
   const chapter = chapters[chapterIndex];
   /* 逻辑显示页：splitWide 开启时把跨页大图拆成左右两张单页，其余不变。
      pageIndex/进度/存档仍按逻辑页索引推进，origIdx 指回原页用于存图。 */
@@ -511,8 +512,9 @@ export function ReaderView({
   useEffect(() => {
     if (!chapter || !onProgress) return;
     const orig = viewPages[pageIndex]?.origIdx ?? pageIndex;
-    const t = setTimeout(() => onProgress(chapter.id, orig), 400);
-    return () => clearTimeout(t);
+    if (progressTimer.current) window.clearTimeout(progressTimer.current);
+    progressTimer.current = window.setTimeout(() => onProgress(chapter.id, orig), 400);
+    return () => { if (progressTimer.current) window.clearTimeout(progressTimer.current); };
   }, [chapter, pageIndex, onProgress, viewPages]);
 
   /* 手机端首次进入提示：点中间唤出菜单、左右滑动翻页 */
@@ -874,6 +876,26 @@ export function ReaderView({
     setScrollRatio(ratio);
     /* 链式连续跨章：滚动到窗口下沿追加下一话，滚动到上沿追加上一话，全程不跳变。 */
     if (chained) {
+      // 连读时 chapterIndex/pageIndex 不会随滚动变化，进度 effect 也不会重触发。
+      // 这里按视口顶部所在的行反推当前章/页，直接上报，避免只记录进入时点击的那一话。
+      if (onProgress) {
+        // 用相对视口的 rect 定位当前行，避免 offsetTop 相对 offsetParent 导致坐标系错乱。
+        const stageTop = el.getBoundingClientRect().top;
+        const anchorY = stageTop + Math.min(80, el.clientHeight * 0.15);
+        let ci = chapterIndex, pi = 0;
+        const rows = el.querySelectorAll<HTMLElement>('.cont-row[data-ci]');
+        for (const row of rows) {
+          if (row.getBoundingClientRect().top <= anchorY) {
+            ci = Number(row.dataset.ci) || chapterIndex;
+            pi = Number(row.dataset.pi) || 0;
+          } else break;
+        }
+        const ch = chapters[ci];
+        if (ch) {
+          if (progressTimer.current) window.clearTimeout(progressTimer.current);
+          progressTimer.current = window.setTimeout(() => onProgress(ch.id, pi), 350);
+        }
+      }
       if (ratio >= 0.985 && chainTip.current.end < chapters.length - 1) {
         const next = chainTip.current.end + 1;
         chainTip.current.end = next;
@@ -987,6 +1009,8 @@ export function ReaderView({
                 <div
                   className={`cont-row ${srow.row.length > 1 ? 'dual' : ''} ${mode === 'webtoon' ? 'wt-row' : ''}`}
                   data-cols={srow.row.length}
+                  data-ci={srow.ci}
+                  data-pi={srow.pi}
                 >
                   {srow.row.map((m) => (
                     <PageMedia
