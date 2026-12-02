@@ -339,8 +339,10 @@ export function SearchPage() {
     detailPollStep.current = [];
     setDetailLoading(true);
     setDetail(m);
-    // 列表项作兜底：详情接口失败或返回占位符时，至少保留列表已有的正确标题/封面/评分
-    const hint = { title: m.title, cover: m.cover, score: m.score, year: m.year };
+    // 列表项作兜底：详情接口失败或返回占位符时，至少保留列表已有的正确标题/评分。
+    // 注意：封面绝不能塞进 hint——内置中文包的封面是 90KB base64，放进 URL 会触发 HTTP 431（请求头过长），
+    // 导致详情请求被拒、角色/相关作品全部丢失。封面已在搜索结果对象 m 中，merge 时会自动保留。
+    const hint = { title: m.title, score: m.score, year: m.year };
     try {
       const d = await unisearch.detail(m.id, hint);
       // 详情字段合并到列表项上：接口返回空/占位符字段不覆盖列表已有数据
@@ -716,12 +718,12 @@ export function SearchPage() {
                     <h3>相关作品（{detail.relations.length}）</h3>
                     <div className="rel-row">
                       {detail.relations.slice(0, 10).map((r) => (
-                        <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer"
-                          onClick={(e) => { if (openRelated(r.id, r.title, r.cover)) e.preventDefault(); }}
+                        <button key={r.id} type="button" className="rel-item rel-item-btn"
+                          onClick={() => { if (!openRelated(r.id, r.title, r.cover)) window.open(r.sourceUrl, '_blank', 'noopener,noreferrer'); }}
                           title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内看详情）` : `${r.title}（点击站内看详情）`}>
                           <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
                           <span>{r.title}</span>
-                        </a>
+                        </button>
                       ))}
                     </div>
                   </div>

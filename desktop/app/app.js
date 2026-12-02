@@ -649,7 +649,8 @@
     // 列表项作兜底：详情接口失败/占位符时保留列表已有的正确标题/封面/评分
     const listItem = (state.uniResults || []).find((x) => x && x.id === id)
       || (state.uniSections || []).flatMap((s) => s.results || []).find((x) => x && x.id === id);
-    const hint = passedHint || (listItem ? { title: listItem.title, cover: listItem.cover, score: listItem.score, year: listItem.year } : null);
+    // 封面绝不进 hint：内置中文包封面是 90KB base64，塞进 URL 会触发 HTTP 431，详情请求被拒、角色/相关作品丢失。
+    const hint = passedHint || (listItem ? { title: listItem.title, score: listItem.score, year: listItem.year } : null);
     const hintQuery = hint ? { hint: JSON.stringify(hint) } : {};
     try {
       const d = await api('GET', '/api/unisearch/detail', { query: { id, ...hintQuery }, noCache: true });
@@ -887,7 +888,7 @@
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title, cover: r.cover })); return `<a href="${esc(r.sourceUrl)}" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`; }).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
           ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role); return `<button type="button" class="rel-item rel-item-btn char-card" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
@@ -2911,6 +2912,7 @@
       }
       else if (a === 'uni-related') {
         // 相关作品站内打开：用列表项做 hint 兜底，避免跳英文 AniList
+        e.preventDefault();
         const rid = el.dataset.id || '';
         let hint = {};
         try { hint = JSON.parse(el.dataset.hint || '{}'); } catch (e) { /* ignore */ }

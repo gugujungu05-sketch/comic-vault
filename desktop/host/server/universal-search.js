@@ -1782,6 +1782,87 @@ function applyZhPack(item, pack) {
   return item;
 }
 
+/* 查询是否命中内置中文包（供各品类独立分支复用，避免 novel/game/movie/music 漏掉中文包） */
+function zhPackHitForQuery(q) {
+  if (!q) return null;
+  return matchZhPack(q, expandQuery(q));
+}
+
+/* 把内置中文包条目转成搜索结果对象（按品类）。
+   - cat=novel：产出原作小说（relations 里 kind=novel 的），并附主条目小说版
+   - cat=manga/anime/all：产出主条目（漫画）
+   返回 [] 表示该品类该作品确实没有内容，不硬塞。 */
+function zhPackSearchItems(hit, cat) {
+  if (!hit) return [];
+  const out = [];
+  const mainKey = normKey(hit.titleZh);
+  const mkBase = {
+    source: '内置中文数据包', zhPack: true, score: null,
+    subtitleZh: hit.subtitle || '', description: hit.description || '',
+    formatZh: '网络小说', statusZh: hit.status || '',
+    yearTextZh: hit.year || '', authorZh: hit.author || '',
+    tags: hit.tags || [], cover: hit.cover || '',
+  };
+  if (cat === 'novel') {
+    // 原作小说主条目
+    out.push({
+      ...mkBase, id: `zhpack:novel:${mainKey}`, title: hit.titleZh, chineseTitle: hit.titleZh,
+      titles: { native: '', romaji: '', english: '', chinese: hit.titleZh },
+      kind: 'novel', category: 'novel', subCategory: 'webnovel', fromRelation: true,
+    });
+    // 关系里声明为小说的其它作品（跳过与本作主条目同名的原作小说，避免重复）
+    for (const r of (hit.relations || [])) {
+      if (String(r.kind || '') !== 'novel') continue;
+      const rk = normKey(r.title);
+      const bare = rk.replace(/原作小说|原作|小说$/, '');
+      if (bare === mainKey || (mainKey.length >= 3 && bare.includes(mainKey))) continue;
+      const disp = r.displayTitle || r.title;
+      if (out.some((x) => normKey(x.title) === rk)) continue;
+      out.push({
+        ...mkBase, id: `zhpack:novel:${rk}`, title: disp, chineseTitle: disp,
+        titles: { native: '', romaji: '', english: '', chinese: disp },
+        description: `《${hit.titleZh}》的${r.relation}。${r.note || ''}`,
+        cover: r.cover || hit.cover || '', fromRelation: true,
+        kind: 'novel', category: 'novel', subCategory: 'webnovel',
+      });
+    }
+  } else if (cat === 'manga' || cat === 'anime' || cat === 'all') {
+    // 漫画主条目（all/anime 也允许露出，前端按 category 归类）
+    out.push({
+      ...mkBase, id: `zhpack:${mainKey}`, title: hit.titleZh, chineseTitle: hit.titleZh,
+      titles: { native: '', romaji: '', english: '', chinese: hit.titleZh },
+      kind: 'manga', category: 'manga', formatZh: '漫画 / 原作小说',
+    });
+    // 同作者的其它漫画作品
+    for (const r of (hit.relations || [])) {
+      if (String(r.kind || '') === 'novel') continue;
+      const rk = normKey(r.title);
+      const disp = r.displayTitle || r.title;
+      if (out.some((x) => normKey(x.title) === rk)) continue;
+      out.push({
+        ...mkBase, id: `zhpack:${rk}`, title: disp, chineseTitle: disp,
+        titles: { native: '', romaji: '', english: '', chinese: disp },
+        description: `《${hit.titleZh}》的${r.relation}：${r.note || ''}`,
+        cover: r.cover || hit.cover || '', fromRelation: true,
+        kind: 'manga', category: 'manga',
+      });
+    }
+  }
+  return out;
+}
+
+/* 中文查询命中内置包时，过滤掉仅撞个别字的弱相关条目（如「怪兽上班」撞「怪谈上班」）。
+   命中包：保留标题与查询词高度相关者；未命中包：原样返回，不影响其它查询。 */
+function filterWeakMatchesWhenZhHit(items, q, hit) {
+  if (!hit || !q || !Array.isArray(items)) return items || [];
+  const qn = normKey(q);
+  const strong = (t) => {
+    const n = normKey(t);
+    return n === qn || (n.length >= 3 && (n.includes(qn) || qn.includes(n)));
+  };
+  return items.filter((it) => strong(it?.title) || strong(it?.chineseTitle) || it?.zhPack);
+}
+
 const JP_KANA = /[\u3040-\u30ff]/;                       // 平假名 / 片假名
 const JP_ONLY_HANZI = /^(進撃の巨人|無職転生|鬼滅の刃|呪術廻戦|葬送のフリーレン|薬屋のひとりごと|銀魂|鋼の錬金術師|名探偵コナン|ワンピース|ONE PIECE|魔法少女まどか|異世界|転生|異世界行ったら本気だす|Re:ゼロから始める異世界生活|小林さんちのメイドラゴン|ぼっち・ざ・ろっく| SPY×FAMILY)$/;
 const isChineseTitle = (s) => !!s && /[\u4e00-\u9fff]/.test(s) && !JP_KANA.test(s) && !JP_ONLY_HANZI.test(s);
@@ -2038,6 +2119,8 @@ export function registerUniversalSearch(app) {
           const kws = q.toLowerCase().split(/\s+/).filter(Boolean);
           results = results.filter((it) => kws.some((k) => `${it.title} ${(it.tags || []).join(' ')}`.toLowerCase().includes(k)));
         }
+        // 命中内置中文包时过滤弱相关游戏/音乐（如「怪兽上班」撞「怪谈上班」）
+        results = filterWeakMatchesWhenZhHit(results, q, zhPackHitForQuery(q));
         return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: 'App Store 中国区 + 美国区（正版）' });
       }
 
@@ -2064,8 +2147,11 @@ export function registerUniversalSearch(app) {
           if (anm.status === 'fulfilled') sources.push(...anm.value.map((m) => ({ ...m, subCategory: 'anime-movie' })));
         }
         let results = dedupeByTitle(sources).slice(0, 24);
-        // 兜底：通用词/冷门词两源都无结果时，回退豆瓣真实榜单，避免影视页空白
-        if (!results.length && q) {
+        const zhHitMovie = zhPackHitForQuery(q);
+        results = filterWeakMatchesWhenZhHit(results, q, zhHitMovie);
+        // 兜底：通用词/冷门词两源都无结果时，回退豆瓣真实榜单，避免影视页空白。
+        // 但若命中内置中文包（如「怪谈上班」本无真人影视），不要回退热门榜，否则混入「怪兽上班」等无关条目。
+        if (!results.length && q && !zhHitMovie) {
           const fallback = await Promise.allSettled([
             doubanMovieTrending('movie', 'recommend', 12),
             doubanMovieTrending('tv', 'recommend', 6),
@@ -2098,11 +2184,16 @@ export function registerUniversalSearch(app) {
           ? rankEbooksByQuery((ebRes.value || []).map((x) => normalizeItunesEbook(x, 'us')).filter(Boolean), q) : [];
         const books = dbRes.status === 'fulfilled'
           ? (dbRes.value || []).map(normalizeDoubanBook).filter(Boolean) : [];
+        // 内置中文包：小说品类命中时补入原作小说（此前该分支早返回，完全漏掉中文包）
+        const zhHitNovel = zhPackHitForQuery(q);
+        const zhNovelItems = zhPackSearchItems(zhHitNovel, 'novel');
         // 中文查询时豆瓣精确匹配优先，其次轻小说，最后电子书
         const zhQuery = /[\u4e00-\u9fff]/.test(q);
-        const merged = dedupeByTitle(zhQuery
+        const mergedRaw = dedupeByTitle(zhQuery
           ? [...books, ...lightNovels, ...ebooks]
           : [...lightNovels, ...ebooks, ...books]);
+        // 命中中文包时，过滤仅撞个别字的弱相关小说条目（如「怪兽上班」撞「怪谈上班」）
+        const merged = [...zhNovelItems, ...filterWeakMatchesWhenZhHit(mergedRaw, q, zhHitNovel)];
         return res.json({
           results: merged, page: 1, hasNextPage: false, total: merged.length,
           query: q, category: cat,
@@ -2319,6 +2410,21 @@ export function registerUniversalSearch(app) {
         while (zi < zhSrc.length) merged.push(zhSrc[zi++]);
         // 弱相关中文来源（如"怪兽上班"撞"怪谈上班"）沉到末尾，不再占据前排
         results = merged.concat(weakZh);
+        // 命中内置中文包时，进一步剔除仅撞个别字的弱相关条目（含豆瓣读书/AniList 的"七夜怪談"等），
+        // 让"怪谈上班"这类查询只留下真正相关的作品，避免"乱七八糟"的观感。
+        const zhHit = zhPackHitForQuery(q);
+        if (zhHit) {
+          const qn = normKey(q);
+          const strong = (it) => {
+            const n = normKey(it?.title || '');
+            const c = normKey(it?.chineseTitle || '');
+            return (n && (n === qn || (n.length >= 3 && (n.includes(qn) || qn.includes(n)))))
+              || (c && (c === qn || (c.length >= 3 && (c.includes(qn) || qn.includes(c)))))
+              || it?.zhPack || /^zhpack:/.test(String(it?.id || ''))
+              || (zhHit && (zhHit.relations || []).some((r) => normKey(r.title) === n || (r.displayTitle && normKey(r.displayTitle) === n)));
+          };
+          results = results.filter(strong);
+        }
       }
       // 后台预热未翻译条目的中文（不阻塞响应）
       warmTranslateBackground(results.map((m) => m?.__normalized || m));
