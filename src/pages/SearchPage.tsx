@@ -625,7 +625,7 @@ export function SearchPage() {
 
                 {!!detail.tags?.length && (
                   <div className="detail-tags">
-                    <span className="muted" style={{ fontSize: 11, width: '100%' }}>标签（{detail.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</span>
+                    <div className="detail-tags-head">本作品标签（{detail.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</div>
                     {detail.tags.map((t, i) => (
                       <span key={i} className="tag tag-clickable" title={`点击按「${t}」筛选同类`} onClick={() => searchByTag(t)}>
                         {t}

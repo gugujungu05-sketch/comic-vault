@@ -2863,10 +2863,21 @@ html, body, #root { overscroll-behavior-x: none; }
 .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 .detail-meta .badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; }
 .detail-meta .badge.score { color: #ffd24a; }
-.detail-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
-.detail-tags .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--surface-2, rgba(127,127,127,.1)); border: 1px solid var(--border, rgba(127,127,127,.2)); }
-.detail-tags .tag-clickable { cursor: pointer; display: inline-flex; align-items: center; gap: 3px; transition: border-color .15s, color .15s; }
-.detail-tags .tag-clickable:hover { border-color: var(--accent); color: var(--accent); }
+.detail-tags { display: block; margin: 6px 0 12px; padding: 10px 12px; border-radius: 10px;
+  background: linear-gradient(135deg, rgba(124,108,255,.10), rgba(124,108,255,.02));
+  border: 1px solid rgba(124,108,255,.28); }
+.detail-tags .detail-tags-head { font-size: 12px; font-weight: 600; color: var(--accent, #8a7cff); margin-bottom: 8px;
+  display: flex; align-items: center; gap: 6px; }
+.detail-tags .detail-tags-head::before { content: '#'; font-size: 15px; font-weight: 800; opacity: .8; }
+.detail-tags .tag, .detail-tags .detail-tag { font-size: 12px; padding: 4px 10px; border-radius: 999px;
+  background: var(--surface-2, rgba(127,127,127,.14)); border: 1px solid rgba(124,108,255,.35);
+  color: var(--text, #333); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  transition: border-color .15s, color .15s, background .15s, transform .12s; }
+.detail-tags .tag-clickable:hover, .detail-tags .detail-tag:hover { border-color: var(--accent, #8a7cff); color: var(--accent, #8a7cff);
+  background: rgba(124,108,255,.12); transform: translateY(-1px); }
+.detail-tag-block { border: 0; background: transparent; color: var(--muted, #999); padding: 0 2px;
+  cursor: pointer; font-size: 13px; line-height: 1; }
+.detail-tag-block:hover { color: #e5484d; }
 .tag-block-x { border: 0; background: transparent; color: var(--muted, #999); padding: 0 1px; cursor: pointer; font-size: 12px; line-height: 1; }
 .tag-block-x:hover { color: #e5484d; }
 .detail-desc { font-size: 13px; line-height: 1.7; color: var(--text, #444); white-space: pre-line; max-height: 160px; overflow: auto; }

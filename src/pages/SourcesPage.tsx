@@ -1070,21 +1070,18 @@ export default function SourcesPage() {
                     </p>
                   )}
                   {!!detailTagList.length && (
-                    <div className="detail-tags" style={{ margin: '4px 0 10px' }}>
-                      <div className="muted" style={{ fontSize: 11, marginBottom: 5 }}>
+                    <div className="detail-tags">
+                      <div className="detail-tags-head">
                         本作品在原网站的标签（{detailTagList.length}）· 点击搜同类 / ⊘ 屏蔽
                       </div>
-                      <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                         {detailTagList.map((t, ti) => (
-                          <span key={ti} className="detail-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: 2,
-                            fontSize: 11, padding: '3px 6px', borderRadius: 5, background: 'var(--surface-2, rgba(128,128,128,.15))',
-                            border: '1px solid var(--border)', cursor: 'pointer' }}
+                          <span key={ti} className="detail-tag"
                             title={`点击按「${t}」搜同类`}
                             onClick={() => searchTagInDetail(t)}>
                             {t}
                             <button className="detail-tag-block" title="屏蔽此标签"
-                              onClick={(e) => blockTagInDetail(t, e)}
-                              style={{ border: 0, background: 'transparent', color: 'var(--muted)', padding: '0 2px', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>⊘</button>
+                              onClick={(e) => blockTagInDetail(t, e)}>⊘</button>
                           </span>
                         ))}
                       </div>

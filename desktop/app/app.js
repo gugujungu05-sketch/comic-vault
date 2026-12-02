@@ -879,7 +879,7 @@
           ${prod}
           ${d.description ? `<p class="uni-desc">${esc(d.description)}</p>` : ''}
           ${d.descriptionOriginal && d.descriptionOriginal !== d.description ? `<details class="uni-desc-orig"><summary>查看原文</summary><p>${esc(d.descriptionOriginal)}</p></details>` : ''}
-          ${d.tags && d.tags.length ? `<div class="uni-tags"><span class="muted" style="font-size:11px;width:100%">标签（${d.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</span>${d.tags.map((t) => `<span class="tag uni-detail-tag" data-action="uni-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」筛选同类">${esc(t)}<button class="src-tag-x" data-action="uni-tag-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div>` : ''}
+          ${d.tags && d.tags.length ? `<div class="uni-tags"><div class="src-detail-tags-head">本作品标签（${d.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</div><div class="src-card-tags">${d.tags.map((t) => `<span class="src-tag-group"><span class="src-tag" data-action="uni-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」筛选同类">${esc(t)}</span><button class="src-tag-x" data-action="uni-tag-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div></div>` : ''}
           ${d.synonyms?.length ? `<details class="uni-names"><summary>多语言译名（${d.synonyms.length}）</summary><div>${d.synonyms.map((n) => `<span class="uni-name-chip">${esc(n)}</span>`).join('')}</div></details>` : ''}
           ${zhLinks.length ? `<div class="uni-links uni-zh-links"><h3>🌐 中文网站 · 直接看介绍（${zhLinks.length}）</h3><div>${zhLinks.map((l) => `<a class="uni-link zh" href="${esc(l.url)}" target="_blank" rel="noreferrer" title="在${esc(l.site)}查看介绍">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${watch.length ? `<div class="uni-links"><h3>▶ 哪里能看 · 正版观看平台（${watch.length}）</h3><div>${watch.map((l) => `<a class="uni-link" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}${l.language ? ` · ${esc(l.language)}` : ''}</a>`).join('')}</div></div>` : ''}
@@ -1136,9 +1136,9 @@
       openModal(`<h3>${esc(r.title)}</h3>
         ${r.cover ? `<div class="row"><img src="${esc(r.cover)}" style="width:96px;border-radius:8px" /></div>` : ''}
         ${r.author ? `<p class="muted" style="font-size:12px;margin:6px 0 0">作者：${esc(r.author)}</p>` : ''}
-        ${detailTags.length ? `<div class="src-detail-tags"><div class="muted" style="font-size:11px;margin:8px 0 4px">本作品在原网站的标签（${detailTags.length}）· 点击搜同类 / ⊘ 屏蔽</div>
+        ${detailTags.length ? `<div class="src-detail-tags"><div class="src-detail-tags-head">本作品在原网站的标签（${detailTags.length}）· 点击搜同类 / ⊘ 屏蔽</div>
           <div class="src-card-tags">${detailTags.map((t) =>
-            `<span class="src-tag" data-action="src-detail-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」搜同类">${esc(t)}</span><button class="src-tag-x" data-action="src-detail-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button>`).join('')}</div></div>` : ''}
+            `<span class="src-tag-group"><span class="src-tag" data-action="src-detail-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」搜同类">${esc(t)}</span><button class="src-tag-x" data-action="src-detail-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div></div>` : ''}
         <div class="row" style="gap:8px;margin:10px 0"><span class="muted">共 ${(r.chapters || []).length} 话，已选 ${state.srcChecked.size} 话</span>
           <button class="btn sm" id="srcAll" type="button">全选</button>
           <button class="btn sm" id="srcNone" type="button">清空</button></div>
