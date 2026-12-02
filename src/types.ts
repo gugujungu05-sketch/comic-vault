@@ -308,11 +308,20 @@ export interface UniversalMedia {
   rankings?: { rank: number; context: string; contextOriginal?: string; year: number | null }[];
   tags: string[];
   tagsOriginal?: string[];
-  links: { site: string; rawSite?: string; url: string; type: 'watch' | 'official' | 'social' | 'info' | 'zh'; language?: string; color?: string }[];
+  links: { site: string; rawSite?: string; url: string; type: 'watch' | 'official' | 'social' | 'info' | 'zh'; language?: string; color?: string; note?: string; fromZhPack?: boolean }[];
   streamingEpisodes?: { site: string; title: string; titleOriginal?: string; url: string; thumbnail: string }[];
-  relations?: { relation: string; id: string; title: string; titleOriginal?: string; cover: string; format?: string; kind: string; sourceUrl: string }[];
-  characters?: { name: string; nameOriginal?: string; nativeName?: string; image: string; sourceUrl: string; voiceActors?: { name: string; nameOriginal?: string; image: string }[] }[];
+  relations?: { relation: string; id: string; title: string; titleOriginal?: string; cover: string; format?: string; kind: string; sourceUrl: string; note?: string; fromZhPack?: boolean }[];
+  characters?: { name: string; nameOriginal?: string; nativeName?: string; alias?: string; role?: string; cv?: string; description?: string; image: string; sourceUrl: string; voiceActors?: { name: string; nameOriginal?: string; image: string }[] }[];
   staff?: { name: string; nameOriginal?: string; image: string; sourceUrl: string }[];
+  /** 内置中文数据包命中：内容来自本地离线中文资料，不现翻译、角色介绍站内可看 */
+  zhPack?: boolean;
+  zhPackSource?: string;
+  subtitleZh?: string;
+  authorZh?: string;
+  artistZh?: string;
+  publisherZh?: string;
+  yearTextZh?: string;
+  statusTextZh?: string;
   /** 杂项字段（角色/制作/榜单等）首次打开时后台翻译中，前端稍后重取一次即可拿到中文 */
   metaPending?: boolean;
 }

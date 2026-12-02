@@ -63,6 +63,9 @@ export default function SourcesPage() {
   const [discoverMaxPage, setDiscoverMaxPage] = useState(1);
   const [discovering, setDiscovering] = useState(false);
   const [searched, setSearched] = useState(false);
+  /** 原网站分类筛选：当前源的分类维度 + 选中项 */
+  const [categories, setCategories] = useState<{ name: string; options: { name: string; param: string }[] }[]>([]);
+  const [activeCategory, setActiveCategory] = useState<{ part: string; name: string; param: string } | null>(null);
   const [detail, setDetail] = useState<(SourceComicDetail & { checked: Set<number>; sourceId?: string; sourceName?: string }) | null>(null);
   const [importing, setImporting] = useState<{ done: number; total: number; failed: number } | null>(null);
   const [importProgressLabel, setImportProgressLabel] = useState('');
@@ -211,6 +214,84 @@ export default function SourcesPage() {
 
   /** 结果前端再过一道屏蔽：聚合模式结果在本地合并、抽奖书池在服务端过滤，这里统一兜底 */
   const shownResults = useMemo(() => results.filter((it) => !blockedTags.isBlocked(it.tags, viewBlocked)), [results, viewBlocked]);
+
+  /** 点击结果卡片上的标签 → 按该标签搜索同类作品（所有源通用：标签作关键词） */
+  function searchByTag(tag: string) {
+    setKw(tag);
+    setDetail(null);
+    // doSearch 读取 kw state，需等更新后触发；直接传标签走同样的搜索逻辑
+    searchTagNow(tag);
+  }
+  /** 用指定标签作为关键词立即搜索（不依赖 kw state 更新时序） */
+  async function searchTagNow(tag: string) {
+    const targets = isAll ? tabSources : (active ? [active] : []);
+    if (!targets.length) return;
+    setSearching(true);
+    resetToList();
+    setResults([]);
+    try {
+      const rs = await Promise.all(targets.map((s) =>
+        sourcesApi.search(s.id, tag, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
+      ));
+      const seen = new Set<string>();
+      const merged: SourceSearchItem[] = [];
+      for (let i = 0; i < rs.length; i++) {
+        for (const it of rs[i].items || []) {
+          const key = `${it.title.trim()}|${it.author || ''}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
+        }
+      }
+      setResults(merged);
+      setSearchMode('fuzzy');
+      if (!merged.length) toast(`没有找到标签「${tag}」相关的作品`);
+    } catch (err) {
+      errorToast(err, '按标签搜索失败');
+    } finally {
+      setSearching(false);
+    }
+  }
+  /** 把某个标签直接加入当前视图的屏蔽列表（结果卡片上点 ⊘ 触发） */
+  function blockTagDirectly(tag: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    const scope = isAll ? allScope(tab) : activeId;
+    if (!scope) return;
+    const prev = blockedTags.get(scope);
+    if (prev.some((x) => normalizeTag(x) === normalizeTag(tag))) {
+      toast(`「${tag}」已在屏蔽列表`);
+      return;
+    }
+    blockedTags.set(scope, [...prev, tag]);
+    setBlockRev((v) => v + 1);
+    toast(`已屏蔽标签「${tag}」`);
+  }
+
+  /** 选中单源时拉取该源在原网站的分类筛选维度 */
+  useEffect(() => {
+    setCategories([]);
+    setActiveCategory(null);
+    if (!activeId || isAll) return;
+    let alive = true;
+    sourcesApi.categories(activeId).then((r) => { if (alive) setCategories(r.categories || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [activeId, isAll]);
+
+  /** 点击某个分类选项 → 加载该分类的书（复刻原网站筛选） */
+  async function loadCategory(part: string, name: string, param: string) {
+    if (!activeId || isAll) return;
+    setActiveCategory({ part, name, param });
+    resetToList();
+    setDetail(null);
+    setResults([]);
+    setSearching(true);
+    try {
+      const r = await sourcesApi.categoryBooks(activeId, part, param, 1, blockedTags.get(activeId));
+      setResults(r.items || []);
+      setSearched(true);
+    } catch (err) { errorToast(err, '分类加载失败'); }
+    finally { setSearching(false); }
+  }
 
   /* ---- 历史层管理：详情=1，阅读器=2，列表=0 ---- */
   const setLayer = (n: number) => { viewLayerRef.current = n; };
@@ -618,6 +699,60 @@ export default function SourcesPage() {
     pushLayer(2); // 阅读器纳入历史，返回键退回详情/列表
   }
 
+  /** 详情页标签：后端 loadInfo 返回的字符串数组或分组对象，全部摊平，一个不漏 */
+  const detailTagList: string[] = (() => {
+    const raw = detail?.tags as unknown;
+    if (Array.isArray(raw)) return raw.map(String);
+    if (raw && typeof raw === 'object') return Object.values(raw).flat().map(String);
+    return [];
+  })();
+
+  /** 详情页点标签：在该书所属源内搜同类（不依赖当前选中源，聚合详情也能正确定位） */
+  function searchTagInDetail(tag: string) {
+    const src = list.find((s) => s.id === detailSourceId);
+    setKw(tag);
+    if (src) {
+      setDetail(null);
+      searchTagNowIn([src], tag);
+    } else {
+      searchByTag(tag);
+    }
+  }
+  async function searchTagNowIn(targets: SourceInfo[], tag: string) {
+    setSearching(true);
+    try {
+      const rs = await Promise.all(targets.map((s) =>
+        sourcesApi.search(s.id, tag, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
+      ));
+      const seen = new Set<string>();
+      const merged: SourceSearchItem[] = [];
+      for (let i = 0; i < rs.length; i++) {
+        for (const it of rs[i].items || []) {
+          const key = `${it.title.trim()}|${it.author || ''}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
+        }
+      }
+      setResults(merged);
+      setSearchMode('fuzzy');
+      setSearched(true);
+      if (!merged.length) toast(`「${tag}」没有找到同类作品`);
+    } catch (err) { errorToast(err, '按标签搜索失败'); }
+    finally { setSearching(false); }
+  }
+  /** 详情页点 ⊘：加入该书所属源的屏蔽清单 */
+  function blockTagInDetail(tag: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    const scope = detailSourceId && detailSourceId !== ALL_SOURCES ? detailSourceId : (isAll ? allScope(tab) : activeId);
+    if (!scope) return;
+    const prev = blockedTags.get(scope);
+    if (prev.some((x) => normalizeTag(x) === normalizeTag(tag))) { toast(`「${tag}」已在屏蔽列表`); return; }
+    blockedTags.set(scope, [...prev, tag]);
+    setBlockRev((v) => v + 1);
+    toast(`已屏蔽标签「${tag}」`);
+  }
+
   return (
     <main className="page">
       <div className="page-head" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -832,6 +967,27 @@ export default function SourcesPage() {
               ))}
             </div>
           )}
+
+          {/* 原网站分类筛选：复刻每个源官网的题材/状态/地区/BL-BG 等筛选维度 */}
+          {!detail && !isAll && !!categories.length && (
+            <div className="panel" style={{ padding: 10, marginBottom: 12 }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <b style={{ fontSize: 13 }}>{active?.name} · 官网筛选</b>
+                {activeCategory && (
+                  <button className="btn sm ghost" onClick={() => { setActiveCategory(null); setResults([]); setSearched(false); if (activeId) loadDiscover(activeId, discoverTab, 1); }}>清除筛选</button>
+                )}
+              </div>
+              {categories.map((g) => (
+                <div key={g.name} className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+                  <span className="muted" style={{ fontSize: 12, minWidth: 42 }}>{g.name}</span>
+                  {g.options.map((o) => (
+                    <button key={o.param} className={`chip ${activeCategory?.param === o.param ? 'active' : ''}`}
+                      onClick={() => loadCategory(g.name, o.name, o.param)}>{o.name}</button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
           {!searched && !detail && (
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <h2 style={{ margin: 0, fontSize: 15, marginTop: 4 }}>发现 · {isAll ? `全部${tab === 'comic' ? '漫画' : '小说'}` : (active?.name || '')}</h2>
@@ -860,7 +1016,13 @@ export default function SourcesPage() {
           {/* 搜索/发现结果 */}
           {!!shownResults.length && !detail && (
             <div className="comic-grid">
-              {shownResults.map((r, i) => (
+              {shownResults.map((r, i) => {
+                // 标签可能是字符串数组，或 { 分组: [...] } 对象——全部摊平展示，一个不漏
+                const raw = r.tags as unknown;
+                const tagList: string[] = Array.isArray(raw)
+                  ? raw.map(String)
+                  : (raw && typeof raw === 'object' ? Object.values(raw).flat().map(String) : []);
+                return (
                 <div key={i} className="comic-card" style={{ cursor: 'pointer' }} onClick={() => openComic(r)}>
                   <div className="cover">
                     <CoverImage src={r.cover ? coverUrl(r.sourceId || activeId, r.cover) : ''} title={r.title} />
@@ -868,9 +1030,27 @@ export default function SourcesPage() {
                   <div className="card-body">
                     <div className="card-title">{r.title}</div>
                     {r.author && <div className="muted" style={{ fontSize: 12 }}>{r.author}</div>}
+                    {!!tagList.length && (
+                      <div className="card-tag-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                        {tagList.map((t, ti) => (
+                          <span key={ti} className="card-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: 2,
+                            fontSize: 11, padding: '2px 4px', borderRadius: 5, background: 'var(--surface-2, rgba(128,128,128,.15))',
+                            border: '1px solid var(--border)', cursor: 'pointer' }}
+                            title={`点标签查找同类 · 右键屏蔽`}
+                            onClick={(e) => { e.stopPropagation(); searchByTag(t); }}
+                            onContextMenu={(e) => blockTagDirectly(t, e)}>
+                            {t}
+                            <button className="card-tag-block" title="屏蔽此标签"
+                              onClick={(e) => blockTagDirectly(t, e)}
+                              style={{ border: 0, background: 'transparent', color: 'var(--muted)', padding: '0 2px', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>⊘</button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -888,6 +1068,27 @@ export default function SourcesPage() {
                     <p className="muted" style={{ fontSize: 13, marginTop: 0, maxHeight: 84, overflow: 'hidden' }}>
                       {detail.description}
                     </p>
+                  )}
+                  {!!detailTagList.length && (
+                    <div className="detail-tags" style={{ margin: '4px 0 10px' }}>
+                      <div className="muted" style={{ fontSize: 11, marginBottom: 5 }}>
+                        本作品在原网站的标签（{detailTagList.length}）· 点击搜同类 / ⊘ 屏蔽
+                      </div>
+                      <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
+                        {detailTagList.map((t, ti) => (
+                          <span key={ti} className="detail-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: 2,
+                            fontSize: 11, padding: '3px 6px', borderRadius: 5, background: 'var(--surface-2, rgba(128,128,128,.15))',
+                            border: '1px solid var(--border)', cursor: 'pointer' }}
+                            title={`点击按「${t}」搜同类`}
+                            onClick={() => searchTagInDetail(t)}>
+                            {t}
+                            <button className="detail-tag-block" title="屏蔽此标签"
+                              onClick={(e) => blockTagInDetail(t, e)}
+                              style={{ border: 0, background: 'transparent', color: 'var(--muted)', padding: '0 2px', cursor: 'pointer', fontSize: 12, lineHeight: 1 }}>⊘</button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   )}
                   <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                     <button className="btn sm" onClick={() => backOneLayer()}>← 返回</button>

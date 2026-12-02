@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, social, exportUrl } from '../lib/api';
+import { api, social, exportUrl, sources } from '../lib/api';
 import type { ComicSummary, Stats } from '../types';
 import { ComicCard } from '../components/ComicCard';
 import { Icon } from '../components/Icon';
@@ -58,6 +58,24 @@ export function LibraryPage() {
   useEffect(() => {
     load();
   }, []);
+
+  // 打开书架时检查在线书源自动更新（内置定时自检 + 热修复已在服务端运行）：
+  // 对比上次快照，若有源恢复/新失效则提示一次；用 localStorage 节流，避免每次进书架都打扰。
+  useEffect(() => {
+    const KEY = 'cv_source_check_at';
+    const last = Number(localStorage.getItem(KEY) || 0);
+    if (Date.now() - last < 30 * 60 * 1000) return; // 30 分钟内只检查提示一次
+    let alive = true;
+    sources.checkOnOpen().then((r) => {
+      localStorage.setItem(KEY, String(Date.now()));
+      if (!alive || r.firstRun) return;
+      const rec = r.changed?.recovered || [];
+      const fail = r.changed?.failed || [];
+      if (rec.length) toast(`书源已自动修复：${rec.slice(0, 3).join('、')}${rec.length > 3 ? ` 等 ${rec.length} 个` : ''} ✓`);
+      else if (fail.length) toast(`注意：${fail.slice(0, 3).join('、')}${fail.length > 3 ? ` 等 ${fail.length} 个` : ''} 书源暂时不可用，已自动重试`);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [toast]);
 
   const tags = useMemo(() => {
     const set = new Set<string>();
@@ -372,7 +390,7 @@ export function LibraryPage() {
                 </button>
               )}
               <div className="chapter-thumb">
-                {c.coverUrl && <img src={c.coverUrl} alt="" loading="lazy" />}
+                {c.coverUrl && <img src={c.coverUrl} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
               </div>
               <div className="chapter-main">
                 <div className="chapter-title">

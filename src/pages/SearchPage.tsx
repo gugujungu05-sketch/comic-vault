@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { unisearch, mediaUrl, type UniFilters } from '../lib/api';
 import { Icon } from '../components/Icon';
-import { useErrorToast } from '../components/Toasts';
+import { useErrorToast, useToast } from '../components/Toasts';
 import type { UniversalMedia, UniTrendSection } from '../types';
+import { blockedTags, normalizeTag } from '../lib/blockedTags';
 
 type LangPref = 'auto' | 'chinese' | 'native' | 'romaji' | 'english';
 const LANG_PREFS: { key: LangPref; label: string; hint: string }[] = [
@@ -135,6 +136,7 @@ function categoryFacts(m: UniversalMedia): { k: string; v: string }[] {
 
 export function SearchPage() {
   const errorToast = useErrorToast();
+  const toast = useToast();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
@@ -154,6 +156,8 @@ export function SearchPage() {
   const [total, setTotal] = useState(0);
   const [detail, setDetail] = useState<UniversalMedia | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // 角色介绍站内弹窗：点击角色卡片直接在本站看中文介绍，不跳外站
+  const [charDetail, setCharDetail] = useState<NonNullable<UniversalMedia['characters']>[number] | null>(null);
   const [sections, setSections] = useState<UniTrendSection[]>([]);
   const [langPref, setLangPref] = useState<LangPref>(() => {
     const v = localStorage.getItem(LANG_KEY) as LangPref | null;
@@ -233,7 +237,8 @@ export function SearchPage() {
     try {
       const r = await unisearch.search(clean, cat, p, g, f);
       if (r.error) throw new Error(r.error);
-      const list = r.results || [];
+      const uniBlocked = blockedTags.get('__unisearch__');
+      const list = (r.results || []).filter((m) => !blockedTags.isBlocked(m.tagsOriginal || m.tags, uniBlocked));
       setResults((prev) => append ? [...prev, ...list] : list);
       setHasMore(!!r.hasNextPage);
       setTotal(r.total || 0);
@@ -250,6 +255,23 @@ export function SearchPage() {
       setLoading(false);
     }
   }, [errorToast, localizeList, genre, filters]);
+
+  /** 点标签 → 以该标签作关键词检索同类作品 */
+  function searchByTag(tag: string) {
+    setQuery(tag);
+    setDetail(null);
+    doSearch(tag, category, 1, false, genre, filters);
+  }
+  /** 屏蔽标签（全站检索维度）：带该标签的作品从结果中过滤 */
+  function blockTag(tag: string) {
+    const scope = '__unisearch__';
+    const prev = blockedTags.get(scope);
+    if (prev.some((x) => normalizeTag(x) === normalizeTag(tag))) return;
+    blockedTags.set(scope, [...prev, tag]);
+    toast(`已屏蔽标签「${tag}」`);
+    setDetail(null);
+    setResults((list) => list.filter((m) => !blockedTags.isBlocked(m.tagsOriginal || m.tags, blockedTags.get(scope))));
+  }
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -367,7 +389,8 @@ export function SearchPage() {
   // 站内打开作品详情：相关作品点击后不再跳英文 AniList，而是直接在本站加载详情。
   // 仅当条目 id 可被引擎识别（anilist:/bili:/douban 等）时站内打开，否则退回外链。
   const openRelated = (id: string, title: string, cover?: string) => {
-    if (!id || !/^(anilist|bili|douban|itunes|itunes-ebook):/.test(id)) return false;
+    // zhpack: 为内置中文数据包条目（原作小说/同作者作品），同样站内打开
+    if (!id || !/^(anilist|bili|douban|itunes|itunes-ebook|zhpack):/.test(id)) return false;
     // stub 仅作占位：openDetail 会立即用详情接口数据覆盖，故用 unknown 断言跳过必填字段检查
     const stub = { id, title, cover: cover || '', category: 'anime', links: [], source: '' } as unknown as UniversalMedia;
     openDetail(stub);
@@ -484,7 +507,7 @@ export function SearchPage() {
               {s.results.length ? (
                 <div className="media-row">
                   {s.results.map((m) => (
-                    <MediaCard key={m.id} m={m} pref={langPref} onOpen={() => openDetail(m)} />
+                    <MediaCard key={m.id} m={m} pref={langPref} onOpen={() => openDetail(m)} onTagClick={searchByTag} />
                   ))}
                 </div>
               ) : <p className="muted">暂无数据</p>}
@@ -505,7 +528,7 @@ export function SearchPage() {
             <>
               <div className="media-grid">
                 {results.map((m) => (
-                  <MediaCard key={m.id} m={m} pref={langPref} onOpen={() => openDetail(m)} />
+                  <MediaCard key={m.id} m={m} pref={langPref} onOpen={() => openDetail(m)} onTagClick={searchByTag} />
                 ))}
               </div>
               {hasMore && (
@@ -549,6 +572,7 @@ export function SearchPage() {
                   {formatLabel(detail) && <span className="badge">{formatLabel(detail)}</span>}
                   {detail.countryZh && <span className="badge">{detail.countryZh}</span>}
                   {detail.licensed && <span className="badge licensed"><Icon name="check" size={11} /> 正版授权</span>}
+                  {detail.zhPack && <span className="badge zhpack-badge">✓ 内置中文资料</span>}
                 </div>
 
                 {!!categoryFacts(detail).length && (
@@ -557,11 +581,28 @@ export function SearchPage() {
                   </div>
                 )}
 
-                {((detail.studios?.length || 0) > 0 || !!detail.origin || (detail.rankings?.length || 0) > 0) && (
+                {((detail.studios?.length || 0) > 0 || !!detail.origin || (detail.rankings?.length || 0) > 0
+                  || detail.authorZh || detail.artistZh || detail.publisherZh || detail.yearTextZh || detail.statusTextZh) && (
                   <div className="detail-production">
+                    {detail.authorZh && (
+                      <div className="prod-line"><span className="prod-k">原作 / 作者</span>
+                        <span className="prod-v">{detail.authorZh}</span></div>
+                    )}
+                    {detail.artistZh && (
+                      <div className="prod-line"><span className="prod-k">作画 / 制作</span>
+                        <span className="prod-v">{detail.artistZh}</span></div>
+                    )}
+                    {detail.publisherZh && (
+                      <div className="prod-line"><span className="prod-k">出版 / 连载</span>
+                        <span className="prod-v">{detail.publisherZh}</span></div>
+                    )}
                     {!!detail.studios?.length && (
                       <div className="prod-line"><span className="prod-k">制作 / 出版</span>
                         <span className="prod-v">{detail.studios!.map((s) => s.name).join('、')}</span></div>
+                    )}
+                    {(detail.yearTextZh || detail.statusTextZh) && (
+                      <div className="prod-line"><span className="prod-k">连载信息</span>
+                        <span className="prod-v">{[detail.yearTextZh, detail.statusTextZh].filter(Boolean).join(' · ')}</span></div>
                     )}
                     {detail.origin && <div className="prod-line"><span className="prod-k">原作来源</span><span className="prod-v">{originLabel(detail.origin)}</span></div>}
                     {!!detail.rankings?.length && (
@@ -582,7 +623,15 @@ export function SearchPage() {
                 )}
 
                 {!!detail.tags?.length && (
-                  <div className="detail-tags">{detail.tags.slice(0, 20).map((t, i) => <span key={i} className="tag">{t}</span>)}</div>
+                  <div className="detail-tags">
+                    <span className="muted" style={{ fontSize: 11, width: '100%' }}>标签（{detail.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</span>
+                    {detail.tags.map((t, i) => (
+                      <span key={i} className="tag tag-clickable" title={`点击按「${t}」筛选同类`} onClick={() => searchByTag(t)}>
+                        {t}
+                        <button className="tag-block-x" title="屏蔽此标签" onClick={(e) => { e.stopPropagation(); blockTag(t); }}>⊘</button>
+                      </span>
+                    ))}
+                  </div>
                 )}
 
                 {!!detail.synonyms?.length && (
@@ -679,24 +728,48 @@ export function SearchPage() {
 
                 {!!detail.characters?.length && (
                   <div className="detail-rel">
-                    <h3>主要角色</h3>
+                    <h3>主要角色{detail.zhPack ? <span className="rel-local-tag">· 站内中文介绍</span> : null}</h3>
                     <div className="rel-row">
                       {detail.characters.map((c, i) => {
-                        const cv = c.voiceActors?.[0]?.name;
-                        // 角色无独立站内条目，点击跳中文百科（萌娘百科）搜角色中文名，而非英文 AniList
-                        const zhCharUrl = `https://zh.moegirl.org.cn/${encodeURIComponent(c.name)}`;
+                        const cv = c.cv || c.voiceActors?.[0]?.name;
+                        // 全部角色统一站内弹窗展示中文名/原名/角色定位/介绍，不再用角色名拼百科 URL（必然 404）
                         return (
-                          <a key={i} className="rel-item" href={zhCharUrl} target="_blank" rel="noreferrer" title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}（点击看中文介绍）` : `${c.name}${cv ? ` · CV ${cv}` : ''}（点击看中文介绍）`}>
+                          <button key={i} type="button" className="rel-item rel-item-btn" onClick={() => setCharDetail(c)}
+                            title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）` : `${c.name}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）`}>
                             {c.image ? <img src={c.image} alt="" /> : <div className="rel-ph"><Icon name="user" size={18} /></div>}
                             <span>{c.name}</span>
+                            {c.role && <em className="rel-role">{c.role}</em>}
                             {cv && <em className="rel-cv">CV {cv}</em>}
-                          </a>
+                          </button>
                         );
                       })}
                     </div>
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 角色介绍站内弹窗：完全本地中文内容，不跳外站 */}
+      {charDetail && (
+        <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
+          <div className="modal char-detail" onClick={(e) => e.stopPropagation()}>
+            <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
+            <div className="char-head">
+              {charDetail.image ? <img src={charDetail.image} alt="" className="char-avatar" /> : <div className="char-avatar-ph"><Icon name="user" size={36} /></div>}
+              <div className="char-head-info">
+                <h2>{charDetail.name}</h2>
+                {charDetail.role && <span className="char-role">{charDetail.role}</span>}
+                {charDetail.nameOriginal && <p className="muted sm-text">原名：{charDetail.nameOriginal}</p>}
+                {charDetail.alias && <p className="muted sm-text">别名：{charDetail.alias}</p>}
+                {(charDetail.cv || charDetail.voiceActors?.[0]?.name) && <p className="sm-text">声优 / CV：{charDetail.cv || charDetail.voiceActors?.[0]?.name}</p>}
+              </div>
+            </div>
+            <div className="char-body">
+              <h3>角色介绍</h3>
+              <p>{charDetail.description || '暂无角色介绍。'}</p>
             </div>
           </div>
         </div>
@@ -713,7 +786,7 @@ function originLabel(o: string) {
   return map[o] || o;
 }
 
-function MediaCard({ m, pref, onOpen }: { m: UniversalMedia; pref: LangPref; onOpen: () => void }) {
+function MediaCard({ m, pref, onOpen, onTagClick }: { m: UniversalMedia; pref: LangPref; onOpen: () => void; onTagClick?: (t: string) => void }) {
   const main = displayTitle(m, pref);
   const watch = (m.links || []).filter((l) => l.type === 'watch');
   const cat = categoryBadge(m);
@@ -730,7 +803,7 @@ function MediaCard({ m, pref, onOpen }: { m: UniversalMedia; pref: LangPref; onO
       <div className="media-title" title={main}>{main}</div>
       <div className="media-subtitle" title={subTitle(m, pref, main)}>{subTitle(m, pref, main) || (m.category === 'novel' && m.author ? `作者：${m.author}` : '')}</div>
       {!!tags.length && (
-        <div className="media-tags">{tags.map((t, i) => <span className="media-tag" key={i}>{t}</span>)}</div>
+        <div className="media-tags">{tags.map((t, i) => <span className="media-tag media-tag-click" key={i} title={`点击按「${t}」筛选同类`} onClick={(e) => { e.stopPropagation(); onTagClick?.(t); }}>{t}</span>)}</div>
       )}
       <div className="media-sub">
         <span>{m.year || '—'}</span>

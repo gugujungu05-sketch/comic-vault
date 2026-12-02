@@ -58,14 +58,19 @@ import java.nio.charset.StandardCharsets;
 /**
  * 漫画库手机客户端。
  *
- * v3.0：界面是打包在本地的独立客户端（assets/app），不再直接显示网站页面。
- * 通过 Java 桥直连同一台服务器的 /api，账号与漫画和网站 / 桌面端实时互通。
+ * v3.4：默认直接加载网站页面（React 版，与网页 / 桌面端 100% 一致）。
+ * 网站的全部能力（全站检索 / 分类 / 题材筛选 / 多语言标题 / 中文介绍）都是最新，
+ * 且 API 走异步 fetch，不再因同步 Java 桥阻塞主线程而「点一下就卡住」。
+ * 保留本地独立界面（assets/app）作为可选，在设置里可切回，满足离线 / 原生导入场景。
+ * 网站在 WebView 内运行时注入精简 CVAndroid 桥，保留保存图片 / 版本显示等原生能力。
  */
 public class MainActivity extends Activity {
 
     private static final String PREFS = "cv_config";
     private static final String KEY_URL = "server_url";
     private static final String KEY_THEME = "theme";
+    /** 界面模式：web=直接加载网站（默认，与网站 100% 一致）；local=本地独立界面 */
+    private static final String KEY_UI_MODE = "ui_mode";
     /** 支持的主题集合（与网站 / 桌面端保持一致） */
     private static final java.util.Set<String> VALID_THEMES = new java.util.HashSet<>(java.util.Arrays.asList(
             "dark", "light", "sea", "forest", "sunset", "sakura"));
@@ -74,7 +79,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1001;
     /** 独立客户端「多选导入」使用的原生文件选择器 */
     private static final int REQ_PICK_IMPORT = 1002;
-    private static final String APP_VERSION = "3.4.0.65.0";
+    private static final String APP_VERSION = "3.4.0.68.0";
     private static final String LOCAL_APP_URL = "file:///android_asset/app/index.html";
     private static final String DRIVE_ZIP_URL = "https://www.workbuddy.cn/space/d/owdGBbPU0yzY2UrQGvierZ";
     private static final String KEY_UPDATE_HINT = "last_update_hint";
@@ -99,6 +104,28 @@ public class MainActivity extends Activity {
     private static final byte[] NOOP_SW =
             ("/* ComicVault Android: Service Worker intentionally disabled. */\n")
                     .getBytes(StandardCharsets.UTF_8);
+
+    /**
+     * 网站版界面（React）在 WebView 内运行时注入的精简原生桥。
+     * 网站 util.ts / SettingsPage.tsx 会检测 window.CVAndroid，
+     * 存在即用原生能力（保存图片到相册、显示客户端版本、检查/安装更新、选本地文件）。
+     * Java 的 @JavascriptInterface 是同步返回字符串，这里包成 Promise 形态。
+     */
+    private static final String WEB_BRIDGE_JS =
+            "(function(){"
+            + "if(window.CVAndroid)return;"
+            + "var A=window.AndroidHost;if(!A)return;"
+            + "var J=function(s){try{return JSON.parse(s)}catch(e){return {}}};"
+            + "window.CVAndroid={"
+            + "version:'" + APP_VERSION + "',platform:'android',"
+            + "saveImage:function(d,n){return Promise.resolve(J(A.saveImage(d,n)))}"
+            + ",imageToDataUrl:function(u){return Promise.resolve(A.imageToDataUrl(u)||'')}"
+            + ",checkUpdate:function(){return Promise.resolve(J(A.checkUpdate()))}"
+            + ",installUpdate:function(u){return Promise.resolve(J(A.installUpdate(u)))}"
+            + ",openExternal:function(u){return Promise.resolve(A.openExternal(u))}"
+            + ",siteUrl:function(){return Promise.resolve(A.siteUrl())}"
+            + "};"
+            + "})();";
 
     private WebView web;
     private View loadingView;
@@ -212,6 +239,11 @@ public class MainActivity extends Activity {
                 if (!loadFailed) {
                     loadingView.setVisibility(View.GONE);
                     errorView.setVisibility(View.GONE);
+                }
+                // 网站版界面：注入精简 CVAndroid 桥，让网站识别为 App 并启用原生能力。
+                // 页面可能多次 onPageFinished（SPA 导航），注入脚本有幂等保护。
+                if (!isLocalUi() && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    web.evaluateJavascript(WEB_BRIDGE_JS, null);
                 }
             }
 
@@ -555,6 +587,23 @@ public class MainActivity extends Activity {
             String code = base.getQueryParameter("sharecode");
             Uri.Builder b = base.buildUpon().path(path).clearQuery();
             if (code != null) b.appendQueryParameter("sharecode", code);
+            // <img src> 无法带 x-cv-token 头，跨域托管网关又会吞 cookie，
+            // 导致 assetGuard 判 403 封面破图。把 WebView 里的 cv_sid 会话 cookie
+            // 作为 cvtoken 拼到 /api/files 等资源地址，attachUser 解析后放行。
+            if (path != null && (path.startsWith("/api/files/") || path.startsWith("/api/export/"))) {
+                try {
+                    String ck = CookieManager.getInstance().getCookie(currentUrl);
+                    if (ck != null) {
+                        for (String part : ck.split(";")) {
+                            String kv = part.trim();
+                            if (kv.startsWith("cv_sid=")) {
+                                b.appendQueryParameter("cvtoken", kv.substring(7));
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
             return b.build().toString();
         }
 
@@ -700,7 +749,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public String closeReader() {
-            runOnUiThread(() -> web.loadUrl(LOCAL_APP_URL));
+            runOnUiThread(() -> web.loadUrl(isLocalUi() ? LOCAL_APP_URL : currentUrl));
             return "{}";
         }
 
@@ -855,8 +904,20 @@ public class MainActivity extends Activity {
         loadFailed = false;
         errorView.setVisibility(View.GONE);
         loadingView.setVisibility(View.VISIBLE);
-        if (loadingUrlText != null) loadingUrlText.setText(currentUrl);
-        web.loadUrl(LOCAL_APP_URL);
+        boolean useLocal = isLocalUi();
+        if (loadingUrlText != null) loadingUrlText.setText(useLocal ? LOCAL_APP_URL : currentUrl);
+        // 默认直接加载网站（与网页/桌面端 100% 一致，异步 fetch 不卡顿）；
+        // 仅当用户在设置里明确切到「本地界面」时才加载打包的旧界面。
+        web.loadUrl(useLocal ? LOCAL_APP_URL : currentUrl);
+    }
+
+    private boolean isLocalUi() {
+        return "local".equals(prefs().getString(KEY_UI_MODE, "web"));
+    }
+
+    private void setUiMode(String mode) {
+        prefs().edit().putString(KEY_UI_MODE, mode).apply();
+        loadSite();
     }
 
     private void showError(String message) {
@@ -918,9 +979,10 @@ public class MainActivity extends Activity {
     }
 
     private void showSettingsMenu() {
+        final String switchLabel = isLocalUi() ? "切换到网站界面（推荐）" : "切换到本地界面";
         String[] items = {
                 "查看服务器地址", "在浏览器打开网站", "检查更新",
-                "切换服务器地址", "关于与版本"
+                "切换服务器地址", switchLabel, "关于与版本"
         };
         new AlertDialog.Builder(this)
                 .setTitle("软件设置 · 漫画库 v" + APP_VERSION)
@@ -930,7 +992,13 @@ public class MainActivity extends Activity {
                         case 1: openExternally(Uri.parse(currentUrl)); break;
                         case 2: checkUpdate(false); break;
                         case 3: showServerDialog(); break;
-                        case 4: showAboutDialog(); break;
+                        case 4:
+                            setUiMode(isLocalUi() ? "web" : "local");
+                            Toast.makeText(this,
+                                    isLocalUi() ? "已切换到本地界面" : "已切换到网站界面",
+                                    Toast.LENGTH_SHORT).show();
+                            break;
+                        case 5: showAboutDialog(); break;
                         default: break;
                     }
                 })
@@ -960,8 +1028,9 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("关于 漫画库")
                 .setMessage("手机客户端 v" + APP_VERSION + "\n\n网站地址：\n" + currentUrl
-                        + "\n\n这是独立客户端界面，通过服务器 API 与网页 / 桌面软件实时同步；"
-                        + "检查更新请在「设置」里进行。")
+                        + "\n\n默认直接显示网站界面，与网页 / 桌面软件功能完全一致；"
+                        + "当前界面：" + (isLocalUi() ? "本地版" : "网站版")
+                        + "（可在设置里切换）。检查更新请在「设置」里进行。")
                 .setPositiveButton("知道了", null)
                 .show();
     }

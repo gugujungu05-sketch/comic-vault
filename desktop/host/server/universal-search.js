@@ -102,6 +102,14 @@ const TAG_ZH = {
   'Gothic':'哥特','Noir':'黑色电影','Film Noir':'黑色电影','Splatter':'血浆','Torture':'酷刑','Psychological Horror':'心理恐怖',
   'Body Horror':'肉体恐怖','Cosmic Horror':'宇宙恐怖','Eldritch':'诡秘','Lovecraftian':'克苏鲁',
   'Space Western':'太空西部','Space Fantasy':'太空奇幻','Planetary Romance':'行星传奇','Solar System':'太阳系',
+  // Apple App Store / Apple Music 分类（iTunes 来源标签中文化）
+  'Games':'游戏','Entertainment':'娱乐','Education':'教育','Lifestyle':'生活','Health & Fitness':'健康健美',
+  'Photo & Video':'摄影与录像','Social Networking':'社交','Reference':'参考资料','Travel':'旅行',
+  'Shopping':'购物','Sports':'体育','News':'新闻','Business':'商务','Utilities':'工具','Productivity':'效率',
+  'Finance':'财务','Weather':'天气','Food & Drink':'美食佳饮','Stickers':'贴纸','Catalog':'商品',
+  'Newsstand':'报刊杂志','Role Playing':'角色扮演','Puzzle':'益智','Strategy':'策略','Simulation':'模拟',
+  'Racing':'竞速','Casual':'休闲','Board':'桌游','Card':'卡牌','Music & Audio':'音乐','Books':'图书',
+  'Comics':'漫画','Manga':'漫画','Kids Games':'儿童游戏','Action Games':'动作游戏',
 };
 
 const FORMAT_ZH = {
@@ -399,9 +407,34 @@ const NAME_ZH = {
   'Kaguya Shinomiya':'四宫辉夜','Miyuki Shirogane':'白银御行','Kaguya-sama':'辉夜大小姐想让我告白',
   'Houtarou Oreki':'折木奉太郎','Eru Chitanda':'千反田爱瑠','OreGairu':'我的青春恋爱物语果然有问题',
   // 榜单语境
+  // 榜单常见日文/英文热门作品（列表首次加载即中文，无需等 GLM）
+  'Solo Leveling':'我独自升级','나 혼자만 레벨업':'我独自升级','Ore dake Level Up na Ken':'我独自升级',
+  'Blue Lock':'蓝色监狱','BLUELOCK':'蓝色监狱','Haikyuu!!':'排球少年!!','Haikyuu':'排球少年',
+  'Spy x Family':'间谍过家家','SPY×FAMILY':'间谍过家家','Tokyo Revengers':'东京复仇者',
+  'Oshi no Ko':'我推的孩子','【推しの子】':'我推的孩子','Dandadan':'胆大党','ダンダダン':'胆大党',
+  'Kaiju No. 8':'怪兽8号','怪獣8号':'怪兽8号','The Apothecary Diaries':'药屋少女的呢喃',
+  '薬屋のひとりごと':'药屋少女的呢喃','Dungeon Meshi':'迷宫饭','ダンジョン飯':'迷宫饭',
+  'Hell\'s Paradise':'地狱乐','Jigokuraku':'地狱乐','Vinland Saga':'冰海战记','Berserk':'剑风传奇',
+  'Mushoku Tensei':'无职转生','Re:ZERO -Starting Life in Another World-':'Re:从零开始的异世界生活',
+  'That Time I Got Reincarnated as a Slime':'关于我转生变成史莱姆这档事','Overlord':'OVERLORD',
+  'Sword Art Online':'刀剑神域','Fullmetal Alchemist: Brotherhood':'钢之炼金术师 FA',
+  'Steins;Gate':'命运石之门','Psycho-Pass':'心理测量者','Neon Genesis Evangelion':'新世纪福音战士',
+  'Cowboy Bebop':'星际牛仔','Ghost in the Shell':'攻壳机动队','Detective Conan':'名侦探柯南',
+  'Dragon Ball':'龙珠','Dragon Ball Z':'龙珠Z','One-Punch Man':'一拳超人','Mob Psycho 100':'灵能百分百',
+  'Kaguya-sama: Love Is War':'辉夜大小姐想让我告白','The Promise of Neverland':'约定的梦幻岛',
+  'Yakusoku no Neverland':'约定的梦幻岛','Tsuki ga Kirei':'月色真美','Hyouka':'冰菓',
+  'Bocchi the Rock!':'孤独摇滚!','Lycoris Recoil':'莉可丽丝','Summertime Render':'夏日重现',
+  'To Your Eternity':'致不灭的你','Ranking of Kings':'国王排名','Made in Abyss':'来自深渊',
+  // 榜单语境
   'highest rated all time':'史上评分最高','most popular all time':'史上最热门',
   'highest rated':'评分最高','most popular':'最热门','top rated':'评分最高',
   'favorite':'最受欢迎','trending':'正在热播',
+  // 韩漫 / 国漫热门（搜索结果中文标题兜底）
+  'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna':'怪谈上班','괴담에 떨어져도 출근을 해야 하는구나':'怪谈上班',
+  'Got Dropped into a Ghost Story, Still Gotta Work':'怪谈上班',
+  'Debut Mot Hamyeon Jungneun Byeong Geollim':'出道死','데뷔 못 하면 죽는 병 걸림':'出道死',
+  'Omniscient Reader':'全知读者视角','전지적 독자 시점':'全知读者视角',
+  'The Beginning After The End':'没有尽头的开始','나 혼자만 레벨업':'我独自升级',
 };
 function zhName(s) {
   const key = String(s || '').trim();
@@ -712,6 +745,24 @@ const ZH_ALIAS = {
   '鬼灭之刃': 'Kimetsu no Yaiba', '善逸': 'Kimetsu no Yaiba', '伊之助': 'Kimetsu no Yaiba', '义勇': 'Kimetsu no Yaiba',
   '海贼王': 'ONE PIECE', '罗': 'ONE PIECE', '山治': 'ONE PIECE', '乔巴': 'ONE PIECE', '罗宾': 'ONE PIECE', '弗兰奇': 'ONE PIECE',
   '进击的巨人': 'Shingeki no Kyojin', '利威尔': 'Shingeki no Kyojin', '兵长': 'Shingeki no Kyojin', '阿尔敏': 'Shingeki no Kyojin',
+  // 2025-2026 热门韩漫 / 国漫 / 新番（用户搜不到、简称召回差的高频作品）
+  '怪谈上班': 'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna', '怪谈降临也要上班': 'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna',
+  '即使怪谈降临也要上班': 'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna', '就算陷入怪谈也得去上班啊': 'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna',
+  '怪谈出勤': 'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna', '掉进怪谈也要上班': 'Goedame Tteoreojyeodo Chulgeuneul Haeya Haneunguna',
+  '出道死': 'Debut Mot Hamyeon Jungneun Byeong Geollim', '不出道就会死': 'Debut Mot Hamyeon Jungneun Byeong Geollim',
+  '患上不出道就会死的病': 'Debut Mot Hamyeon Jungneun Byeong Geollim', '患上不出道就會死的病': 'Debut Mot Hamyeon Jungneun Byeong Geollim',
+  '데뷔 못 하면 죽는 병 걸림': 'Debut Mot Hamyeon Jungneun Byeong Geollim',
+  '我独自升级': 'Solo Leveling', '独自升级': 'Solo Leveling', '只有我升级': 'Solo Leveling',
+  '全职猎人': 'Hunter x Hunter', '猎人': 'Hunter x Hunter', '小杰': 'Hunter x Hunter',
+  ' begonia': 'Omniscient Reader', '全知读者视角': 'Omniscient Reader', '全知全能的读者': 'Omniscient Reader',
+  'aphrodite': 'The Beginning After The End', '_END': 'The Beginning After The End',
+  '一世之尊': 'The Beginning After The End', '大乘期才有逆袭系统': 'Invincible',
+  '完美世界': 'Perfect World', '遮天': 'Shrouding the Heavens', '诡秘之主': 'Lord of the Mysteries',
+  '斗破苍穹': 'Battle Through the Heavens', '斗罗大陆': 'Douluo Dalu', '天官赐福': 'Heaven Official Blessing',
+  '魔道祖师': 'Mo Dao Zu Shi', '陈情令': 'Mo Dao Zu Shi', '魏无羡': 'Mo Dao Zu Shi',
+  '时光代理人': 'Link Click', '天赐的声音': 'Link Click',
+  '时光Agent': 'Link Click', '中国奇谭': 'Chinese Folktales',
+  '葬送的芙莉莲': 'Sousou no Frieren', '鬼灭': 'Kimetsu no Yaiba',
 };
 function expandQuery(q) {
   const key = String(q || '').trim();
@@ -752,15 +803,53 @@ function anilistConstraint(catRaw) {
   }
 }
 
-/* 正版发布平台中文名（把 AniList 的 site 名映射成用户看得懂的多语言平台名） */
+/* 平台中文名（把 AniList externalLinks 的英文 site 名映射成中文平台名 + 语言/地区标注）。
+   作用于所有作品的全局映射，不是逐部手写。key 为 AniList 原始 site 名。
+   值：[中文显示名, 语言标注] —— 语言标注用于前端「哪里能看」分组里的小字。 */
 const WATCH_SITE_ZH = {
-  'Crunchyroll': 'Crunchyroll', 'Netflix': 'Netflix', 'Bilibili TV': '哔哩哔哩（海外）',
-  'Bilibili': '哔哩哔哩', 'Hulu': 'Hulu', 'Amazon Prime Video': 'Amazon Prime Video',
-  'Disney+': 'Disney+', 'YouTube': 'YouTube', 'Official Site': '官方网站',
+  // 动画综合
+  'Crunchyroll': 'Crunchyroll（正版）', 'Netflix': 'Netflix（正版）', 'Bilibili TV': '哔哩哔哩（海外·正版）',
+  'Bilibili': '哔哩哔哩（正版）', 'Hulu': 'Hulu（正版）', 'Amazon Prime Video': 'Amazon Prime（正版）',
+  'Amazon': 'Amazon Prime（正版）', 'Disney+': 'Disney+（正版）', 'YouTube': 'YouTube',
+  'Official Site': '官方网站', 'Amazon Prime': 'Amazon Prime（正版）',
+  // 韩国漫画/小说正版
+  'KakaoPage': 'KakaoPage（韩国·正版）', 'Kakao Webtoon': 'Kakao Webtoon（韩国·正版）',
+  'Kakao Webtoon (Thai)': 'Kakao Webtoon（泰国·正版）', 'Daum Webtoon': 'Daum Webtoon（韩国·正版）',
+  'RIDI': 'RIDI / 리디（韩国·正版）', 'ridibooks': 'RIDI / 리디북스（韩国·正版）',
+  'NAVER Webtoon': 'NAVER Webtoon（韩国·正版）', 'Naver Webtoon': 'NAVER Webtoon（韩国·正版）',
+  'NAVER Series': 'NAVER Series（韩国·正版）', 'Naver Series': 'NAVER Series（韩国·正版）',
+  'Tistory': 'Tistory（韩国）', 'Lezhin Comics': 'Lezhin Comics（韩国·正版）',
+  'Toomics': 'Toomics（韩国·正版）', 'Comico': 'Comico（韩国·正版）',
+  'Bomtoon': 'Bomtoon（韩国·正版）', 'Mr. Blue': 'Mr.Blue（韩国·正版）',
+  // 日本正版
+  'Piccoma': 'Piccoma（日本·正版）', 'Shonen Jump+': '少年Jump+（日本·正版）',
+  'Manga Plus': 'MANGA Plus（日本·正版）', 'Comic Shogakukan': '小学馆漫画（日本·正版）',
+  'Comic Kodansha': '讲谈社漫画（日本·正版）', 'Cycomi': 'Cycomi（日本·正版）',
+  'Ganma': 'Ganma（日本·正版）', 'Mecha Comic': 'Mecha Comic（日本·正版）',
+  // 中文正版
+  'WEBTOON': 'LINE WEBTOON（中文·正版）', 'Webtoon': 'LINE WEBTOON（中文·正版）',
+  'LINE Webtoon': 'LINE WEBTOON（中文·正版）', 'Bilibili Comics': '哔哩哔哩漫画（中文·正版）',
+  'QQ阅读': 'QQ阅读（中文·正版）', '起点中文网': '起点中文网（中文·正版）',
+  // 欧美正版
+  'Tapas': 'Tapas（英文·正版）', 'Webtoon (English)': 'WEBTOON（英文·正版）',
+  'Viz': 'VIZ Media（英文·正版）', 'Manga Plus (English)': 'MANGA Plus（英文·正版）',
+  // 免费/信息
+  'MyAnimeList': 'MyAnimeList（资料）', 'AniList': 'AniList（资料）',
+  'Wikipedia': '维基百科', 'Google Books': 'Google 图书',
 };
+/* 免费在线阅读源：所有漫画作品通用，按标题去 MangaDex 查直达作品页（免费正版聚合）。 */
 function watchSiteName(site) {
-  return WATCH_SITE_ZH[site] || site || '观看平台';
+  const v = WATCH_SITE_ZH[site];
+  if (Array.isArray(v)) return v[0] || site || '观看平台';
+  return v || site || '观看平台';
 }
+/* 把 AniList 的语言标注中文化（Korean→韩语 等） */
+const LANG_ZH = {
+  Korean: '韩语', Japanese: '日语', Chinese: '中文', English: '英语', Thai: '泰语',
+  'zh-Hans': '简体中文', 'zh-Hant': '繁体中文', 'pt-BR': '葡萄牙语', Spanish: '西班牙语',
+  French: '法语', German: '德语', Indonesian: '印尼语', Vietnamese: '越南语',
+};
+function langZh(s) { return LANG_ZH[s] || s || ''; }
 
 /* 中文网站入口：为详情补充中文权威站/百科/正版平台的「直接看介绍」搜索链接。
    之前外链几乎全是 AniList / Crunchyroll / Twitter 等英文站，用户点开跳英文。
@@ -773,8 +862,12 @@ function zhSiteLinks(title, category) {
   const enc = encodeURIComponent(q);
   const out = [];
   const add = (site, url, color) => out.push({ site, rawSite: site.replace(/（中文）$/, ''), url, type: 'zh', language: 'zh', color });
-  // 通用中文二次元百科（覆盖动画/漫画/小说/角色）
-  add('萌娘百科（中文）', `https://zh.moegirl.org.cn/${enc}`, '#2b6cb0');
+  // 番组计划 Bangumi：中文 ACG 数据库，动画/漫画/小说/角色条目最全。
+  // 本环境 api.bgm.tv 被 DNS 劫持不可达，但条目搜索页可直接打开，作为中文站入口最有价值。
+  const bgmCat = category === 'manga' || category === 'novel' ? 2 : 1;
+  add('番组计划Bangumi（中文）', `https://bgm.tv/subject_search/${enc}?cat=${bgmCat}`, '#2e5eaa');
+  // 通用中文二次元百科：用站内搜索页而非直接拼条目路径（作品名无条目会 404）
+  add('萌娘百科（中文）', `https://zh.moegirl.org.cn/Special:搜索/${enc}`, '#2b6cb0');
   add('百度百科（中文）', `https://baike.baidu.com/item/${enc}`, '#2932e1');
   add('哔哩哔哩（中文）', `https://search.bilibili.com/all?keyword=${enc}`, '#fb7299');
   if (category === 'movie') {
@@ -793,7 +886,42 @@ function zhSiteLinks(title, category) {
     add('哔哩哔哩漫画（中文）', `https://manga.bilibili.com/search?keyword=${enc}`, '#fb7299');
     add('豆瓣（中文）', `https://search.douban.com/subject_search?search_text=${enc}`, '#2e963f');
   }
-  return out.slice(0, 6);
+  return out.slice(0, 8);
+}
+
+/* ===== 免费在线源补全（全局，对所有漫画作品生效）=====
+   MangaDex 是免费、多语言（含中文）的正版漫画聚合库，覆盖上万部作品。
+   按 AniList 的英文/罗马音标题查 MangaDex，命中则给出 mangadex.org/title/{uuid} 直达作品页。
+   带内存缓存避免重复请求；失败静默跳过，不影响主详情。 */
+const MANGADEX_API = 'https://api.mangadex.org';
+const mdCache = new Map();          // key -> { url, title } | null
+const mdInFlight = new Map();
+async function findFreeSource(titles) {
+  const cand = [...new Set((titles || []).filter(Boolean).map((s) => String(s).trim()).filter((s) => s.length >= 3))].slice(0, 4);
+  if (!cand.length) return null;
+  const key = cand.join('|');
+  if (mdCache.has(key)) return mdCache.get(key);
+  if (mdInFlight.has(key)) return mdInFlight.get(key);
+  const task = (async () => {
+    for (const t of cand) {
+      try {
+        const url = `${MANGADEX_API}/manga?title=${encodeURIComponent(t)}&limit=5`;
+        const r = await fetch(url, { headers: { 'User-Agent': 'ComicVault/1.0' }, signal: AbortSignal.timeout(9000) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        const hit = (j?.data || [])[0];
+        if (hit?.id) {
+          const res = { url: `https://mangadex.org/title/${hit.id}`, title: hit.attributes?.title?.en || t };
+          mdCache.set(key, res);
+          return res;
+        }
+      } catch { /* 静默：免费源不可用不影响主流程 */ }
+    }
+    mdCache.set(key, null);
+    return null;
+  })().finally(() => mdInFlight.delete(key));
+  mdInFlight.set(key, task);
+  return task;
 }
 
 async function anilistRequest(query, variables) {
@@ -890,7 +1018,8 @@ function normalizeItunes(x, category) {
     origin: '', licensed: true,
     studios: developer ? [{ name: developer, siteUrl: x.artistViewUrl || x.sellerUrl || url }] : [],
     rankings: [],
-    tags: genres.length ? genres : [x.primaryGenreName, x.genreName].filter(Boolean),
+    tags: localizedTags(genres.length ? genres : [x.primaryGenreName, x.genreName].filter(Boolean)),
+    tagsOriginal: genres.length ? genres : [x.primaryGenreName, x.genreName].filter(Boolean),
     price,
     links: url ? [{ site: category === 'game' ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
     streamingEpisodes: [], relations: [],
@@ -945,7 +1074,7 @@ function normalizeItunesEbook(x, country) {
     author,
     studios: author ? [{ name: author, siteUrl: x.artistViewUrl || '' }] : [],
     rankings: [],
-    tags: genres.slice(0, 12),
+    tags: localizedTags(genres.slice(0, 12)),
     tagsOriginal: genres.slice(0, 12),
     price: x.formattedPrice || '',
     currency: x.currency || '',
@@ -956,18 +1085,34 @@ function normalizeItunesEbook(x, country) {
 
 /** 豆瓣读书搜索建议 → 统一结构（subCategory: book —— 中文实体小说/网文） */
 async function doubanBookSearch(q, limit = 10) {
-  const url = `https://book.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 12000);
-  try {
-    const r = await fetch(url, {
-      headers: { 'User-Agent': UA_DEFAULT, 'Referer': 'https://book.douban.com/' },
-      signal: ac.signal,
+  // 搜索页 __DATA__ 为主：17 条左右，带评分/封面；suggest 兜底
+  const pageItems = await doubanSearchPage(q, 'book', Math.max(30, limit * 2));
+  const fromPage = pageItems.map((x) => {
+    if (!x.title) return null; // 过滤掉搜索页里的 None 标题占位
+    const rating = x.rating && typeof x.rating === 'object' ? x.rating : null;
+    return normalizeDoubanBook({
+      id: x.id, title: x.title, url: x.url,
+      pic: x.cover_url || x.cover,
+      score: rating && rating.value > 0 ? rating.value : null,
+      author_name: '',
     });
-    if (!r.ok) throw new Error(`豆瓣 HTTP ${r.status}`);
-    const rows = await r.json();
-    return (Array.isArray(rows) ? rows : []).slice(0, limit);
-  } finally { clearTimeout(timer); }
+  }).filter(Boolean);
+  let fromSuggest = [];
+  try {
+    const url = `https://book.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 12000);
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT, Referer: 'https://book.douban.com/' }, signal: ac.signal });
+      if (r.ok) {
+        const rows = await r.json();
+        fromSuggest = (Array.isArray(rows) ? rows : []).slice(0, limit).map(normalizeDoubanBook).filter(Boolean);
+      }
+    } finally { clearTimeout(timer); }
+  } catch { /* ignore */ }
+  const seen = new Set(fromPage.map((x) => String(x.id)));
+  const merged = [...fromPage, ...fromSuggest.filter((x) => !seen.has(String(x.id)))];
+  return merged.slice(0, Math.max(limit, 24));
 }
 
 function normalizeDoubanBook(x) {
@@ -1158,30 +1303,69 @@ function normalizeDoubanMovie(x, rankLabel) {
   };
 }
 
-/** 豆瓣电影搜索：suggest 接口，中文/日文/英文都能命中 */
-async function doubanMovieSearch(q, limit = 14) {
-  const url = `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`;
+/** 豆瓣搜索页 window.__DATA__ 内嵌结果：比 suggest 接口返回多得多（电影 7-15 条、图书 17 条，
+    suggest 往往只有 1-4 条）。解析失败返回空数组，由调用方回退到 suggest。 */
+async function doubanSearchPage(q, kind, limit = 30) {
+  const isMovie = kind === 'movie';
+  const base = isMovie ? 'https://movie.douban.com/' : 'https://book.douban.com/';
+  const url = `${base}subject_search?search_text=${encodeURIComponent(q)}&cat=${isMovie ? 1002 : 1001}`;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 12000);
+  const timer = setTimeout(() => ac.abort(), 14000);
   try {
-    const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT, 'Referer': 'https://movie.douban.com/' }, signal: ac.signal });
+    const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT, Referer: base }, signal: ac.signal });
     if (!r.ok) return [];
-    const j = await r.json();
-    return (Array.isArray(j) ? j : []).slice(0, limit)
-      .filter((x) => ['movie', 'tv'].includes(String(x.type)))
-      .map((x) => normalizeDoubanMovie(x, '搜索'));
+    const html = await r.text();
+    const m = html.match(/window\.__DATA__\s*=\s*(\{[\s\S]*?\});/);
+    if (!m) return [];
+    const data = JSON.parse(m[1]);
+    return (Array.isArray(data.items) ? data.items : []).slice(0, limit);
   } catch { return []; } finally { clearTimeout(timer); }
 }
 
+/** 豆瓣电影搜索：搜索页 __DATA__ 为主（召回多），suggest 接口兜底/补充 */
+async function doubanMovieSearch(q, limit = 14) {
+  const pageItems = await doubanSearchPage(q, 'movie', Math.max(30, limit * 2));
+  const fromPage = pageItems.map((x) => {
+    const rating = x.rating && typeof x.rating === 'object' ? x.rating : null;
+    // abstract 形如「美国 / 犯罪 / 剧情 / … / 142分钟」，年份在 title 末尾的 (YYYY)
+    const year = String(x.title || '').match(/\((\d{4})\)/)?.[1] || null;
+    return normalizeDoubanMovie({
+      id: x.id, title: x.title, url: x.url,
+      cover: x.cover_url || x.cover,
+      rate: rating && rating.value > 0 ? rating.value : null,
+      year, type: /\/tv\//.test(x.url || '') ? 'tv' : 'movie',
+    }, '搜索');
+  }).filter(Boolean);
+  // suggest 补充：搜索页没有、但 suggest 命中的条目
+  let fromSuggest = [];
+  try {
+    const url = `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 12000);
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT, 'Referer': 'https://movie.douban.com/' }, signal: ac.signal });
+      if (r.ok) {
+        const j = await r.json();
+        fromSuggest = (Array.isArray(j) ? j : []).slice(0, limit)
+          .filter((x) => ['movie', 'tv'].includes(String(x.type)))
+          .map((x) => normalizeDoubanMovie(x, '搜索'));
+      }
+    } finally { clearTimeout(timer); }
+  } catch { /* 搜索页结果已够，suggest 失败不影响 */ }
+  const seen = new Set(fromPage.map((x) => String(x.id)));
+  const merged = [...fromPage, ...fromSuggest.filter((x) => !seen.has(String(x.id)))];
+  return merged.slice(0, Math.max(limit, 24));
+}
+
 /** 豆瓣电影/电视剧榜：type=movie|tv，sort=recommend|time，带缓存 */
-async function doubanMovieTrending(kind = 'movie', sort = 'recommend', limit = 14) {
+async function doubanMovieTrending(kind = 'movie', sort = 'recommend', limit = 14, tag = '热门') {
   const cache = loadBookTrendCache();
-  const key = `movie-trend-${kind}-${sort}`;
+  const key = `movie-trend-${kind}-${sort}-${tag}`;
   const now = Date.now();
   const hit = cache[key];
   if (hit && now - (hit.ts || 0) < 30 * 60 * 1000 && hit.items?.length) return hit.items;
   try {
-    const url = `https://movie.douban.com/j/search_subjects?type=${kind}&tag=${encodeURIComponent('热门')}&sort=${sort}&page_limit=${limit}&page_start=0`;
+    const url = `https://movie.douban.com/j/search_subjects?type=${kind}&tag=${encodeURIComponent(tag)}&sort=${sort}&page_limit=${limit}&page_start=0`;
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 12000);
     let j;
@@ -1190,7 +1374,11 @@ async function doubanMovieTrending(kind = 'movie', sort = 'recommend', limit = 1
       j = await r.json();
     } finally { clearTimeout(timer); }
     const items = (j.subjects || []).map((x) => normalizeDoubanMovie({ ...x, type: kind }, '热门')).filter(Boolean).slice(0, limit);
-    if (items.length) { cache[key] = { ts: now, items }; saveBookTrendCache(); return items; }
+    // 只有拿到足够多的结果才写缓存：豆瓣偶发返回残缺列表（如 movie+热门 只回 3 条），
+    // 若把残缺结果缓存 30 分钟，首页「正在热播」会长时间只有 3 部。残缺时复用旧缓存或不缓存。
+    if (items.length >= Math.min(limit, 8)) { cache[key] = { ts: now, items }; saveBookTrendCache(); return items; }
+    if (hit?.items?.length >= (items.length || 0)) return hit.items;
+    return items;
   } catch { /* 失败走旧缓存 */ }
   return hit?.items || [];
 }
@@ -1210,7 +1398,7 @@ function normalizeItunesRss(entry, category, opts = {}) {
   const countryZh = country === 'cn' ? '中国' : '美国';
   const chartName = isGame
     ? ({ topfreeapplications: 'App Store 免费榜', topgrossingapplications: 'App Store 畅销榜', toppaidapplications: 'App Store 付费榜', newapplications: 'App Store 新游榜' }[opts.chart] || 'App Store 游戏榜')
-    : 'Apple Music 专辑榜';
+    : ({ topalbums: 'Apple Music 专辑榜', topsongs: 'Apple Music 热门单曲榜', newreleases: 'Apple Music 新歌榜', topmusicvideos: 'Apple Music MV 榜' }[opts.chart] || 'Apple Music 专辑榜');
   // 中文标题即主标题（中国区 App Store 榜单本身是中文），无需再翻译
   const zhTitle = /[\u4e00-\u9fff]/.test(title) ? title : '';
   return {
@@ -1231,7 +1419,8 @@ function normalizeItunesRss(entry, category, opts = {}) {
     country, countryZh, origin: '', originZh: '',
     licensed: true, studios: isGame ? [{ name: label(entry['im:artist']), siteUrl: '' }] : [],
     rankings: [{ name: chartName, rank: 0 }],
-    tags: [label(entry.category?.attributes?.label)].filter(Boolean), tagsOriginal: [],
+    tags: localizedTags([label(entry.category?.attributes?.label)].filter(Boolean)),
+    tagsOriginal: [label(entry.category?.attributes?.label)].filter(Boolean),
     links: url ? [{ site: isGame ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
     streamingEpisodes: [], relations: [],
   };
@@ -1240,8 +1429,9 @@ function normalizeItunesRss(entry, category, opts = {}) {
 /** iTunes RSS 榜单：game=App Store 中国区榜单(6014 游戏) / music=专辑榜；chart 可指定免费/畅销/付费/新游 */
 async function itunesRssTrending(category, limit = 14, opts = {}) {
   const country = opts.country || 'cn';
-  const chart = category === 'game' ? (opts.chart || 'topfreeapplications') : 'topalbums';
-  const genre = category === 'game' ? 'genre=6014/' : '';
+  // 游戏用 App Store 各榜单；音乐用 Apple Music 的专辑/单曲/MV/新歌榜，四个 section 不再同一批
+  const chart = opts.chart || (category === 'game' ? 'topfreeapplications' : 'topalbums');
+  const genre = category === 'game' ? 'genre=6014/' : (opts.genre ? `genre=${opts.genre}/` : '');
   const url = `https://itunes.apple.com/${country}/rss/${chart}/limit=${limit}/${genre}json`;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 12000);
@@ -1474,6 +1664,124 @@ async function doubanMovieDetail(id) {
 /* 从多语言标题与同义词中挑出中文名（含简/繁），供中文界面优先显示。
    注意：日文标题里的汉字（如"進撃の巨人""無職転生"）不是中文名，必须排除假名；
    同时用一批已知日式汉字词做黑名单，避免把纯汉字的日文原名误当中文。 */
+/* ============================ 内置中文内容数据包（本地离线，不翻译/不跳外链） ============================
+   data/unisearch-zh-pack.json 由公开中文资料（Bangumi 条目内容 / 萌娘百科 / 百科）整理而成，随应用发布。
+   运行时直接读本地：标题 / 简介 / 角色名+角色介绍 / 声优 / 相关作品 / 原作小说 / 观看平台 / 免费网址
+   全部中文，不依赖 GLM 现翻译、不跳转英文站。按别名匹配任意来源（AniList/豆瓣/B站）条目。 */
+const ZH_PACK_FILE = path.join(DATA_DIR, 'unisearch-zh-pack.json');
+// 内置副本：桌面/安卓首次运行时 DATA_DIR 为空，数据包随代码发布在模块同目录。
+// 优先读 DATA_DIR（可热更新），找不到再回退到内置副本，保证三端开箱即用有中文内容。
+const ZH_PACK_BUILTIN = path.join(path.dirname(new URL(import.meta.url).pathname), 'unisearch-zh-pack.json');
+let zhPackCache = null;
+let zhPackIndex = null;
+function loadZhPack() {
+  if (zhPackCache) return zhPackCache;
+  zhPackCache = []; zhPackIndex = new Map();
+  for (const file of [ZH_PACK_FILE, ZH_PACK_BUILTIN]) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!raw.entries?.length) continue;
+      zhPackCache = raw.entries;
+      zhPackIndex = new Map();
+      for (const e of zhPackCache) {
+        for (const k of (e.keys || [])) zhPackIndex.set(normKey(k), e);
+      }
+      break;
+    } catch { /* 尝试下一个路径 */ }
+  }
+  return zhPackCache;
+}
+function normKey(s) {
+  return String(s || '').trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_.,，。()（）\[\]【】/／\\|｜]/g, '');
+}
+/* 用一组候选标题匹配本地数据包，返回命中的条目（中文内容） */
+function matchZhPack(...titles) {
+  loadZhPack();
+  for (const t of titles) {
+    if (!t) continue;
+    const nk = normKey(t);
+    if (!nk) continue;
+    if (zhPackIndex.has(nk)) return zhPackIndex.get(nk);
+    // 包含匹配：候选标题含完整别名（>=3 字），或别名含完整候选标题
+    for (const [k, v] of zhPackIndex) {
+      if (k.length >= 3 && (nk.includes(k) || k.includes(nk))) return v;
+    }
+  }
+  return null;
+}
+/* 把数据包条目的中文内容应用到归一化后的媒体对象上。
+   覆盖：中文标题/副标题、简介、角色（中文名+介绍+声优）、相关作品、观看平台、标签、作者。 */
+function applyZhPack(item, pack) {
+  if (!item || !pack) return item;
+  item.zhPack = true;
+  item.zhPackSource = pack.source || '内置中文数据包';
+  // 数据包自带真实封面（内嵌 base64）：命中包时直接替换，确保「怪谈上班/出道死」有封面不破图
+  if (pack.cover) item.cover = pack.cover;
+  if (pack.titleZh) {
+    item.title = pack.titleZh;
+    item.chineseTitle = pack.titleZh;
+    item.titles = { ...(item.titles || {}), chinese: pack.titleZh };
+  }
+  if (pack.subtitle) item.subtitleZh = pack.subtitle;
+  if (pack.description) {
+    item.descriptionOriginal = item.descriptionOriginal || item.description || '';
+    item.description = pack.description;
+    item.translated = true;
+  }
+  if (pack.author) item.authorZh = pack.author;
+  if (pack.artist) item.artistZh = pack.artist;
+  if (pack.publisher) item.publisherZh = pack.publisher;
+  if (pack.year) item.yearTextZh = pack.year;
+  if (pack.status) item.statusTextZh = pack.status;
+  if (pack.tags?.length) {
+    item.tagsOriginal = item.tagsOriginal || item.tags;
+    item.tags = pack.tags;
+  }
+  // 角色：数据包提供完整中文名 + 角色介绍 + 声优，替换 AniList 的英文角色
+  if (pack.characters?.length) {
+    item.characters = pack.characters.map((c) => ({
+      name: c.name,
+      nameOriginal: c.original || '',
+      alias: c.alias || '',
+      role: c.role || '',
+      cv: c.cv || '',
+      description: c.desc || '',
+      image: c.image || '',
+      voiceActors: c.cv && !/暂无/.test(c.cv) ? [{ name: c.cv, nameOriginal: '', image: '' }] : [],
+    }));
+  }
+  // 相关作品（含原作小说 / 同作者作品）
+  if (pack.relations?.length) {
+    const rels = pack.relations.map((r) => ({
+      id: `zhpack:${normKey(r.title)}`,
+      title: r.displayTitle || r.title,
+      titleOriginal: '',
+      relation: r.relation || '',
+      kind: r.kind || '',
+              note: r.note || '',
+              cover: r.cover || '',
+              sourceUrl: r.url || '',
+              fromZhPack: true,
+    }));
+    item.relations = [...(item.relations || []), ...rels];
+  }
+  // 观看平台：数据包的中文正版 + 免费网址，置顶到 links
+  if (pack.platforms?.length) {
+    const plinks = pack.platforms.map((p) => ({
+      site: p.site,
+      rawSite: p.site,
+      url: p.url,
+      type: p.type === 'zh' ? 'zh' : 'watch',
+      note: p.note || '',
+      language: '中文',
+      fromZhPack: true,
+    }));
+    const seen = new Set((item.links || []).map((l) => l.url));
+    item.links = [...plinks.filter((l) => !seen.has(l.url)), ...(item.links || [])];
+  }
+  return item;
+}
+
 const JP_KANA = /[\u3040-\u30ff]/;                       // 平假名 / 片假名
 const JP_ONLY_HANZI = /^(進撃の巨人|無職転生|鬼滅の刃|呪術廻戦|葬送のフリーレン|薬屋のひとりごと|銀魂|鋼の錬金術師|名探偵コナン|ワンピース|ONE PIECE|魔法少女まどか|異世界|転生|異世界行ったら本気だす|Re:ゼロから始める異世界生活|小林さんちのメイドラゴン|ぼっち・ざ・ろっく| SPY×FAMILY)$/;
 const isChineseTitle = (s) => !!s && /[\u4e00-\u9fff]/.test(s) && !JP_KANA.test(s) && !JP_ONLY_HANZI.test(s);
@@ -1501,7 +1809,7 @@ function normalizeMedia(m) {
       rawSite: l.site || '',
       url: l.url,
       type: kind,
-      language: l.language || '',
+      language: langZh(l.language),
       color: l.color || '',
     });
   }
@@ -1516,28 +1824,38 @@ function normalizeMedia(m) {
   }));
   const id = `anilist:${m.id}`;
   const cached = getI18n(id);                         // GLM 翻译缓存（标题/简介）
-  const zhFromAlias = pickChineseTitle(title, synonyms);
+  // 中文标题兜底链：GLM 缓存 → AniList 中文别名 → 本地词典(romaji/english/native) → 纯汉字 native。
+  // 榜单/列表首次加载不再清一色日文英文，热门作品直接命中本地词典零延迟显示中文。
+  const zhFromAlias = cached?.title || pickChineseTitle(title, synonyms)
+    || zhName(String(title.romaji || '')) || zhName(String(title.english || ''))
+    || zhName(String(title.native || ''))
+    || (isChineseNative(title.native) ? String(title.native) : '');
   const format = String(m.format || '');
   const status = String(m.status || '');
   const origin = String(m.source || '');
   const country = m.countryOfOrigin || '';
   const desc = stripHtml(m.description);
 
-  return {
+  /* 内置中文数据包命中：用本地离线中文内容覆盖标题/简介/角色/相关/平台（不依赖 GLM 现翻译）。
+     匹配候选：native / romaji / english / 所有同义词 / 本地词典译名。 */
+  const zhPackHit = matchZhPack(title.native, title.romaji, title.english, ...synonyms,
+    zhName(String(title.romaji || '')), zhName(String(title.english || '')), zhName(String(title.native || '')));
+
+  const item = {
     id,
     source: 'AniList',
     sourceUrl: m.siteUrl || `https://anilist.co/${String(m.type || '').toLowerCase()}/${m.id}`,
-    // 多语言标题：title 仍是默认显示名（原生优先），另给完整集合供前端切换
-    title: title.native || title.romaji || title.english || '',
+    // 多语言标题：title 默认显示名改为中文优先（兜底链命中即中文），另给完整集合供前端切换
+    title: zhFromAlias || title.native || title.romaji || title.english || '',
     titles: {
       native: title.native || '',
       romaji: title.romaji || '',
       english: title.english || '',
-      chinese: cached?.title || zhFromAlias || '',
+      chinese: zhFromAlias || '',
     },
     nativeTitle: title.native || '',
     englishTitle: title.english || '',
-    chineseTitle: cached?.title || zhFromAlias || '',
+    chineseTitle: zhFromAlias || '',
     synonyms,
     cover: cover.extraLarge || cover.large || cover.medium || '',
     banner: m.bannerImage || '',
@@ -1573,6 +1891,8 @@ function normalizeMedia(m) {
     streamingEpisodes: [],                            // 仅详情填充
     relations: [],
   };
+  if (zhPackHit) applyZhPack(item, zhPackHit);
+  return item;
 }
 
 /* 解析前端传来的详细筛选参数 → AniList FILTER_QUERY 变量。
@@ -1879,11 +2199,93 @@ export function registerUniversalSearch(app) {
           for (const it of bili) media.push({ __normalized: it });
         } catch { /* ignore */ }
       }
+      /* 漫画品类中文单行本补充：AniList 对韩漫/国漫收录少（如「怪谈上班」只有 1 条），
+         豆瓣读书搜索页有原作单行本中文条目。仅在 AniList 命中 ≤2 条时用原词补入，
+         标记为 book 子类并与入口去重，避免污染日漫正常结果。 */
+      if (q && cat === 'manga' && media.length <= 2 && !customFilter) {
+        try {
+          const dBooks = await doubanBookSearch(q, 12);
+          // 相关性过滤：豆瓣搜索页按字匹配会混入无关书（搜「怪谈上班」返回「七夜怪谈」），
+          // 只保留标题含查询词 2 字以上连续片段的条目；韩文原生标题若已由 AniList 覆盖则跳过。
+          const zhRun = (String(q).match(/[\u4e00-\u9fff]{2,}/g) || []).filter((s) => s.length >= 2);
+          const hasHan = (s) => /[\u4e00-\u9fff]/.test(String(s || ''));
+          for (const b of dBooks) {
+            const rawTitle = String(b?.title || '');
+            const hit = zhRun.some((seg) => rawTitle.includes(seg) || rawTitle.includes(seg[0] + seg[1]));
+            if (!hasHan(rawTitle) || !hit) continue; // 纯韩/日文书名或无关书不要
+            const it = normalizeDoubanBook(b);
+            if (it) {
+              // 「韩文原名 : 中文译名」→ 用中文译名做显示标题，避免书架/结果全是韩文
+              const cnAfter = rawTitle.split(/[:：]/).map((s) => s.trim()).find((s) => /[\u4e00-\u9fff]/.test(s));
+              if (cnAfter && /[\u4e00-\u9fff]{3,}/.test(cnAfter)) {
+                it.title = cnAfter;
+                it.chineseTitle = cnAfter;
+                it.titles = { native: rawTitle, romaji: '', english: '', chinese: cnAfter };
+              }
+              it.subCategory = 'book'; it.kind = 'manga'; it.category = 'manga';
+              media.push({ __normalized: it });
+            }
+          }
+        } catch { /* 中文源失败不影响 AniList */ }
+      }
       const normalizedResults = media.map((m) => (m && m.__normalized ? m.__normalized : normalizeMedia(m))).filter(Boolean);
+      /* 内置中文数据包补充：查询命中本地包时，把其中 AniList 没有的关联条目（原作小说/同作者作品）
+         作为可点开的独立结果补进搜索，解决「怪谈上班只有漫画没有原作小说」「相关作品没关联」。
+         仅当搜索词与包别名/标题强相关时补入，避免污染无关查询。 */
+      if (q) {
+        loadZhPack();
+        const qk = normKey(q);
+        const packHit = zhPackCache.find((e) =>
+          (e.keys || []).some((k) => { const nk = normKey(k); return nk === qk || (nk.length >= 3 && (qk.includes(nk) || nk.includes(qk))); })
+          || normKey(e.titleZh) === qk
+        );
+        if (packHit) {
+          // 先把数据包主条目本身补进搜索（韩漫《怪谈上班/出道死》AniList 常搜不到），带真实封面。
+          // 若 AniList 已返回同名/同别名条目则不重复补。
+          const pk = normKey(packHit.titleZh);
+          const alreadyMain = normalizedResults.some((it) =>
+            (packHit.keys || []).some((k) => { const nk = normKey(k); return nk && nk === normKey(it.title || ''); })
+            || normKey(it.title || '') === pk
+            || (it.chineseTitle && normKey(it.chineseTitle) === pk)
+          );
+          if (!alreadyMain) {
+            normalizedResults.unshift({
+              id: `zhpack:${pk}`,
+              source: '内置中文数据包', title: packHit.titleZh, chineseTitle: packHit.titleZh,
+              titles: { native: '', romaji: '', english: '', chinese: packHit.titleZh },
+              subtitleZh: packHit.subtitle || '', description: packHit.description || '',
+              kind: 'manga', category: 'manga',
+              formatZh: '漫画 / 原作小说', statusZh: packHit.status || '',
+              yearTextZh: packHit.year || '', authorZh: packHit.author || '',
+              tags: packHit.tags || [], links: [], cover: packHit.cover || '', score: null,
+              zhPack: true,
+            });
+          }
+          for (const r of (packHit.relations || [])) {
+            const rk = normKey(r.title);
+            const disp = r.displayTitle || r.title; // 显示名去掉"（原作小说）"等后缀，与同名漫画一致
+            if (normalizedResults.some((it) => normKey(it.title || '') === rk)) continue; // 已有同名条目不重复补
+            normalizedResults.push({
+              id: `zhpack:${r.kind === 'novel' ? 'novel:' : ''}${rk}`,
+              source: '内置中文数据包', title: disp, chineseTitle: disp,
+              titles: { native: '', romaji: '', english: '', chinese: disp },
+              subtitleZh: r.note || '', description: `《${packHit.titleZh}》的${r.relation}。《${disp}》：${r.note || ''}`,
+              kind: 'manga', category: r.kind === 'novel' ? 'novel' : 'manga',
+              subCategory: r.kind === 'novel' ? 'webnovel' : '',
+              formatZh: r.kind === 'novel' ? '网络小说' : '漫画', statusZh: packHit.status || '',
+              yearTextZh: packHit.year || '', authorZh: packHit.author || '',
+              tags: packHit.tags || [], links: [], cover: r.cover || packHit.cover || '', score: null,
+              zhPack: true, fromRelation: true, _dedupeKey: rk, // 内部去重键保留原始全名，避免与同名漫画互相覆盖
+            });
+          }
+        }
+      }
       // 跨源聚合难免重名（如同一部剧场版同时来自 AniList 与豆瓣），按标题去重保证每部只出现一次
       const seenTitle = new Set();
       const deduped = normalizedResults.filter((it) => {
-        const key = String(it.title || '').trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_]/g, '');
+        // 数据包关联条目用 _dedupeKey（原始全名）去重，避免去掉"（原作小说）"后与同名漫画互相覆盖
+        const raw = it._dedupeKey || it.title || '';
+        const key = String(raw).trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_]/g, '');
         if (!key || seenTitle.has(key)) return false;
         seenTitle.add(key);
         return true;
@@ -1924,6 +2326,70 @@ export function registerUniversalSearch(app) {
   router.get('/detail', async (req, res) => {
     try {
       const id = String(req.query.id || '');
+
+      /* 内置中文数据包条目详情：?id=zhpack:<归一化key> 或 zhpack:novel:<key>
+         用于展示 AniList 没有的条目（如《怪谈上班》原作小说）。完全读本地，无网络无翻译。 */
+      if (id.startsWith('zhpack:')) {
+        loadZhPack();
+        const parts = id.slice('zhpack:'.length).split(':');
+        const isNovel = parts[0] === 'novel';
+        const key = isNovel ? parts.slice(1).join(':') : parts.join(':');
+        // 查找顺序：① 别名/标题索引；② 某条 relation 的标题（搜索补入的关联条目用此 id）；
+        // ③ key 以「原作小说/同作者作品」等后缀结尾时去掉后缀再匹配主包。
+        let pack = zhPackIndex.get(key) || zhPackCache.find((e) => normKey(e.titleZh) === key);
+        let matchedRelation = null;
+        if (!pack) {
+          for (const e of zhPackCache) {
+            const r = (e.relations || []).find((x) => normKey(x.title) === key);
+            if (r) { pack = e; matchedRelation = r; break; }
+          }
+        }
+        if (!pack) {
+          const stripped = key.replace(/(原作小说|原作|同作者作品|小说|漫画)$/, '');
+          pack = zhPackIndex.get(stripped) || zhPackCache.find((e) => normKey(e.titleZh) === stripped || normKey(e.titleZh).includes(stripped));
+          if (pack) matchedRelation = (pack.relations || []).find((x) => x.kind === 'novel') || null;
+        }
+        if (!pack) return res.status(404).json({ error: '未找到该内置条目' });
+        // 关联条目（原作小说）决定显示标题与类别：标题用 displayTitle（去掉"（原作小说）"后缀，与同名漫画一致），
+        // 类别角标 category=novel 与副标题 note 仍会标明这是小说版，不再在标题里重复后缀。
+        const relIsNovel = matchedRelation && matchedRelation.kind === 'novel';
+        const relTitle = matchedRelation ? (matchedRelation.displayTitle || matchedRelation.title) : '';
+        const detailTitle = isNovel || relIsNovel
+          ? (matchedRelation ? (matchedRelation.displayTitle || matchedRelation.title) : pack.titleZh)
+          : (relTitle || pack.titleZh);
+        const detailCategory = isNovel || relIsNovel ? 'novel' : 'manga';
+        const base = {
+          id, source: '内置中文数据包', sourceUrl: '',
+          title: detailTitle,
+          chineseTitle: detailTitle,
+          titles: { native: '', romaji: '', english: '', chinese: detailTitle },
+          subtitleZh: pack.subtitle || (matchedRelation && matchedRelation.note) || '',
+          description: pack.description || '', descriptionOriginal: '', translated: true,
+          cover: pack.cover || '', banner: '', color: '',
+          kind: 'manga', category: detailCategory, subCategory: detailCategory === 'novel' ? 'webnovel' : '',
+          format: detailCategory === 'novel' ? 'NOVEL' : 'MANGA', formatZh: detailCategory === 'novel' ? '网络小说' : '漫画',
+          status: pack.status || '', statusZh: pack.status || '',
+          yearTextZh: pack.year || '',
+          score: null, meanScore: null, popularity: 0, favourites: 0,
+          authorZh: pack.author || '', artistZh: pack.artist || '', publisherZh: pack.publisher || '',
+          tags: pack.tags || [], tagsOriginal: [],
+          links: [], streamingEpisodes: [], relations: [], zhPack: true,
+          zhPackSource: pack.source || '内置中文数据包',
+        };
+        base.characters = (pack.characters || []).map((c) => ({
+          name: c.name, nameOriginal: c.original || '', alias: c.alias || '', role: c.role || '',
+          cv: c.cv || '', description: c.desc || '', image: c.image || '', voiceActors: [],
+        }));
+        base.relations = (pack.relations || []).map((r) => ({
+          id: `zhpack:${normKey(r.title)}`, title: r.displayTitle || r.title, titleOriginal: '',
+          relation: r.relation || '', kind: r.kind || '', note: r.note || '', cover: r.cover || '', sourceUrl: r.url || '', fromZhPack: true,
+        }));
+        base.links = (pack.platforms || []).map((p) => ({
+          site: p.site, rawSite: p.site, url: p.url, note: p.note || '',
+          type: p.type === 'zh' ? 'zh' : 'watch', language: '中文', fromZhPack: true,
+        }));
+        return res.json(base);
+      }
 
       /* App Store 游戏 / Apple Music 音乐详情（id 形如 itunes:123456）
          此前遗漏该分支，导致游戏/音乐条目点开详情直接 400「无效的条目 ID」。
@@ -2043,7 +2509,11 @@ export function registerUniversalSearch(app) {
       if (!media) return res.status(404).json({ error: '未找到' });
       const item = normalizeMedia(media);
       if (item.category === 'novel') item.subCategory = 'lightnovel';
-      item.relations = ((media.relations?.edges || []).map((e) => {
+      // 内置中文数据包命中时：保留数据包的中文角色/关系（normalizeMedia 已应用），
+      // 并用 AniList 的角色图片按名字补全；不命中则沿用原来的 AniList 逻辑。
+      const packCharacters = item.zhPack ? (item.characters || []) : null;
+      const packRelations = item.zhPack ? (item.relations || []) : [];
+      const anilistRelations = ((media.relations?.edges || []).map((e) => {
         const t = e.node?.title || {};
         const p = pickName(t.romaji || t.english, t.native);
         return {
@@ -2057,9 +2527,14 @@ export function registerUniversalSearch(app) {
           sourceUrl: e.node?.siteUrl || '',
         };
       }));
+      // 关系合并：AniList 的 + 数据包补充的（原作小说/同作者），按标题去重
+      const relSeen = new Set();
+      item.relations = [...anilistRelations, ...packRelations].filter((r) => {
+        const k = normKey(r.title); if (!k || relSeen.has(k)) return false; relSeen.add(k); return true;
+      });
       // 角色/声优/制作：native 纯汉字直接用；片假名/罗马音查本地词典（如 Denji→电次）；
       // 都没有则保留原文，交 GLM 后台兜底（本地环境能落盘）。附日文声优。
-      item.characters = (media.characters?.edges || []).map((e) => {
+      const anilistChars = (media.characters?.edges || []).map((e) => {
         const c = e.node || {};
         const p = pickName(c.name?.full, c.name?.native);
         const vas = (e.voiceActors || []).map((v) => {
@@ -2078,6 +2553,20 @@ export function registerUniversalSearch(app) {
           voiceActors: vas,
         };
       });
+      if (packCharacters) {
+        // 按名字片段给数据包角色补 AniList 图片（韩漫角色 AniList 常是 "Sol-Eum Kim"，数据包 "Kim Soleum"）
+        const tokenize = (s) => normKey(String(s || '')).match(/[a-z]{3,}|[\uac00-\ud7af]{2,}/g) || [];
+        item.characters = packCharacters.map((pc) => {
+          const pk = tokenize(`${pc.nameOriginal} ${pc.alias} ${pc.name}`);
+          const m = anilistChars.find((a) => {
+            const ak = tokenize(`${a.name} ${a.nameOriginal} ${a.nativeName}`);
+            return pk.some((t) => ak.some((x) => x === t || (t.length >= 4 && x.includes(t)) || (x.length >= 4 && t.includes(x))));
+          });
+          return { ...pc, image: pc.image || (m && m.image) || '', sourceUrl: (m && m.sourceUrl) || '' };
+        });
+      } else {
+        item.characters = anilistChars;
+      }
       item.staff = (media.staff?.nodes || []).map((s) => {
         const p = pickName(s.name?.full, s.name?.native);
         return {
@@ -2090,8 +2579,9 @@ export function registerUniversalSearch(app) {
         site: watchSiteName(e.site), title: e.title || '', url: e.url || '', thumbnail: e.thumbnail || '',
       }));
       // 详情按需中文化：无缓存时翻译标题/简介/标签并落盘（一次性，后续命中缓存）
+      // 内置中文数据包已提供完整中文时跳过 GLM，避免现翻译覆盖本地内容、也避免云端卡在英文。
       const cachedI18n = getI18n(id);
-      if (!cachedI18n) {
+      if (!cachedI18n && !item.zhPack) {
         const zh = await glmTranslate({
           title: media.title?.native || media.title?.romaji || '',
           desc: item.descriptionOriginal || item.description || '',
@@ -2110,7 +2600,9 @@ export function registerUniversalSearch(app) {
       //   命中缓存 → 立即套用中文；未命中 → 先返回原文（metaPending=true），后台翻译并落盘，
       //   前端收到 metaPending 后隔几秒重取一次即可拿到中文（后续打开直接命中缓存）。
       const metaMap = cachedI18n?.metaMap;
-      if (metaMap) applyMetaZh(item, metaMap);
+      if (item.zhPack) {
+        // 内置中文数据包：角色/相关/平台已是本地完整中文，无需后台 GLM 翻译（也不标记 metaPending）
+      } else if (metaMap) applyMetaZh(item, metaMap);
       else {
         // 只把「展示名仍是外文」的条目送 GLM：词典/native 已中文化的不再触发翻译。
         // 这样热门作品（本地词典覆盖）无需 GLM、无 metaPending，云端不会因无法落盘而卡在英文。
@@ -2152,6 +2644,22 @@ export function registerUniversalSearch(app) {
         const seen = new Set((item.links || []).map((l) => l.url));
         item.links = [...(item.links || []), ...zh.filter((l) => !seen.has(l.url))];
       }
+      // 免费在线源：漫画/小说类按标题查 MangaDex，命中则补「免费在线（直达）」到观看组。
+      // 对所有作品生效，不是逐部手写；中文标题命中率低时用英文/罗马音标题。
+      if ((item.category === 'manga' || item.category === 'novel') && !(item.links || []).some((l) => l.fromFreeSource)) {
+        try {
+          const md = await findFreeSource([
+            item.title, item.titles?.english, item.titles?.romaji, item.titles?.native,
+          ]);
+          if (md) {
+            const seen = new Set((item.links || []).map((l) => l.url));
+            if (!seen.has(md.url)) item.links.push({
+              site: 'MangaDex（免费在线·直达）', rawSite: 'MangaDex', url: md.url,
+              type: 'watch', language: '多语言（含中文）', fromFreeSource: true,
+            });
+          }
+        } catch { /* 免费源失败不影响详情 */ }
+      }
       res.json(item);
     } catch (err) {
       res.status(502).json({ error: err?.message || '获取详情失败' });
@@ -2183,37 +2691,59 @@ export function registerUniversalSearch(app) {
         : cat === 'movie' ? [{ type: 'ANIME', format: 'MOVIE', n: 6, label: '剧场版' }]
         : []; // game / music 走 iTunes RSS，不查 AniList
 
-      // game / music 榜单：4 个榜单各用不同真实榜单（免费/畅销/付费/新游），不再同一批数据重复
+      // game / music 榜单：4 个榜单各用不同真实榜单，不再同一批数据重复。
+      // 游戏＝免费/畅销/付费/新游；音乐＝专辑/热门单曲/MV/新歌。
       if (cat === 'game' || cat === 'music') {
+        // 中国区 App Store 榜单可用；中国区 Apple Music RSS 无数据，音乐改美国区（专辑/单曲/MV 榜）
         const chartByKey = cat === 'game'
-          ? { trending: 'topfreeapplications', popular: 'topgrossingapplications', top: 'toppaidapplications', new: 'topfreeapplications' }
-          : { trending: 'topalbums', popular: 'topalbums', top: 'topalbums', new: 'topalbums' };
+          ? { trending: 'topfreeapplications', popular: 'topgrossingapplications', top: 'toppaidapplications', new: 'newapplications' }
+          : { trending: 'topalbums', popular: 'topsongs', top: 'topmusicvideos', new: 'topsongs' };
+        const country = cat === 'game' ? 'cn' : 'us';
         const fetched = await Promise.all(lists.map((lst) =>
-          itunesRssTrending(cat, lst.key === 'new' && cat === 'game' ? 34 : 14,
-            { chart: chartByKey[lst.key], country: 'cn' }).catch(() => [])));
+          itunesRssTrending(cat, 30, { chart: chartByKey[lst.key], country }).catch(() => [])));
+        // 游戏「新游榜」中文质量差：另取一份免费榜，用靠后一段作为「最新作品」，保证中文 App 且与其他榜错开
+        const gameFreeFallback = cat === 'game'
+          ? await itunesRssTrending('game', 28, { chart: 'topfreeapplications', country: 'cn' }).catch(() => []) : [];
         const sections = lists.map((lst, i) => {
-          // "最新作品"用免费榜靠后的一段（14-27名），与其他榜单错开，避免重复
           let rows = fetched[i] || [];
-          if (lst.key === 'new' && cat === 'game') rows = rows.slice(14, 28);
-          rows = rows.map((it, idx) => ({ ...it, rankings: [{ name: it.rankings?.[0]?.name || 'App Store 游戏榜', rank: idx + 1 }] }));
+          if (cat === 'game' && lst.key === 'new') rows = gameFreeFallback.slice(14, 28);
+          else if (cat === 'music' && lst.key === 'new') rows = rows.slice(14, 28); // 共用单曲榜取靠后段错开
+          rows = rows.slice(0, 14).map((it, idx) => ({
+            ...it,
+            rankings: [{ name: it.rankings?.[0]?.name || (cat === 'game' ? 'App Store 游戏榜' : 'Apple Music 榜'), rank: idx + 1 }],
+          }));
           return { key: lst.key, label: lst.label, results: rows };
         });
-        return res.json({ sections, results: sections[0]?.results || [], source: 'App Store 中国区正版榜单', mixed: false });
+        return res.json({ sections, results: sections[0]?.results || [], source: cat === 'game' ? 'App Store 中国区正版榜单' : 'Apple Music 正版榜单', mixed: false });
       }
-      // 影视榜单：豆瓣真人电影/剧集 + AniList 动画剧场版，交错混合（不再清一色动画）
+      // 影视榜单：四个 section 用各自不同的真实片单（正在热播=热门电影 / 人气最高=热门剧集 /
+      // 评分最高=豆瓣高分电影 / 最新作品=最新电影）+ AniList 动画剧场版穿插，不再四个标签共用同一批数据。
       if (cat === 'movie') {
-        const [films, tvs, anm] = await Promise.allSettled([
-          doubanMovieTrending('movie', 'recommend', 8),
-          doubanMovieTrending('tv', 'recommend', 5),
-          anilistFiltered('movie', buildFilterVars(req, { type: 'ANIME', format: 'MOVIE', page: 1, perPage: 6 }).vars, req).then((r) => r.results).catch(() => []),
-        ]);
-        const groups = [films, tvs, anm].map((r) => (r.status === 'fulfilled' ? r.value : []).map((m) => ({ ...m, subCategory: m.subCategory || 'movie' })));
-        const maxLen = Math.max(0, ...groups.map((g) => g.length));
-        const out = [];
-        for (let i = 0; i < maxLen; i += 1) for (const g of groups) if (g[i]) out.push(g[i]);
-        const results = out.slice(0, 14);
-        const sections = lists.map((lst) => ({ key: lst.key, label: lst.label, results }));
-        return res.json({ sections, results, source: '豆瓣电影 + AniList 剧场版', mixed: true });
+        const tagsByKey = { trending: '热门', popular: '热门', top: '豆瓣高分', new: '最新' };
+        const kindsByKey = { trending: 'movie', popular: 'tv', top: 'movie', new: 'movie' };
+        const animeSort = {
+          trending: 'TRENDING_DESC', popular: 'POPULARITY_DESC', top: 'SCORE_DESC', new: 'START_DATE_DESC',
+        };
+        const sections = await Promise.all(lists.map(async (lst) => {
+          const tag = tagsByKey[lst.key] || '热门';
+          const kind = kindsByKey[lst.key] || 'movie';
+          const [films, anm] = await Promise.allSettled([
+            doubanMovieTrending(kind, 'recommend', 12, tag),
+            anilistRequest(`query{Page(page:1,perPage:5){media(type:ANIME,format:MOVIE,sort:${animeSort[lst.key] || 'TRENDING_DESC'},isAdult:false){${MEDIA_FIELDS}}}}`, {})
+              .then((j) => ((j?.data?.Page?.media) || []).map(normalizeMedia).filter(Boolean)).catch(() => []),
+          ]);
+          const f = films.status === 'fulfilled' ? films.value : [];
+          const a = anm.status === 'fulfilled' ? anm.value : [];
+          // 真人影视为主，剧场版动画穿插 1-2 部，保证各 section 题材不同
+          const out = [];
+          const maxLen = Math.max(f.length, a.length);
+          for (let i = 0; i < maxLen; i += 1) {
+            if (f[i]) out.push({ ...f[i], subCategory: f[i].subCategory || 'movie' });
+            if ((lst.key === 'top' || lst.key === 'new') && i < 2 && a[i]) out.push({ ...a[i], subCategory: 'anime-movie' });
+          }
+          return { key: lst.key, label: lst.label, results: out.slice(0, 14) };
+        }));
+        return res.json({ sections, results: sections[0]?.results || [], source: '豆瓣电影（多榜单）+ AniList 剧场版', mixed: true });
       }
 
       const sections = await Promise.all(lists.map(async (lst) => {

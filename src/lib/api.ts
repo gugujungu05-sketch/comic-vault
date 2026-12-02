@@ -1000,6 +1000,12 @@ export const sources = {
   /** 手动触发重新探测所有源（自动修复：失效源恢复后即时回血） */
   recheckHealth: () => request<{ ok: boolean }>('/api/sources/health/recheck', { method: 'POST' }),
 
+  /** 打开书架时检查：对比上次快照返回书源恢复/新失效变化 + 触发后台自检 */
+  checkOnOpen: () => request<{
+    changed: { recovered: string[]; failed: string[]; total: number; ok: number };
+    checkedAt: number; firstRun: boolean;
+  }>('/api/sources/health/check-on-open'),
+
   /** 抽奖机题材清单 */
   lotteryGenres: () => request<{ genres: LotteryGenre[] }>('/api/sources/lottery/genres'),
 
@@ -1077,6 +1083,20 @@ export const sources = {
     if (blocked?.length) q.set('blocked', blocked.join(','));
     return request<{ tabs: { index: number; title: string; type: string }[]; items: SourceSearchItem[]; maxPage: number; tab: number }>(
       `/api/sources/${id}/discover?${q.toString()}`,
+    );
+  },
+
+  /** 原网站分类筛选维度（题材/状态/地区/BL-BG 等），按 part 分组 */
+  categories: (id: string) =>
+    request<{ categories: { name: string; options: { name: string; param: string }[] }[]; source: string; cached?: boolean }>(
+      `/api/sources/${encodeURIComponent(id)}/categories`,
+    ),
+  /** 按某个分类入口加载书（复刻原网站筛选结果） */
+  categoryBooks: (id: string, part: string, param: string, page = 1, blocked?: string[]) => {
+    const q = new URLSearchParams({ part, param, page: String(page) });
+    if (blocked?.length) q.set('blocked', blocked.join(','));
+    return request<{ items: SourceSearchItem[]; maxPage: number }>(
+      `/api/sources/${encodeURIComponent(id)}/category?${q.toString()}`,
     );
   },
 

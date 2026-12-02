@@ -41,11 +41,15 @@ const DISCOVER_TTL = 5 * 60 * 1000;
 /** 源健康自愈：后台定期探测每个源的发现页，记录 ok/fail/耗时/lastCheck。
  *  探测与请求自愈（瞬时错误重试 + 过期缓存降级）配合：抖动源自动回血，持续失效源在前端标红提示。 */
 const HEALTH_FILE = path.join(DATA_DIR, 'source-health.json');
-const HEALTH_INTERVAL = 20 * 60 * 1000; // 20 分钟复检一次
+const HEALTH_SNAPSHOT = path.join(DATA_DIR, 'source-health-snapshot.json');
+const HEALTH_INTERVAL = 20 * 60 * 1000; // 20 分钟定时自检一次
 let sourceHealth = {};
 try { sourceHealth = JSON.parse(fs.readFileSync(HEALTH_FILE, 'utf8')); } catch { /* 首次无文件 */ }
 let healthTimer = null;
 function saveHealth() { try { fs.writeFileSync(HEALTH_FILE, JSON.stringify(sourceHealth, null, 2)); } catch { /* 忽略 */ } }
+/* 上次查看时的健康快照：用于「打开书架时检查」对比出恢复/新失效的源，给用户变化提示 */
+function loadHealthSnapshot() { try { return JSON.parse(fs.readFileSync(HEALTH_SNAPSHOT, 'utf8')); } catch { return null; } }
+function saveHealthSnapshot(s) { try { fs.writeFileSync(HEALTH_SNAPSHOT, JSON.stringify(s)); } catch { /* 忽略 */ } }
 
 /** 导入实时进度：key = userId:taskId，值 = { chapterIndex, chapterTotal, imageDone, imageTotal, title, ts }。
  *  按 taskId 隔离：多个导入任务同时进行时各自进度互不覆盖。
@@ -94,7 +98,7 @@ const lotteryPoolCache = new Map(); // key = `${media}|${genreIds.sort().join(',
    key = 源 id 或 '__all__'；值 = { at, tags:[{tag,count,sources?}] } */
 const TAG_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 小时
 const tagCache = new Map();
-const TAG_FETCH_TIMEOUT = 25000; // 单源标签整合最长等待，慢源不拖垮全局
+const TAG_FETCH_TIMEOUT = 40000; // 单源标签整合最长等待（拷贝系需 25s+ 抓详情），慢源不拖垮全局
 
 /** 解析 blocked 查询参数（逗号分隔的标签）→ 归一化后的 Set */
 function blockedSetOf(query) {
@@ -693,10 +697,22 @@ export function warmupDiscover() {
           if (good && !discoverCache.has(ck)) discoverCache.set(ck, { at: now(), data: { items: r.items, maxPage: r.maxPage } });
           saveHealth();
         })
-        .catch((err) => {
+        .catch(async (err) => {
           // 探测失败不立刻判死：若此前成功过且有缓存，标记为 stale（仍可用旧缓存）
-          const wasOk = sourceHealth[js.key]?.ok;
-          sourceHealth[js.key] = { ok: false, stale: !!wasOk, ms: Date.now() - t0, err: String(err?.message || err).slice(0, 80), at: Date.now() };
+          const wasOk = !!sourceHealth[js.key]?.ok;
+          sourceHealth[js.key] = { ok: false, stale: wasOk, ms: Date.now() - t0, err: String(err?.message || err).slice(0, 80), at: Date.now() };
+          // 热修复：原本正常的源偶发抖动时，延迟重试一次，尽量当场回血（像 VeneraX 那样自动换可用状态）
+          if (wasOk) {
+            try {
+              await new Promise((r) => setTimeout(r, 1500));
+              const retryTimeout = new Promise((_, rej) => setTimeout(() => rej(new Error('重试超时')), 12000));
+              const r2 = await Promise.race([jsDiscoverLoad(js, 0, 1), retryTimeout]);
+              if (r2?.items?.length) {
+                sourceHealth[js.key] = { ok: true, repaired: true, ms: Date.now() - t0, items: r2.items.length, at: Date.now() };
+                if (!discoverCache.has(ck)) discoverCache.set(ck, { at: now(), data: { items: r2.items, maxPage: r2.maxPage } });
+              }
+            } catch { /* 重试仍失败，保持失效状态，下一轮定时自检再试 */ }
+          }
           saveHealth();
         });
     } catch { /* 单个源异常不影响其他 */ }
@@ -743,6 +759,33 @@ export function registerSources(app) {
   router.post('/health/recheck', (_req, res) => {
     warmupDiscover();
     res.json({ ok: true, started: true });
+  });
+  // 打开书架时检查：触发一次后台自检 + 对比上次快照，返回恢复/新失效的源供提示。
+  // 首次调用只建立快照不打扰用户；变化提示对漫画/小说书架统一生效。
+  router.get('/health/check-on-open', (_req, res) => {
+    const sourceName = {};
+    for (const s of allSources()) {
+      const k = String(s.id || '').replace(/^js:/, '');
+      if (k) sourceName[k] = s.name || k;
+    }
+    const prev = loadHealthSnapshot();
+    const changed = { recovered: [], failed: [], total: 0, ok: 0 };
+    const curr = {};
+    for (const [k, h] of Object.entries(sourceHealth)) {
+      const ok = !!h.ok;
+      curr[k] = ok;
+      changed.total += 1;
+      if (ok) changed.ok += 1;
+      const name = sourceName[k] || k;
+      if (prev && k in prev) {
+        if (ok && !prev[k]) changed.recovered.push(name);   // 失效→恢复（热修复生效）
+        if (!ok && prev[k]) changed.failed.push(name);      // 正常→失效
+      }
+    }
+    saveHealthSnapshot(curr);
+    // 触发一次后台自检（不阻塞），结果在下次检查/打开时体现
+    warmupDiscover();
+    res.json({ changed, checkedAt: Date.now(), firstRun: !prev });
   });
 
   // 抽奖机：题材 / 类型清单（前端渲染选择题材用）
@@ -978,6 +1021,60 @@ export function registerSources(app) {
     } catch (err) {
       return sourceError(res, err);
     }
+  });
+
+  // 原网站分类筛选：返回该源 category 里的所有筛选维度（题材/状态/地区/BL-BG 等）
+  // 动态 loader 分类可能慢，加 8s 超时；缓存 30 分钟（分类入口很稳定）。
+  const categoryCache = new Map();
+  const CATEGORY_TTL = 30 * 60 * 1000;
+  router.get('/:id/categories', async (req, res) => {
+    const js = jsOf(req.params.id);
+    if (!js) return res.status(404).json({ error: '书源不存在' });
+    const hit = categoryCache.get(js.key);
+    if (hit && now() - hit.at < CATEGORY_TTL && String(req.query.refresh || '') !== '1') {
+      return res.json({ categories: hit.items, source: req.params.id, cached: true });
+    }
+    try {
+      const entries = await Promise.race([
+        jsLotteryGenreEntries(js),
+        new Promise((r) => setTimeout(() => r([]), 8000)),
+      ]);
+      // 按 part（筛选维度）分组，供前端分组展示
+      const groups = new Map();
+      for (const e of (entries || [])) {
+        const g = groups.get(e.part) || [];
+        g.push({ name: e.name, param: e.param });
+        groups.set(e.part, g);
+      }
+      const items = [...groups.entries()].map(([name, options]) => ({ name, options }));
+      if (items.length) categoryCache.set(js.key, { at: now(), items });
+      return res.json({ categories: items, source: req.params.id });
+    } catch (err) { return sourceError(res, err); }
+  });
+
+  // 按某个分类入口加载一页书（复刻原网站筛选结果）
+  router.get('/:id/category', async (req, res) => {
+    const js = jsOf(req.params.id);
+    if (!js) return res.status(404).json({ error: '书源不存在' });
+    const part = String(req.query.part || '');
+    const param = String(req.query.param || '');
+    if (!param) return res.status(400).json({ error: '缺少分类参数' });
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const blocked = blockedSetOf(req.query);
+    try {
+      const enrich = (items) => jsTagsIndexApply(js.key, items || []);
+      let list;
+      if (param.startsWith('tag:')) {
+        // 热门题材筛选：用该源搜索按标签名查同类（对所有有标签索引的源生效）
+        const tagName = param.slice(4);
+        list = await jsSearch(js, tagName, page);
+      } else {
+        list = await jsLotteryLoad(js, { part, param }, page);
+      }
+      const full = enrich(Array.isArray(list) ? list : []);
+      const items = blocked.size ? full.filter((it) => !isTagBlocked(it.tags, blocked)) : full;
+      return res.json({ items, maxPage: page + 1, part, param });
+    } catch (err) { return sourceError(res, err); }
   });
 
   // 搜索（短时缓存：同一关键词重复搜索秒回，降低站点压力与等待）

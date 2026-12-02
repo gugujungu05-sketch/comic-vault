@@ -75,15 +75,28 @@ app.use(attachUser);
  * 使图片、缩略图、导出链接等在托管环境下也始终携带凭据。
  * 本地运行（无 sharecode）时完全不生效。
  */
-function injectShareCode(value, code, depth = 0) {
+function injectShareCode(value, code, token, depth = 0) {
   if (depth > 12 || value == null) return value;
   if (typeof value === 'string') {
-    if (!value.startsWith('/api/') || value.includes('sharecode=')) return value;
-    return `${value}${value.includes('?') ? '&' : '?'}sharecode=${encodeURIComponent(code)}`;
+    if (!value.startsWith('/api/')) return value;
+    let out = value;
+    // 网关凭据：<img> 等资源请求必须带 sharecode 才能穿过托管网关
+    if (code && !out.includes('sharecode=')) {
+      out += `${out.includes('?') ? '&' : '?'}sharecode=${encodeURIComponent(code)}`;
+    }
+    // 用户凭据：图片/音频等资源用 <img src> 加载，无法带 x-cv-token 头；
+    // 跨域托管网关又会吞掉 cookie，导致 assetGuard 判 403 破图。
+    // 把当前会话 token 作为 cvtoken 注入资源地址，attachUser 会解析它。
+    // 仅注入「当前请求用户自己的」资源地址（coverUrl/pageUrl 等 /api/files），
+    // 不注入普通业务 API，避免把 token 泄露进无关链接。
+    if (token && /^\/api\/(files|export)\//.test(out) && !out.includes('cvtoken=')) {
+      out += `${out.includes('?') ? '&' : '?'}cvtoken=${encodeURIComponent(token)}`;
+    }
+    return out;
   }
-  if (Array.isArray(value)) return value.map((v) => injectShareCode(v, code, depth + 1));
+  if (Array.isArray(value)) return value.map((v) => injectShareCode(v, code, token, depth + 1));
   if (typeof value === 'object') {
-    for (const k of Object.keys(value)) value[k] = injectShareCode(value[k], code, depth + 1);
+    for (const k of Object.keys(value)) value[k] = injectShareCode(value[k], code, token, depth + 1);
     return value;
   }
   return value;
@@ -91,9 +104,12 @@ function injectShareCode(value, code, depth = 0) {
 
 app.use((req, res, next) => {
   const code = req.query?.sharecode;
-  if (typeof code !== 'string' || !code) return next();
+  // 本地运行没有 sharecode，但桌面/移动端 WebView 仍可能因跨域丢失 cookie，
+  // 因此本地模式也要注入 cvtoken（只要请求带了有效登录态）。
+  const token = req.sessionToken || null;
+  if ((typeof code !== 'string' || !code) && !token) return next();
   const origin = res.json.bind(res);
-  res.json = (body) => origin(injectShareCode(body, code));
+  res.json = (body) => origin(injectShareCode(body, typeof code === 'string' ? code : '', token));
   next();
 });
 
@@ -2460,7 +2476,21 @@ app.get('/api/files/:comicId/:chapterId/:file', assetGuard, async (req, res) => 
     const legacy = path.join(STORE_DIR, comicId, '_text', '_images', file);
     if (fs.existsSync(legacy)) full = legacy;
   }
-  if (!fs.existsSync(full)) return res.status(404).json({ error: '文件不存在' });
+  if (!fs.existsSync(full)) {
+    // 封面文件丢失（导入中断/清理残留）时返回统一占位封面 SVG，
+    // 让 <img src> 显示占位图而非浏览器破图图标。正文页仍保留 404。
+    if (chapterId === '_cover') {
+      const comic = getComic(comicId);
+      const title = String(comic?.title || '书').replace(/[<>&"']/g, '').slice(0, 6) || '书';
+      let hash = 0;
+      for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) | 0;
+      const hue = Math.abs(hash) % 360;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},32%,32%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360},38%,16%)"/></linearGradient></defs><rect width="300" height="420" fill="url(#g)"/><rect x="0" y="0" width="14" height="420" fill="rgba(0,0,0,.25)"/><text x="160" y="230" font-size="150" font-family="sans-serif" fill="rgba(255,255,255,.9)" text-anchor="middle" dominant-baseline="central">${title.slice(0, 1)}</text></svg>`;
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.type('image/svg+xml').send(svg);
+    }
+    return res.status(404).json({ error: '文件不存在' });
+  }
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   // 存量兼容：在线书源早期把混淆字节原样存成 .avif，浏览器打开是破图。
   // 检测到「非标准图片」时按真实字节还原并转 JPEG，结果落盘为 .norm.jpg 旁车缓存。

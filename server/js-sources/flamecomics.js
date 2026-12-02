@@ -75,6 +75,16 @@ class FlameComics extends ComicSource {
         } catch { return { comics: [], maxPage: page }; }
     }};
 
+    // 官网题材筛选：作用于 categories 路由，复刻 flamecomics 官网 genre 维度（真实 53 个题材）
+    category = { title: "Flame 官网题材", parts: [{
+        name: "题材",
+        categories: ["Action","Adventure","Apocalypse","Comedy","Cultivation","Drama","Dungeons","Ecchi","Fantasy","Games","Harem","Historical","Horror","Hunter","Isekai","Leveling","Magic","Martial Arts","Modern Fantasy","Monster","Murim","Mystery","Noir","Novel","Post-Apocalyptic","Psychological","Regression","Reincarnation","Revenge","Romance","School Life","Sci-fi","Seinen","Shoujo","Shounen","Slice of Life","Supernatural","Survival","Sword and Magic","System","Thriller","Tragedy","Youth","Zombies"],
+        categoryParams: ["action","adventure","apocalypse","comedy","cultivation","drama","dungeons","ecchi","fantasy","games","harem","historical","horror","hunter","isekai","leveling","magic","martial%20arts","modern%20fantasy","monster","murim","mystery","noir","novel","post-apocalyptic","psychological","regression","reincarnation","revenge","romance","school%20life","sci-fi","seinen","shoujo","shounen","slice%20of%20life","supernatural","survival","sword%20and%20magic","system","thriller","tragedy","youth","zombies"],
+    }]};
+    categoryComics = { load: async (categoryName, param, options, page) => {
+        const comics = this.cardsFrom(await this.get(this.baseUrl + "/genre/" + param));
+        return { comics, maxPage: 1 };
+    }};
     explore = [
         { title: "全部漫画", type: "multiPageComicList", load: async (page) => {
             const comics = this.cardsFrom(await this.get(this.baseUrl + "/browse"));

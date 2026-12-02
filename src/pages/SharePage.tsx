@@ -242,7 +242,7 @@ export function SharePage() {
 
       <section className="share-hero">
         <div className="share-cover">
-          {data.coverUrl ? <img src={data.coverUrl} alt={data.title} /> : <Icon name="book" size={54} />}
+          {data.coverUrl ? <img src={data.coverUrl} alt={data.title} onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <Icon name="book" size={54} />}
         </div>
         <div className="share-meta">
           <div className="share-badge">分享的漫画</div>

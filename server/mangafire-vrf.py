@@ -81,7 +81,8 @@ async def gen_search(value, page):
     await inp.press('Enter')
     await PAGE.wait_for_timeout(4500)
     urls = await captured()
-    return pick(urls, lambda u: '/api/titles?' in u and 'keyword=' in u)
+    # 站点 2026 改版：API 从 /api/ 迁移到 /api/v2/，两种都兼容
+    return pick(urls, lambda u: ('/api/v2/titles?' in u or '/api/titles?' in u) and 'keyword=' in u)
 
 
 async def gen_detail(hid):
@@ -92,7 +93,8 @@ async def gen_detail(hid):
     urls = await captured()
     # 精确匹配 /api/titles/{hid}? 而非 /api/titles/{hid}/chapters?
     import re
-    pat = re.compile(r'/api/titles/' + re.escape(str(hid)) + r'\?')
+    # 兼容 /api/v2/titles/{hid}? 和旧 /api/titles/{hid}?，但不匹配 /chapters? 子路径
+    pat = re.compile(r'/api/(?:v2/)?titles/' + re.escape(str(hid)) + r'\?(?!.*/)')
     return pick(urls, lambda u: bool(pat.search(u)))
 
 
@@ -120,7 +122,7 @@ async def gen_chapters(hid, page):
     urls = await captured()
     store = {}
     for u in urls:
-        if '/api/titles/' + hid + '/chapters?' in u and 'vrf=' in u:
+        if ('/api/v2/titles/' + hid + '/chapters?' in u or '/api/titles/' + hid + '/chapters?' in u) and 'vrf=' in u:
             p = _page_of(u)
             if p:
                 store[p] = u
@@ -128,7 +130,7 @@ async def gen_chapters(hid, page):
     async def harvest():
         """把当前已捕获的 chapters 请求按页号存入 store"""
         for u in await captured():
-            if '/api/titles/' + hid + '/chapters?' in u and 'vrf=' in u:
+            if ('/api/v2/titles/' + hid + '/chapters?' in u or '/api/titles/' + hid + '/chapters?' in u) and 'vrf=' in u:
                 p = _page_of(u)
                 if p:
                     store[p] = u
@@ -186,7 +188,7 @@ async def gen_images(hid, slug, chapter_id):
     await PAGE.goto(url, wait_until='domcontentloaded', timeout=60000)
     await PAGE.wait_for_timeout(4500)
     urls = await captured()
-    return pick(urls, lambda u: '/api/chapters/' + str(chapter_id) + '?' in u)
+    return pick(urls, lambda u: ('/api/v2/chapters/' in u or '/api/chapters/' in u) and str(chapter_id) + '?' in u)
 
 
 async def generate(req):

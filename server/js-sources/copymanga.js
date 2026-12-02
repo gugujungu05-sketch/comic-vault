@@ -187,6 +187,12 @@ class CopyManga extends ComicSource {
     /* ------------------------------ 详情/章节/图片 ------------------------------ */
     // 章节 uuid → 漫画 path_word 的进程内映射（loadEp 需要 path_word + uuid）
     _pathOf = {};
+    // 轻量标签钩子：题材聚合只需 theme，不抓章节列表（loadInfo 会多请求一次章节，慢一倍）
+    tagHints = async (id) => {
+        const d = await this.api(`/api/v3/comic2/${encodeURIComponent(id)}?platform=3`);
+        const c = d.comic || d;
+        return Array.isArray(c.theme) ? c.theme.map((t) => t.name).filter(Boolean) : [];
+    };
     comic = {
         loadInfo: async (id) => {
             const d = await this.api(`/api/v3/comic2/${encodeURIComponent(id)}?platform=3`);

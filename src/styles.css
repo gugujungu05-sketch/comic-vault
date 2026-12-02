@@ -2865,6 +2865,10 @@ html, body, #root { overscroll-behavior-x: none; }
 .detail-meta .badge.score { color: #ffd24a; }
 .detail-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
 .detail-tags .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--surface-2, rgba(127,127,127,.1)); border: 1px solid var(--border, rgba(127,127,127,.2)); }
+.detail-tags .tag-clickable { cursor: pointer; display: inline-flex; align-items: center; gap: 3px; transition: border-color .15s, color .15s; }
+.detail-tags .tag-clickable:hover { border-color: var(--accent); color: var(--accent); }
+.tag-block-x { border: 0; background: transparent; color: var(--muted, #999); padding: 0 1px; cursor: pointer; font-size: 12px; line-height: 1; }
+.tag-block-x:hover { color: #e5484d; }
 .detail-desc { font-size: 13px; line-height: 1.7; color: var(--text, #444); white-space: pre-line; max-height: 160px; overflow: auto; }
 .detail-links, .detail-rel { margin-top: 16px; }
 .detail-links h3, .detail-rel h3 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 5px; }
@@ -2880,6 +2884,24 @@ html, body, #root { overscroll-behavior-x: none; }
 .rel-item img { width: 84px; height: 120px; object-fit: cover; border-radius: 8px; display: block; }
 .rel-item span { font-size: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; }
 .rel-item .rel-cv { display: block; font-size: 9px; font-style: normal; color: var(--muted, #888); line-height: 1.3; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 内置中文数据包：角色可站内点开看介绍 */
+.rel-item-btn { background: none; border: none; padding: 0; cursor: pointer; text-align: center; font: inherit; }
+.rel-item-btn:hover img, .rel-item-btn:hover .rel-ph { outline: 2px solid var(--accent, #5b8def); outline-offset: 1px; }
+.rel-item .rel-role { display: block; font-size: 9px; font-style: normal; color: var(--accent, #5b8def); line-height: 1.3; margin-top: 1px; }
+.rel-local-tag { font-size: 11px; font-weight: 400; color: var(--accent, #5b8def); margin-left: 6px; }
+.zhpack-badge { color: #1a7f37 !important; border-color: color-mix(in srgb, #1a7f37 45%, transparent) !important; background: color-mix(in srgb, #1a7f37 8%, transparent) !important; }
+/* 角色介绍站内弹窗 */
+.backdrop-char { z-index: 1200; }
+.char-detail { position: relative; max-width: 560px; width: calc(100% - 32px); max-height: 86vh; overflow-y: auto; padding: 22px; }
+.char-head { display: flex; gap: 16px; align-items: flex-start; padding-right: 30px; }
+.char-avatar, .char-avatar-ph { width: 92px; height: 128px; object-fit: cover; border-radius: 10px; flex: none; background: var(--surface-2, rgba(127,127,127,.08)); }
+.char-avatar-ph { display: flex; align-items: center; justify-content: center; color: var(--muted, #888); }
+.char-head-info h2 { margin: 0 0 6px; font-size: 21px; }
+.char-role { display: inline-block; font-size: 11px; color: var(--accent, #5b8def); border: 1px solid color-mix(in srgb, var(--accent, #5b8def) 45%, transparent); border-radius: 6px; padding: 2px 8px; margin-bottom: 8px; }
+.char-head-info p { margin: 3px 0; }
+.char-body { margin-top: 18px; border-top: 1px solid var(--border, rgba(127,127,127,.18)); padding-top: 14px; }
+.char-body h3 { font-size: 14px; margin: 0 0 8px; color: var(--accent, #5b8def); }
+.char-body p { font-size: 13px; line-height: 1.8; margin: 0; color: var(--text, #333); }
 /* ---------- 全品类聚合检索：语言切换 / 多榜单 / 多语言 / 正版信息 ---------- */
 .search-page .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .lang-switch { position: relative; flex: none; }
@@ -2977,6 +2999,8 @@ html, body, #root { overscroll-behavior-x: none; }
   border: 1px solid var(--border, rgba(127,127,127,.16));
   max-width: 100%; overflow: hidden; text-overflow: ellipsis;
 }
+.media-tag-click { cursor: pointer; }
+.media-tag-click:hover { border-color: var(--accent); color: var(--accent); }
 .translating-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--accent, #5b8def); }
 .detail-facts {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px;

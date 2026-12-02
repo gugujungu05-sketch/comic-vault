@@ -228,23 +228,88 @@ export function chapterDir(comicId, chapterId) {
   return path.join(STORE_DIR, comicId, chapterId);
 }
 
-/** 漫画封面候选：当前选中的多封面之一 > 旧版自定义封面 > 第一章第一页 */
+/** 磁盘上是否真的存在这个文件 */
+function fileExists(...parts) {
+  try { return fs.existsSync(path.join(...parts)); } catch { return false; }
+}
+
+/** 插图目录里第一张真实存在的图片（EPUB 导入时第一张通常就是带书名的封面）。
+ *  用于封面文件失效时回退到书的「插图封面」——那是真正的封面/插图，
+ *  而不是章节正文页，避免用户看到「封面变成里面的内容」，也避免显示空白。 */
+function firstIllustrationUrl(comic) {
+  for (const rel of ['_images', path.join('_text', '_images')]) {
+    const dir = path.join(STORE_DIR, comic.id, rel);
+    let files;
+    try { files = fs.readdirSync(dir); } catch { continue; }
+    const imgs = files.filter((f) => /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(f)).sort();
+    for (const f of imgs) {
+      if (fileExists(dir, f)) {
+        // 统一用 _images 路径：文件路由在 _images 缺失时会自动回退到 _text/_images。
+        // 不能直接拼 _text/_images（4 段路径匹配不到 /api/files/:id/:ch/:file 路由）。
+        return `/api/files/${comic.id}/_images/${f}`;
+      }
+    }
+  }
+  return null;
+}
+
+/** 漫画封面候选：明确设置的封面 > 第一章第一页（仅当从未设置封面时）。
+ *
+ *  重要：一旦用户 / 导入流程「明确指定过封面」（type:file / type:page / covers），
+ *  就必须尊重这个意图。若该封面文件丢失，返回 null 让前端显示占位封面，
+ *  绝不能静默回退到章节内容页——否则书架封面会变成漫画正文的一页，用户会觉得
+ *  「封面变成了里面的内容」。只有从头到尾没设置过封面的书，才用第一章第一页兜底。 */
 export function coverOf(comic) {
+  const localFile = (cover) => cover && cover.type === 'file' && cover.file &&
+    fileExists(STORE_DIR, comic.id, '_cover', cover.file);
+
+  // 封面失效时的兜底顺序：先找书的插图封面（真封面，不是正文页），再找章节第一页。
+  // 关键：优先插图而非正文，避免「封面变成里面的内容」；只有插图也没有时才退到章节首页。
+  const fallbackCover = () => {
+    const illus = firstIllustrationUrl(comic);
+    if (illus) return { url: illus, chapter: null, page: null };
+    for (const ch of comic.chapters || []) {
+      if (ch.pages?.length) {
+        const pg = ch.pages[0];
+        if (fileExists(STORE_DIR, comic.id, ch.id, pg.file)) return { url: pageUrl(comic, ch, pg), chapter: ch, page: pg };
+      }
+    }
+    return null;
+  };
+
+  // ① 多封面：当前选中项 / 第一项
   const multi = (comic.covers || []).find((c) => c.id === comic.activeCoverId);
-  if (multi) return { url: multi.url, chapter: null, page: null };
-  if (comic.covers?.length) return { url: comic.covers[0].url, chapter: null, page: null };
-  if (comic.cover?.pageId) {
+  if (multi) {
+    if (multi.url?.startsWith('http')) return { url: multi.url, chapter: null, page: null };
+    if (localFile(multi)) return { url: multi.url || `/api/files/${comic.id}/_cover/${multi.file}`, chapter: null, page: null };
+    return fallbackCover();
+  }
+  if (comic.covers?.length) {
+    const first = comic.covers[0];
+    if (first.url?.startsWith('http')) return { url: first.url, chapter: null, page: null };
+    if (localFile(first)) return { url: first.url || `/api/files/${comic.id}/_cover/${first.file}`, chapter: null, page: null };
+    return fallbackCover();
+  }
+
+  // ② 明确设置的单封面
+  if (comic.cover?.pageId || comic.cover?.chapterId) {
     const ch = comic.chapters.find((c) => c.id === comic.cover.chapterId);
     const pg = ch?.pages.find((p) => p.id === comic.cover.pageId);
-    if (pg && ch) return { url: pageUrl(comic, ch, pg), chapter: ch, page: pg };
+    if (pg && ch && fileExists(STORE_DIR, comic.id, ch.id, pg.file)) return { url: pageUrl(comic, ch, pg), chapter: ch, page: pg };
+    return fallbackCover(); // 选页失效 → 回退插图封面，不显示空白
   }
   if (comic.cover?.type === 'file' && comic.cover.file) {
-    return { url: `/api/files/${comic.id}/_cover/${comic.cover.file}`, chapter: null, page: null };
+    if (localFile(comic.cover)) return { url: `/api/files/${comic.id}/_cover/${comic.cover.file}`, chapter: null, page: null };
+    return fallbackCover(); // 封面文件丢失 → 回退插图封面，不显示空白
   }
+
+  // ③ 从未设置过封面：优先插图封面，其次第一章第一页（原有自然行为）
+  const illus = firstIllustrationUrl(comic);
+  if (illus) return { url: illus, chapter: null, page: null };
   for (const ch of comic.chapters || []) {
     if (ch.pages?.length) {
       const pg = ch.pages[0];
-      return { url: pageUrl(comic, ch, pg), chapter: ch, page: pg };
+      if (fileExists(STORE_DIR, comic.id, ch.id, pg.file)) return { url: pageUrl(comic, ch, pg), chapter: ch, page: pg };
     }
   }
   return null;

@@ -93,6 +93,21 @@ class WeebCentral extends ComicSource {
         catch { return { comics: [], maxPage: page }; }
     }};
 
+    // 官网题材筛选：Weeb Central 用 /search/data?query={题材} 按关键词筛选真实接口
+    category = { title: "Weeb Central 官网题材", parts: [{
+        name: "题材",
+        categories: ["Action","Adventure","Fantasy","Romance","Comedy","Drama","Horror","Mystery","Sci-Fi","Shounen","Shojo","Slice of Life","Supernatural","Harem"],
+        categoryParams: ["Action","Adventure","Fantasy","Romance","Comedy","Drama","Horror","Mystery","Sci-Fi","Shounen","Shojo","Slice of Life","Supernatural","Harem"],
+    }]};
+    categoryComics = { load: async (categoryName, param, options, page) => {
+        try {
+            const url = this.baseUrl + "/search/data?limit=32&offset=" + ((page - 1) * 32)
+                + "&query=" + encodeURIComponent(param) + "&sort=Popularity&order=Descending&official=Any&anime=Any&adult=Any&display_mode=Full%20Display";
+            const comics = this.cardsFrom(await this.get(url));
+            return { comics, maxPage: comics.length ? page + 1 : page };
+        } catch { return { comics: [], maxPage: page }; }
+    }};
+
     explore = [
         { title: "Weeb Central · 最新更新", type: "multiPageComicList", load: async (page) => {
             const url = this.baseUrl + "/search/data?limit=32&offset=" + ((page - 1) * 32)

@@ -128,10 +128,11 @@ class MangaFire extends ComicSource {
                 // 先取第 1 页：宿主桥接会一次导航缓存该书所有分页的 VRF，
                 // 之后各页凭证命中磁盘缓存、无需再启动浏览器。
                 const first = await this.api("chapters", hid, 1);
-                let items = first.items || [];
+                // 站点 2026 改版：章节列表从 {items} 改为 {data}，分页字段 lastPage→last_page
+                let items = first.items || (Array.isArray(first.data) ? first.data : []) || [];
                 for (const c of items) allItems.push(c);
                 const meta0 = first.meta || {};
-                const lastPage = Math.min(MAX_PAGES, Number(meta0.lastPage) || 1);
+                const lastPage = Math.min(MAX_PAGES, Number(meta0.lastPage || meta0.last_page) || 1);
                 // 其余页并发拉取（限流 6），VRF 已缓存，纯 HTTP 很快
                 const rest = [];
                 for (let p = 2; p <= lastPage; p++) rest.push(p);
@@ -141,7 +142,7 @@ class MangaFire extends ComicSource {
                         const p = rest[idx++];
                         try {
                             const ch = await this.api("chapters", hid, p);
-                            for (const c of (ch.items || [])) allItems.push(c);
+                            for (const c of (ch.items || (Array.isArray(ch.data) ? ch.data : []) || [])) allItems.push(c);
                         } catch (e) { /* 单页失败不影响其它页 */ }
                     }
                 });
@@ -177,11 +178,17 @@ class MangaFire extends ComicSource {
 
         loadEp: async (book, chapterPath) => {
             const hid = this.bookIdOf(book);
-            const cid = String(chapterPath || "").match(/\d+/)?.[0] || String(chapterPath || "");
+            // 章节 ID 新版是字母数字混合（如 4n0zqp7），旧版纯数字。
+            // 不能再用 /\d+/ 截取开头的数字，否则 4n0zqp7→4 导致 404；完整保留原始 ID。
+            const rawCid = String(chapterPath || "").trim();
+            const urlMatch = rawCid.match(/\/chapter\/([^/?#]+)/);
+            const cid = urlMatch ? urlMatch[1] : (rawCid.split("/").pop() || rawCid);
             // images action 需要 hid|slug|chapterId，slug 可留空（API 只用 hid + cid）
             const d = await this.api("images", hid + "|" + hid + "|" + cid);
             const data = d.data || {};
-            const images = (data.pages || []).map((p) => p.url).filter(Boolean);
+            // 站点 2026 改版：pages 从数组改为 {items:[...]}
+            const pages = Array.isArray(data.pages) ? data.pages : (data.pages?.items || []);
+            const images = pages.map((p) => p.url).filter(Boolean);
             if (!images.length) throw new Error("这一话没有解析到图片");
             return { images };
         },

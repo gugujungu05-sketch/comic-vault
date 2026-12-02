@@ -160,8 +160,12 @@ function issueSession(req, res, userId) {
 
 /** 每个请求解析登录态 */
 export function attachUser(req, _res, next) {
+  // <img src> / <audio> 等资源请求无法带 x-cv-token 自定义头，只能靠 URL 上的
+  // cvtoken（由服务端注入到 /api/files 等资源地址）或 cookie。三者并列解析，
+  // 保证托管网关吞掉跨域 cookie 时图片仍能通过 assetGuard 鉴权。
   const token = parseCookies(req.headers.cookie)[COOKIE] ||
-    String(req.headers['x-cv-token'] || '').trim() || null;
+    String(req.headers['x-cv-token'] || '').trim() ||
+    String(req.query?.cvtoken || '').trim() || null;
   req.sessionToken = token || null;
   req.user = null;
   if (token) {

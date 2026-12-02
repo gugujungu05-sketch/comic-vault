@@ -477,11 +477,17 @@ export async function jsComicDetail(source, bookId) {
   const info = await source.comic.loadInfo(bookId);
   const chaptersMap = info.chapters && typeof info.chapters === 'object' ? info.chapters : null;
   const tagsObj = info.tags && !Array.isArray(info.tags) ? info.tags : null;
-  const tags = Array.isArray(info.tags)
-    ? info.tags
+  let tags = Array.isArray(info.tags)
+    ? info.tags.map(String)
     : tagsObj
       ? Object.entries(tagsObj).flatMap(([g, arr]) => (Array.isArray(arr) ? arr : []).map((t) => (arr.length > 1 ? `${g}:${t}` : t)))
       : [];
+  // 详情页兜底：多数源的 loadInfo 不给 tags，但发现/搜索页已把该书的真实标签
+  // 记进 tag-index（书名归一化→标签）。这里回填，保证点开书能显示原网站全部标签。
+  if (!tags.length && source && source.key) {
+    const indexed = (tagIndexMap[source.key] || {})[normBookKey(info.title)];
+    if (indexed && indexed.length) tags = indexed.map(String);
+  }
   return {
     title: info.title || '',
     cover: info.cover || '',
@@ -610,26 +616,47 @@ function toComicItems(comics) {
 export async function jsLotteryGenreEntries(source) {
   const cat = source.category;
   const out = [];
-  if (!cat || !Array.isArray(cat.parts)) return out;
-  for (const part of cat.parts) {
-    if (!part) continue;
-    if (Array.isArray(part.categories)) {
-      const params = Array.isArray(part.categoryParams) ? part.categoryParams : [];
-      part.categories.forEach((name, i) => {
-        if (name) out.push({ part: part.name, name: String(name), param: String(params[i] ?? name) });
-      });
-    } else if (typeof part.loader === 'function') {
-      try {
-        const rows = await part.loader();
-        for (const r of (Array.isArray(rows) ? rows : [])) {
-          const label = r && (r.label || r.name || r.title);
-          const attrs = r && r.target && r.target.attributes;
-          const param = attrs && (attrs.param || attrs.category);
-          if (label) out.push({ part: part.name, name: String(label), param: String(param || label) });
-        }
-      } catch { /* 单个动态分类失败不影响该源其它题材 */ }
+  if (cat && Array.isArray(cat.parts)) {
+    for (const part of cat.parts) {
+      if (!part) continue;
+      if (Array.isArray(part.categories)) {
+        const params = Array.isArray(part.categoryParams) ? part.categoryParams : [];
+        part.categories.forEach((name, i) => {
+          if (name) out.push({ part: part.name, name: String(name), param: String(params[i] ?? name) });
+        });
+      } else if (typeof part.loader === 'function') {
+        try {
+          const rows = await part.loader();
+          for (const r of (Array.isArray(rows) ? rows : [])) {
+            const label = r && (r.label || r.name || r.title);
+            const attrs = r && r.target && r.target.attributes;
+            const param = attrs && (attrs.param || attrs.category);
+            if (label) out.push({ part: part.name, name: String(label), param: String(param || label) });
+          }
+        } catch { /* 单个动态分类失败不影响该源其它题材 */ }
+      }
     }
   }
+  // 兜底：无论是否有官网分类，都从该源标签索引聚合「热门题材」作为筛选维度。
+  // 标签是该源真实书籍搬来的题材（爱情/职场/Action/Fantasy…），点击走搜索查同类。
+  // 这让所有有标签索引的源都能显示真实可用的筛选，而不是只有 2-3 个源有。
+  try {
+    const bucket = tagIndexMap[source.key] || {};
+    const freq = new Map();
+    for (const tags of Object.values(bucket)) {
+      for (const raw of (Array.isArray(tags) ? tags : [])) {
+        const t = String(raw || '').trim();
+        if (!t || t.length > 12 || /\d/.test(t)) continue;   // 过滤书名型/带数字伪标签
+        freq.set(t, (freq.get(t) || 0) + 1);
+      }
+    }
+    const top = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([t]) => t);
+    const already = new Set(out.map((e) => e.name));
+    for (const t of top) {
+      if (already.has(t)) continue;
+      out.push({ part: '热门题材', name: t, param: `tag:${t}` });
+    }
+  } catch { /* 标签索引不可用不影响官网分类 */ }
   return out;
 }
 
@@ -668,18 +695,24 @@ export function isTagBlocked(tags, blocked) {
 
 /** 只取一本书详情的 tags（不解析章节，避免慢/失败影响题材聚合）。
  *  兼容数组与 { 分组: [标签] } 两种结构。 */
-async function jsDetailTagsOnly(source, bookId) {
+async function jsDetailTagsOnly(source, bookId, timeoutMs = 6000) {
+  // 单本详情加短超时：题材聚合要抽样几十本，若某本 loadInfo 卡住（VRF/反爬/慢站），
+  // 不能拖垮整源标签整合。超时返回空，继续下一本。
+  const withTimeout = (p) => Promise.race([
+    Promise.resolve(p),
+    new Promise((r) => setTimeout(() => r(null), timeoutMs)),
+  ]);
   // 轻量钩子：某些源（如 MangaFire）loadInfo 会连带抓全部章节（慢/依赖 VRF），
   // 提供 tagHints 只取详情题材，避免为了题材去抓章节。
   if (typeof source.tagHints === 'function') {
     try {
-      const fast = await source.tagHints(bookId);
+      const fast = await withTimeout(source.tagHints(bookId));
       if (Array.isArray(fast)) return fast.map(String).filter(Boolean);
     } catch { /* 落到 loadInfo 兜底 */ }
   }
   if (!source.comic || typeof source.comic.loadInfo !== 'function') return [];
   try {
-    const info = await source.comic.loadInfo(bookId);
+    const info = await withTimeout(source.comic.loadInfo(bookId));
     const raw = info && info.tags;
     if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
     if (raw && typeof raw === 'object') {
@@ -693,7 +726,12 @@ async function jsDetailTagsOnly(source, bookId) {
  *  题材主要来自分类入口与列表；但不少源（拷贝系/轻小说/MangaFire/漫蛙等）列表卡片
  *  不带题材、题材只在详情页，此时抽样若干本书的详情补全，并写入书名→标签索引供列表回填。
  *  返回 [{ tag, count }]（tag 保留原文用于展示），按词频降序。慢，由调用方做缓存与超时。 */
-export async function jsCollectTags(source) {
+export async function jsCollectTags(source, budgetMs = 15000) {
+  // 内部时间预算：调用方（sources.js）用 25s 超时 Promise.race 保护，若这里跑满会被
+  // 整体掐断返回空数组。用略小的预算让详情抽样阶段能提前收尾，返回已收集到的标签，
+  // 避免慢源（如拷贝漫画需 60s+）永远整合不到任何标签。
+  const deadline = Date.now() + budgetMs;
+  const expired = () => Date.now() >= deadline;
   const counter = new Map();
   const add = (t) => {
     const s = String(t || '').trim();
@@ -703,29 +741,44 @@ export async function jsCollectTags(source) {
   };
   const sourceKey = source.key;
 
+  // 0) 先从历史累积的「书名→标签」索引汇总基础标签（纯本地、瞬时、无网络依赖）。
+  //    这是过去详情抽样真实抓到的题材，慢源实时下钻超时也能立刻返回这批真实标签。
+  const idxBucket = tagIndexMap[sourceKey] || {};
+  for (const tags of Object.values(idxBucket)) {
+    for (const t of (tags || [])) add(t);
+  }
+
+  // 通用阶段超时：任何一段卡住都不拖垮整体，到点返回已收集到的标签。
+  const raceDeadline = (p, ms) => Promise.race([
+    Promise.resolve(p), new Promise((r) => setTimeout(() => r(undefined), ms)),
+  ]);
+
   // 1) 分类题材入口名（最稳定的题材标签来源，成本低）
   let entries = [];
-  try { entries = await jsLotteryGenreEntries(source); } catch { /* 单个源失败不影响其它 */ }
+  try { entries = (await raceDeadline(jsLotteryGenreEntries(source), 4000)) || []; } catch { /* 单个源失败不影响其它 */ }
   for (const e of entries) if (e.name && e.name !== '全部') add(e.name);
 
   // 2) 各分类入口第一页书籍 tags（限量并发，避免站点压力过大）；同时记录书名→标签
+  //    整体限 8s：慢源的分类页抓取常在源站卡住，不能因此拿不到任何标签。
   const picked = entries.filter((e) => e.name !== '全部' && e.param).slice(0, 12);
-  await Promise.all(picked.map(async (e) => {
+  await raceDeadline(Promise.all(picked.map(async (e) => {
     try {
       const items = await jsLotteryLoad(source, e, 1);
       recordTagIndex(sourceKey, items);
       for (const it of items) for (const t of (it.tags || [])) add(t);
     } catch { /* 忽略单个分类失败 */ }
-  }));
+  })), 8000);
 
   // 3) 发现页各 tab 第一页书籍 tags；同时记录书名→标签与候选书籍（供详情补标签）
+  //    整体限 8s：发现页是标签主力来源，必须保证有时间完成。
   let tabs = [];
   try { tabs = jsDiscoverTabs(source); } catch { /* 忽略 */ }
   const candidates = []; // { title, link, hasTags }，去重后用于详情抽样
   const seenBook = new Set();
-  await Promise.all(tabs.slice(0, 8).map(async (tab) => {
+  await raceDeadline(Promise.all(tabs.slice(0, 8).map(async (tab) => {
     try {
       const r = await jsDiscoverLoad(source, tab.index, 1);
+      if (!r) return;
       recordTagIndex(sourceKey, r.items || []);
       for (const it of (r.items || [])) {
         for (const t of (it.tags || [])) add(t);
@@ -736,7 +789,7 @@ export async function jsCollectTags(source) {
         }
       }
     } catch { /* 忽略单个 tab 失败 */ }
-  }));
+  })), 12000);
 
   // 4) 详情抽样补标签：很多源（拷贝系/轻小说/漫蛙等）列表卡片不带题材、题材只在详情页。
   //    用「候选书自带标签覆盖率」判断：若大部分书列表里没有标签，说明题材藏在详情，
@@ -754,7 +807,7 @@ export async function jsCollectTags(source) {
     const sample = candidates.slice(0, sampleLimit);
     let idx = 0;
     const workers = Array.from({ length: Math.min(concurrency, sample.length) }, async () => {
-      while (idx < sample.length) {
+      while (idx < sample.length && !expired()) {
         const b = sample[idx++];
         const tags = await jsDetailTagsOnly(source, b.link);
         if (!tags.length) continue;

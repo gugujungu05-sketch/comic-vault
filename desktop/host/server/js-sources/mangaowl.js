@@ -109,6 +109,17 @@ class MangaOwl extends ComicSource {
         return this.parseCards(html);
     }
 
+    // 官网题材筛选：复用 explore 已验证的 /manga-genre-1/{slug}/ 分类入口
+    category = { title: "MangaOwl 官网题材", parts: [{
+        name: "题材",
+        categories: ["动作","恋爱","奇幻","冒险","搞笑","剧情","耽美(BL)","福利","历史","恐怖","女性向(GL)","美食","同人","后宫"],
+        categoryParams: ["action","romance","fantasy","adventure","comedy","drama","yaoi","ecchi","historical","horor","josei","cooking","doujinshi","harem"],
+    }]};
+    categoryComics = { load: async (categoryName, param, options, page) => {
+        const comics = await this.listPage(this.baseUrl + "/manga-genre-1/" + encodeURIComponent(param) + "/", page);
+        return { comics, maxPage: comics.length ? page + 1 : page };
+    }};
+
     explore = [
         { title: "全部漫画 · 最新", type: "multiPageComicList", load: async (page) => {
             const comics = await this.listPage(this.baseUrl + "/manga-list/?m_orderby=latest", page);

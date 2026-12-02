@@ -102,6 +102,21 @@ class Comizy extends ComicSource {
         return { comics, maxPage: page };
     }};
 
+    // 官网题材筛选：Comizy 用 /search?q={题材} 按关键词筛选真实接口
+    category = { title: "Comizy 官网题材", parts: [{
+        name: "题材",
+        categories: ["动作","冒险","奇幻","恋爱","搞笑","剧情","恐怖","悬疑","科幻","少年","少女","生活","超自然","后宫"],
+        categoryParams: ["action","adventure","fantasy","romance","comedy","drama","horror","mystery","sci-fi","shounen","shoujo","slice of life","supernatural","harem"],
+    }]};
+    categoryComics = { load: async (categoryName, param, options, page) => {
+        try {
+            const html = await this.get(this.baseUrl + "/search?q=" + encodeURIComponent(param));
+            let comics = this.parseJsonCards(html);
+            if (!comics.length) comics = this.parseDomCards(html);
+            return { comics, maxPage: comics.length ? page + 1 : page };
+        } catch { return { comics: [], maxPage: page }; }
+    }};
+
     explore = [
         { title: "Comizy · 热门漫画", type: "multiPageComicList", load: async (page) => {
             const url = page > 1 ? this.baseUrl + "/latest?page=" + page : this.baseUrl + "/home";

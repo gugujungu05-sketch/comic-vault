@@ -66,7 +66,7 @@ export function UserPage() {
           {comics.map((c) => (
             <Link to={`/comic/${c.id}`} className="comic-card" key={c.id}>
               <div className="comic-cover">
-                {c.coverUrl ? <img src={c.coverUrl} alt={c.title} loading="lazy" /> : <div className="cover-empty"><Icon name="book" size={30} /></div>}
+                {c.coverUrl ? <img src={c.coverUrl} alt={c.title} loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <div className="cover-empty"><Icon name="book" size={30} /></div>}
               </div>
               <div className="comic-body">
                 <div className="comic-title">{c.title}</div>

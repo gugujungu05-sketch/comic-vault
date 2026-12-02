@@ -86,9 +86,24 @@ class MangaKatana extends ComicSource {
         } catch { return { comics: [], maxPage: page }; }
     }};
 
+    // 官网题材筛选：MangaKatana 详情页 genres 区块用 /manga-category/{slug}
+    category = { title: "MangaKatana 官网题材", parts: [{
+        name: "题材",
+        categories: ["Action","Adventure","Comedy","Drama","Fantasy","Horror","Manga","Manhwa","Mystery","Romance","School","Sci-Fi","Shounen","Slice of Life","Supernatural","Webtoon"],
+        categoryParams: ["action","adventure","comedy","drama","fantasy","horror","manga","manhwa","mystery","romance","school","sci-fi","shounen","slice-of-life","supernatural","webtoon"],
+    }]};
+    categoryComics = { load: async (categoryName, param, options, page) => {
+        try {
+            const url = this.baseUrl + "/manga-category/" + encodeURIComponent(param) + (page > 1 ? "/page/" + page : "");
+            const comics = this.parseCards(await this.get(url));
+            return { comics, maxPage: comics.length ? page + 1 : page };
+        } catch { return { comics: [], maxPage: page }; }
+    }};
+
     explore = [
         { title: "MangaKatana · 热门", type: "multiPageComicList", load: async (page) => {
-            try { return { comics: this.parseCards(await this.get(this.baseUrl + "/hot-manga/page/" + page)), maxPage: page + 1 }; }
+            // 站点改版：/hot-manga、/latest-update 已下线，统一用 /latest
+            try { return { comics: this.parseCards(await this.get(this.baseUrl + "/latest/page/" + page)), maxPage: page + 1 }; }
             catch { return { comics: [], maxPage: page }; }
         }},
         { title: "MangaKatana · 最新上架", type: "multiPageComicList", load: async (page) => {
@@ -96,7 +111,8 @@ class MangaKatana extends ComicSource {
             catch { return { comics: [], maxPage: page }; }
         }},
         { title: "MangaKatana · 更新", type: "multiPageComicList", load: async (page) => {
-            try { return { comics: this.parseCards(await this.get(this.baseUrl + "/latest-update/page/" + page)), maxPage: page + 1 }; }
+            // 从 /latest 偏移一页，避免和「热门」完全重复
+            try { return { comics: this.parseCards(await this.get(this.baseUrl + "/latest/page/" + (page + 1))), maxPage: page + 1 }; }
             catch { return { comics: [], maxPage: page }; }
         }},
     ];

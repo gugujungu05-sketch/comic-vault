@@ -15,7 +15,7 @@ const { spawn } = require('node:child_process');
 const http = require('node:http');
 const https = require('node:https');
 
-const VERSION = '3.4.0.64.0';
+const VERSION = '3.4.0.67.0';
 /** 只有旧版临时隧道地址才需要强制回退本机，固定云端地址不能被误清 */
 const OLD_TUNNEL_RE = /trycloudflare\.com|ngrok|loca\.lt|cloudflare-tunnel/i;
 /** 项目自己的公开入口：软件里所有「打开网站 / 分享链接」都用它，不再出现 workbuddy 网盘地址 */
@@ -131,6 +131,15 @@ function endpoint(pathname, extra = {}) {
   const url = new URL(pathname, base);
   for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, String(v));
   if (code) url.searchParams.set('sharecode', code);
+  // <img src> 等资源请求无法带 x-cv-token 头，把登录 token 作为 cvtoken 拼到
+  // /api/files 等资源地址上，attachUser 解析后 assetGuard 才能放行，避免书架封面破图。
+  // 本地 asset() 调用同样走这里；非资源路径（普通 API）无需注入。
+  try {
+    const tok = readConfig().authToken;
+    if (tok && /^\/api\/(files|export)\//.test(pathname) && !url.searchParams.has('cvtoken')) {
+      url.searchParams.set('cvtoken', tok);
+    }
+  } catch { /* 配置读取失败时忽略，cookie 兜底 */ }
   return url.toString();
 }
 

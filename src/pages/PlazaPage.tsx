@@ -220,7 +220,7 @@ export function PlazaPage() {
 
                     {p.comic && (
                       <Link to={`/comic/${p.comic.id}`} className="post-comic">
-                        {p.comic.coverUrl ? <img src={p.comic.coverUrl} alt="" /> : <div className="post-comic-empty"><Icon name="book" size={22} /></div>}
+                        {p.comic.coverUrl ? <img src={p.comic.coverUrl} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <div className="post-comic-empty"><Icon name="book" size={22} /></div>}
                         <div>
                           <div className="post-comic-title">{p.comic.title}</div>
                           <div className="post-comic-sub">{p.comic.chapterCount} 话 · 点击查看详情</div>

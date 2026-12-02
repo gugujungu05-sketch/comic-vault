@@ -360,7 +360,7 @@ export function ComicPage() {
 
       <div className="detail-hero anim-fade-up">
         <div className="hero-cover">
-          {comic.coverUrl ? <img src={comic.coverUrl} alt={comic.title} /> : <div className="cover-empty"><Icon name="book" size={30} /></div>}
+          {comic.coverUrl ? <img src={comic.coverUrl} alt={comic.title} onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.parentElement?.classList.add('cover-fallback'); }} /> : <div className="cover-empty"><Icon name="book" size={30} /></div>}
           {canWrite && (
             <div className="row" style={{ marginTop: 8 }}>
               <label className="btn sm" style={{ cursor: 'pointer' }}>
@@ -885,7 +885,7 @@ function EditMetaDialog({
         <label>封面</label>
         <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           {coverPreview || comic.coverUrl ? (
-            <img src={coverPreview || comic.coverUrl || undefined} alt="封面" style={{ width: 64, height: 88, objectFit: 'cover', borderRadius: 6 }} />
+            <img src={coverPreview || comic.coverUrl || undefined} alt="封面" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} style={{ width: 64, height: 88, objectFit: 'cover', borderRadius: 6 }} />
           ) : (
             <div style={{ width: 64, height: 88, borderRadius: 6, background: 'var(--panel-2, #1b2130)', display: 'grid', placeItems: 'center', fontSize: 26 }}>📖</div>
           )}

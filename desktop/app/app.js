@@ -32,6 +32,7 @@
     importPaths: null, importSel: new Set(), importIntoChapter: '', comicCoverPick: null,
     sourcesList: [], sourceId: '', srcResults: [], srcComic: null, srcChecked: new Set(),
     srcMode: 'discover', srcTabs: [], srcTab: 0, srcPage: 1, srcMaxPage: 1, srcKw: '',
+    srcCategories: [], srcActiveCategory: null, // 原网站分类筛选：分组 + 当前选中项
     subs: [],
     selecting: false, selComics: new Set(),
     trCfg: null,   // AI 翻译配置（生肉漫画→中文）
@@ -46,6 +47,34 @@
     // 全局导入任务：{active, done, total, failed, label, comicId, finished}
     importTask: { active: false, done: 0, total: 0, failed: 0, label: '', comicId: '', finished: false },
   };
+
+  /* ------------------------------ 在线来源标签屏蔽（本地持久化，与网页版同 key） ------------------------------ */
+  const BLOCK_KEY = 'cv-blocked-tags';
+  const LOTTERY_SCOPE = '__lottery__';
+  function normTag(t) { return String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase(); }
+  function readBlocks() {
+    try { const raw = localStorage.getItem(BLOCK_KEY); const o = raw ? JSON.parse(raw) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
+    catch { return {}; }
+  }
+  function writeBlocks(map) { try { localStorage.setItem(BLOCK_KEY, JSON.stringify(map)); } catch { /* 忽略配额 */ } }
+  function getBlocked(scope) { const a = readBlocks()[scope]; return Array.isArray(a) ? a : []; }
+  function setBlocked(scope, tags) {
+    const map = readBlocks(); const seen = new Set(); const list = [];
+    for (const t of tags) { const k = normTag(t); if (!k || seen.has(k)) continue; seen.add(k); list.push(t); }
+    if (list.length) map[scope] = list; else delete map[scope];
+    writeBlocks(map);
+  }
+  function isTagBlocked(tags, blocked) {
+    if (!blocked?.length || !tags?.length) return false;
+    const set = new Set(blocked.map(normTag).filter(Boolean));
+    return tags.some((t) => { const n = normTag(t); if (!n) return false; for (const b of set) if (b && (n === b || n.includes(b))) return true; return false; });
+  }
+  /** 标签字段归一：数组原样，{分组:[...]} 对象摊平，其他忽略 */
+  function flatTags(raw) {
+    if (Array.isArray(raw)) return raw.map(String);
+    if (raw && typeof raw === 'object') return Object.values(raw).flat().map(String);
+    return [];
+  }
 
   /* ------------------------------ 全局导入任务栏 ------------------------------ */
   const IT_KEY = 'cv_import_task';
@@ -134,7 +163,7 @@
     if (method === 'GET' && !opts.noCache) cachePut(path, opts.query, r.data);
     return r.data;
   }
-  const asset = (p) => { try { return Host.asset(p); } catch { return p; } };
+  const asset = (p) => { if (/^(data:|blob:|https?:)/i.test(String(p || ''))) return p; try { return Host.asset(p); } catch { return p; } };
   const coverUrl = (c) => c && c.coverUrl ? asset(c.coverUrl) : (c && c.cover ? asset(c.cover) : '');
 
   /* 头像图片加载失败（旧缓存、文件缺失）时回退字母头像，避免整块空白。
@@ -146,6 +175,29 @@
       span.className = 'avatar-mini letter';
       span.textContent = (state.user && state.user.name ? state.user.name : '?').slice(0, 1).toUpperCase();
       if (el.parentNode) el.parentNode.replaceChild(span, el);
+      return;
+    }
+    /* 封面图加载失败（文件缺失 / 403 / 网络）时不再显示浏览器破图图标：
+       替换成书名首字的渐变占位封面。小说背景图（novel-cover-bg）只需隐藏，
+       底层文字排版本身就是封面。 */
+    if (el && el.tagName === 'IMG' && el.dataset && el.dataset.coverFailHandled) return;
+    if (el && el.tagName === 'IMG' && el.src && /\/api\/files\//.test(el.src)) {
+      if (el.classList?.contains('novel-cover-bg')) { el.style.display = 'none'; return; }
+      el.dataset.coverFailHandled = '1';
+      let title = el.getAttribute('alt') || '';
+      if (!title) {
+        const card = el.closest('.comic-card, .uni-card, .card');
+        title = card?.querySelector('.card-title, .uni-title, .chapter-title')?.textContent?.trim() || '';
+      }
+      title = String(title || '书').slice(0, 1) || '书';
+      let hash = 0;
+      for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) | 0;
+      const hue = Math.abs(hash) % 360;
+      const div = document.createElement('div');
+      div.className = 'cover-fallback';
+      div.style.cssText = `width:100%;height:100%;display:grid;place-items:center;background:linear-gradient(145deg,hsl(${hue},42%,34%),hsl(${(hue + 40) % 360},45%,20%));color:rgba(255,255,255,.92);font-size:clamp(24px,22vw,46px);font-weight:700`;
+      div.textContent = title;
+      if (el.parentNode) el.parentNode.replaceChild(div, el);
     }
   }, true);
 
@@ -461,9 +513,30 @@
   }
 
   /* ------------------------------ 书架 ------------------------------ */
+  /* 打开书架时检查在线书源自动更新（服务端定时自检 + 热修复已在跑）：
+     对比快照，有源恢复/新失效则提示一次；localStorage 节流 30 分钟避免打扰。 */
+  let sourceCheckDone = false;
+  async function checkSourcesOnOpen() {
+    if (sourceCheckDone) return;
+    sourceCheckDone = true;
+    try {
+      const KEY = 'cv_source_check_at';
+      const last = Number(localStorage.getItem(KEY) || 0);
+      if (Date.now() - last < 30 * 60 * 1000) return;
+      const r = await api('GET', '/api/sources/health/check-on-open');
+      localStorage.setItem(KEY, String(Date.now()));
+      if (r.firstRun) return;
+      const rec = (r.changed && r.changed.recovered) || [];
+      const fail = (r.changed && r.changed.failed) || [];
+      if (rec.length) toast(`书源已自动修复：${rec.slice(0, 3).join('、')}${rec.length > 3 ? ` 等 ${rec.length} 个` : ''} ✓`);
+      else if (fail.length) toast(`注意：${fail.slice(0, 3).join('、')}${fail.length > 3 ? ` 等 ${fail.length} 个` : ''} 书源暂时不可用，已自动重试`);
+    } catch { /* 检查失败不影响书架 */ }
+  }
+
   async function renderLibrary() {
     if (!state.user) { renderAuth(); return; }
     $('#content').innerHTML = '<div class="empty">正在读取书架…</div>';
+    checkSourcesOnOpen();
     try {
       const r = await api('GET', '/api/comics');
       state.comics = r.comics || [];
@@ -545,7 +618,9 @@
         }, noCache: true,
       });
       state.uniQ = q; state.uniSearched = true;
-      state.uniResults = append ? (state.uniResults || []).concat(r.results || []) : (r.results || []);
+      const uniBlocked = getBlocked('__unisearch__');
+      const incoming = (r.results || []).filter((it) => !isTagBlocked(flatTags(it.tagsOriginal || it.tags), uniBlocked));
+      state.uniResults = append ? (state.uniResults || []).concat(incoming) : incoming;
       state.uniPage = page; state.uniMore = !!r.hasNextPage; state.uniTotal = r.total || 0;
       render();
       uniLocalize(state.uniResults);
@@ -657,7 +732,7 @@
         ${m.score != null ? `<span class="uni-score">★ ${Number(m.score).toFixed(1)}</span>` : ''}</div>
       <div class="uni-title" title="${esc(main)}">${esc(main)}</div>
       <div class="uni-subtitle" title="${esc(uniSub(m, main) || (m.category === 'novel' && m.author ? '作者：' + m.author : ''))}">${esc(uniSub(m, main) || (m.category === 'novel' && m.author ? '作者：' + m.author : ''))}</div>
-      ${tags.length ? `<div class="uni-tags-mini">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+      ${tags.length ? `<div class="uni-tags-mini">${tags.map((t) => `<span class="uni-tag" data-action="uni-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」筛选同类">${esc(t)}</span>`).join('')}</div>` : ''}
       <div class="uni-sub">${m.year || '—'}${m.countryZh && m.countryZh !== m.country ? ` · ${esc(m.countryZh)}` : ''}${watch.length ? ` · <span style="color:var(--ok,#3fb950)">${watch.length} 个观看源</span>` : ''}</div>
     </div>`;
   }
@@ -714,10 +789,11 @@
     } else {
       const genreLabel = state.uniGenre ? ` · ${esc((state.uniGenres.find((g) => g.key === state.uniGenre) || {}).label || state.uniGenre)}` : '';
       html += `<div class="uni-head"><b>搜索结果 · ${esc((tabs.find((t) => t[0] === state.uniType) || [,''])[1])}${genreLabel}</b><span class="muted">${state.uniTotal ? `共 ${state.uniTotal} 条 · 显示 ${state.uniResults.length} 条` : ''}</span></div>`;
-      if (state.uniResults.length) {
-        html += `<div class="uni-grid">${state.uniResults.map(uniCardHtml).join('')}</div>`;
+      const uniShown = state.uniResults.filter((it) => !isTagBlocked(flatTags(it.tagsOriginal || it.tags), getBlocked('__unisearch__')));
+      if (uniShown.length) {
+        html += `<div class="uni-grid">${uniShown.map(uniCardHtml).join('')}</div>`;
         if (state.uniMore) html += `<div style="text-align:center;margin:16px"><button class="btn" data-action="uni-more">加载更多</button></div>`;
-      } else html += `<p class="muted">没有找到匹配结果，换个关键词或切换品类（支持中文 / 日文 / 英文 / 罗马音）。</p>`;
+      } else html += `<p class="muted">${state.uniResults.length ? '当前结果都被标签屏蔽了，可在设置里清空屏蔽。' : '没有找到匹配结果，换个关键词或切换品类（支持中文 / 日文 / 英文 / 罗马音）。'}</p>`;
     }
     html += `</div>`;
     c.innerHTML = html;
@@ -786,7 +862,7 @@
           ${prod}
           ${d.description ? `<p class="uni-desc">${esc(d.description)}</p>` : ''}
           ${d.descriptionOriginal && d.descriptionOriginal !== d.description ? `<details class="uni-desc-orig"><summary>查看原文</summary><p>${esc(d.descriptionOriginal)}</p></details>` : ''}
-          ${d.tags && d.tags.length ? `<div class="uni-tags">${d.tags.slice(0, 20).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+          ${d.tags && d.tags.length ? `<div class="uni-tags"><span class="muted" style="font-size:11px;width:100%">标签（${d.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</span>${d.tags.map((t) => `<span class="tag uni-detail-tag" data-action="uni-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」筛选同类">${esc(t)}<button class="src-tag-x" data-action="uni-tag-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div>` : ''}
           ${d.synonyms?.length ? `<details class="uni-names"><summary>多语言译名（${d.synonyms.length}）</summary><div>${d.synonyms.map((n) => `<span class="uni-name-chip">${esc(n)}</span>`).join('')}</div></details>` : ''}
           ${zhLinks.length ? `<div class="uni-links uni-zh-links"><h3>🌐 中文网站 · 直接看介绍（${zhLinks.length}）</h3><div>${zhLinks.map((l) => `<a class="uni-link zh" href="${esc(l.url)}" target="_blank" rel="noreferrer" title="在${esc(l.site)}查看介绍">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${watch.length ? `<div class="uni-links"><h3>▶ 哪里能看 · 正版观看平台（${watch.length}）</h3><div>${watch.map((l) => `<a class="uni-link" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}${l.language ? ` · ${esc(l.language)}` : ''}</a>`).join('')}</div></div>` : ''}
@@ -795,7 +871,7 @@
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
           ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title, cover: r.cover })); return `<a href="${esc(r.sourceUrl)}" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`; }).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色</h3><div>${chars.map((ch) => { const cv = ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name; const zhCharUrl = `https://zh.moegirl.org.cn/${encodeURIComponent(ch.name)}`; return `<a href="${esc(zhCharUrl)}" target="_blank" rel="noreferrer" title="${esc(ch.name + (cv ? ' · CV ' + cv : ''))}（点击看中文介绍）">${ch.image ? `<img src="${esc(ch.image)}" />` : '👤'}<span>${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</a>`; }).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); return `<button type="button" class="rel-item rel-item-btn" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span>${esc(ch.name)}</span>${ch.role ? `<em class="rel-cv">${esc(ch.role)}</em>` : ''}${cv && !ch.role ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
@@ -822,19 +898,72 @@
         <button class="btn sm ${state.srcMode === 'discover' ? 'primary' : ''}" data-action="src-mode" data-mode="discover">发现</button>
         <button class="btn sm ${state.srcMode === 'search' ? 'primary' : ''}" data-action="src-mode" data-mode="search">搜索</button>
         <button class="btn sm" data-action="src-account" title="给需要登录的站点设置 Cookie">站点账号</button>
+        <button class="btn sm" data-action="src-block-manage" id="srcBlockBtn" title="管理本源被屏蔽的标签">🚫 屏蔽标签</button>
         <input class="input" id="srcKw" placeholder="输入漫画名搜索…" value="${esc(state.srcKw)}" style="flex:1;min-width:140px;${state.srcMode === 'discover' ? 'display:none' : ''}" />
         <button class="btn primary" data-action="src-search" style="${state.srcMode === 'discover' ? 'display:none' : ''}">搜索</button>
       </div>
       <div id="srcTabs" class="panel row" style="gap:6px;flex-wrap:wrap;margin-top:8px"></div>
+      <div id="srcFilters"></div>
       <div id="srcOut"></div>
       <div id="srcPager" class="row" style="gap:8px;justify-content:center;margin:12px 0"></div>`;
     $('#srcSel').addEventListener('change', (e) => {
       state.sourceId = e.target.value; state.srcTab = 0; state.srcPage = 1;
+      state.srcActiveCategory = null; state.srcCategories = [];
+      srcLoadCategories();
       if (state.srcMode === 'discover') srcDiscover();
     });
     $('#srcKw').addEventListener('keydown', (e) => { if (e.key === 'Enter') srcSearch(); });
     /* 进入来源页默认加载发现页（漫画不再"必须搜索才有"） */
+    srcLoadCategories();
     if (state.srcMode === 'discover') srcDiscover(); else renderSrcResults();
+  }
+  /* 加载当前书源在原网站的分类筛选维度（题材/状态/地区/BL-BG 等） */
+  async function srcLoadCategories() {
+    if (!state.sourceId) return;
+    try {
+      const r = await api('GET', `/api/sources/${state.sourceId}/categories`);
+      state.srcCategories = Array.isArray(r.categories) ? r.categories : [];
+    } catch (e) { state.srcCategories = []; }
+    renderSrcFilters();
+  }
+  /* 渲染「官网筛选」面板：每个维度一行 chip，点击即复刻原网站筛选 */
+  function renderSrcFilters() {
+    const box = $('#srcFilters');
+    if (!box) return;
+    if (!state.srcCategories.length || state.srcMode !== 'discover') { box.innerHTML = ''; return; }
+    const src = state.sourcesList.find((s) => s.id === state.sourceId);
+    const rows = state.srcCategories.map((g) => {
+      const opts = (g.options || []).map((o) => {
+        const active = state.srcActiveCategory && state.srcActiveCategory.param === o.param;
+        return `<button class="chip ${active ? 'active' : ''}" data-action="src-cat" data-part="${esc(g.name)}" data-param="${esc(o.param)}" data-name="${esc(o.name)}">${esc(o.name)}</button>`;
+      }).join('');
+      return `<div class="src-filter-row"><span class="muted">${esc(g.name)}</span><div>${opts}</div></div>`;
+    }).join('');
+    box.innerHTML = `<div class="panel src-filters">
+      <div class="src-filters-head"><b>${esc(src?.name || '本源')} · 官网筛选</b>
+        ${state.srcActiveCategory ? '<button class="btn sm ghost" data-action="src-cat-clear">清除筛选</button>' : ''}
+      </div>${rows}</div>`;
+  }
+  /* 点击某个分类选项：加载该分类的书 */
+  async function srcCategory(part, param, name) {
+    if (!state.sourceId) return;
+    state.srcActiveCategory = { part, param, name };
+    state.srcPage = 1;
+    busy(true, '加载分类…');
+    try {
+      const blocked = getBlocked(state.sourceId);
+      const r = await api('GET', `/api/sources/${state.sourceId}/category`, {
+        query: { part, param, page: state.srcPage, ...(blocked.length ? { blocked: blocked.join(',') } : {}) },
+      });
+      state.srcResults = (Array.isArray(r.items) ? r.items : []).filter((it) => !isTagBlocked(flatTags(it.tags), blocked));
+      state.srcMaxPage = r.maxPage || 1;
+      state.srcDiscoverError = '';
+    } catch (err) {
+      state.srcResults = [];
+      state.srcDiscoverError = err?.message || '分类加载失败';
+    } finally { busy(false); }
+    renderSrcResults();
+    renderSrcFilters();
   }
   function renderSrcTabs() {
     const box = $('#srcTabs');
@@ -846,11 +975,18 @@
   function renderSrcResults() {
     const out = $('#srcOut');
     if (!out) return;
+    const blocked = getBlocked(state.sourceId);
     out.innerHTML = state.srcResults.length
-      ? `<div class="grid">${state.srcResults.map((r, i) => `
+      ? `<div class="grid">${state.srcResults.map((r, i) => {
+          const tags = flatTags(r.tags);
+          return `
         <div class="card" data-action="src-open" data-i="${i}">
           <div class="cover">${r.cover ? `<img src="${esc(r.cover)}" referrerpolicy="no-referrer" />` : '🌐'}</div>
-          <div class="card-body"><div class="card-title">${esc(r.title)}</div></div></div>`).join('')}</div>`
+          <div class="card-body"><div class="card-title">${esc(r.title)}</div>
+            ${r.author ? `<div class="muted" style="font-size:11px">${esc(r.author)}</div>` : ''}
+            ${tags.length ? `<div class="src-card-tags">${tags.map((t) =>
+              `<span class="src-tag" data-action="src-tag" data-tag="${esc(t)}" title="点击查找同类作品${blocked.some((b) => normTag(b) === normTag(t)) ? '（已屏蔽）' : ''}">${esc(t)}<button class="src-tag-x" data-action="src-block-tag" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div>` : ''}
+          </div></div>`; }).join('')}</div>`
       : `<div class="empty">${state.srcMode === 'discover'
           ? (state.srcDiscoverError
               ? `发现页加载失败：${esc(state.srcDiscoverError)}　<button class="btn sm" data-action="src-retry">重试</button>　也可切到「搜索」`
@@ -880,15 +1016,17 @@
   }
   async function srcDiscover() {
     if (!state.sourceId) return;
+    state.srcActiveCategory = null; // 回发现页时取消分类高亮
     busy(true, '加载发现页…');
     try {
+      const blocked = getBlocked(state.sourceId);
       const r = await api('GET', `/api/sources/${state.sourceId}/discover`, {
-        query: { tab: state.srcTab, page: state.srcPage },
+        query: { tab: state.srcTab, page: state.srcPage, ...(blocked.length ? { blocked: blocked.join(',') } : {}) },
       });
       state.srcTabs = r.tabs || [];
       state.srcTab = r.tab ?? state.srcTab;
       state.srcMaxPage = r.maxPage || 1;
-      state.srcResults = r.items || [];
+      state.srcResults = (r.items || []).filter((it) => !isTagBlocked(flatTags(it.tags), blocked));
       state.srcDiscoverError = '';
       renderSrcResults();
     } catch (err) {
@@ -896,20 +1034,79 @@
       state.srcDiscoverError = err?.message || '发现页加载失败';
       renderSrcResults();
     }
-    finally { busy(false); }
+    finally { busy(false); renderSrcFilters(); }
   }
   async function srcSearch() {
     const kw = $('#srcKw')?.value.trim();
     if (!kw) return toast('请输入搜索关键词', true);
     state.srcKw = kw;
+    state.srcActiveCategory = null;
+    renderSrcFilters();
     busy(true, '搜索中…');
     try {
-      const r = await api('GET', `/api/sources/${state.sourceId}/search`, { query: { kw } });
-      state.srcResults = r.items || [];
+      const blocked = getBlocked(state.sourceId);
+      const r = await api('GET', `/api/sources/${state.sourceId}/search`, {
+        query: { kw, ...(blocked.length ? { blocked: blocked.join(',') } : {}) },
+      });
+      state.srcResults = (r.items || []).filter((it) => !isTagBlocked(flatTags(it.tags), blocked));
       renderSrcResults();
       if (!state.srcResults.length) toast('没有搜到结果，试试别的关键词或检查书源规则');
     } catch (err) { toast(err.message, true); } finally { busy(false); }
   }
+  /** 点击书卡片上的标签：用该标签作关键词在当前源搜索同类作品 */
+  async function srcTagSearch(tag) {
+    if (!state.sourceId || !tag) return;
+    state.srcKw = tag; state.srcMode = 'search'; state.srcActiveCategory = null;
+    renderSources();
+    const inp = $('#srcKw'); if (inp) inp.value = tag;
+    busy(true, `查找「${tag}」同类…`);
+    try {
+      const blocked = getBlocked(state.sourceId);
+      const r = await api('GET', `/api/sources/${state.sourceId}/search`, {
+        query: { kw: tag, ...(blocked.length ? { blocked: blocked.join(',') } : {}) },
+      });
+      state.srcResults = (r.items || []).filter((it) => !isTagBlocked(flatTags(it.tags), blocked));
+      renderSrcResults();
+      if (!state.srcResults.length) toast(`没有找到标签「${tag}」相关的作品`);
+    } catch (err) { toast(err.message || '按标签搜索失败', true); }
+    finally { busy(false); }
+  }
+  /** 直接把某本书上的标签加入当前源屏蔽列表，并重新加载当前结果 */
+  async function srcBlockTag(tag) {
+    if (!state.sourceId || !tag) return;
+    const prev = getBlocked(state.sourceId);
+    if (prev.some((x) => normTag(x) === normTag(tag))) { toast(`「${tag}」已在屏蔽列表`); return; }
+    setBlocked(state.sourceId, [...prev, tag]);
+    toast(`已屏蔽标签「${tag}」`);
+    const btn = $('#srcBlockBtn'); if (btn) btn.classList.add('primary');
+    // 重新加载当前结果，让被屏蔽的书立即消失
+    if (state.srcActiveCategory) await srcCategory(state.srcActiveCategory.part, state.srcActiveCategory.param, state.srcActiveCategory.name);
+    else if (state.srcMode === 'search') await srcSearch();
+    else await srcDiscover();
+  }
+  /** 屏蔽标签管理弹窗：整合本源所有真实标签，勾选后带这些标签的书不再出现 */
+  async function srcBlockManage() {
+    if (!state.sourceId) return;
+    busy(true, '加载本源标签…');
+    let tags = [];
+    try {
+      const r = await api('GET', `/api/sources/${state.sourceId}/tags`);
+      tags = Array.isArray(r.tags) ? r.tags : [];
+    } catch (err) { toast(err.message || '加载标签失败', true); }
+    finally { busy(false); }
+    const selected = getBlocked(state.sourceId);
+    const isSel = (t) => selected.some((x) => normTag(x) === normTag(t));
+    const chips = tags.length
+      ? tags.map((t) => `<button class="chip ${isSel(t.tag) ? 'active' : ''}" data-action="src-block-toggle" data-tag="${esc(t.tag)}">${esc(t.tag)} <span class="muted">×${t.count}</span></button>`).join('')
+      : '<p class="muted">本源暂时抓不到标签清单，仍可在书卡片上点标签右侧 ⊘ 单独屏蔽。</p>';
+    openModal(`<h3>🚫 屏蔽标签 · ${esc(state.sourceId)}</h3>
+      <p class="muted" style="font-size:12px">勾选后，带这些标签的书在发现/搜索/分类里都不再出现。点卡片标签右侧 ⊘ 也能快速屏蔽。</p>
+      <div id="srcBlockChips" class="row" style="gap:5px;flex-wrap:wrap;margin:10px 0;max-height:320px;overflow:auto">${chips}</div>
+      <div class="modal-actions"><button class="btn" data-action="src-block-clear">清空屏蔽</button>
+      <button class="btn primary" data-action="src-block-save">保存 (<span id="srcBlockCount">${selected.length}</span>)</button></div>`, true);
+    window.__srcBlockDraft = [...selected];
+  }
+
   async function srcOpen(i) {
     const item = state.srcResults[i];
     if (!item) return;
@@ -918,8 +1115,13 @@
       const r = await api('POST', `/api/sources/${state.sourceId}/comic`, { body: { url: item.link } });
       state.srcComic = { ...r, url: item.link };
       state.srcChecked = new Set((r.chapters || []).map((_, j) => j));
+      const detailTags = flatTags(r.tags);
       openModal(`<h3>${esc(r.title)}</h3>
         ${r.cover ? `<div class="row"><img src="${esc(r.cover)}" style="width:96px;border-radius:8px" /></div>` : ''}
+        ${r.author ? `<p class="muted" style="font-size:12px;margin:6px 0 0">作者：${esc(r.author)}</p>` : ''}
+        ${detailTags.length ? `<div class="src-detail-tags"><div class="muted" style="font-size:11px;margin:8px 0 4px">本作品在原网站的标签（${detailTags.length}）· 点击搜同类 / ⊘ 屏蔽</div>
+          <div class="src-card-tags">${detailTags.map((t) =>
+            `<span class="src-tag" data-action="src-detail-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」搜同类">${esc(t)}</span><button class="src-tag-x" data-action="src-detail-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button>`).join('')}</div></div>` : ''}
         <div class="row" style="gap:8px;margin:10px 0"><span class="muted">共 ${(r.chapters || []).length} 话，已选 ${state.srcChecked.size} 话</span>
           <button class="btn sm" id="srcAll" type="button">全选</button>
           <button class="btn sm" id="srcNone" type="button">清空</button></div>
@@ -2668,12 +2870,55 @@
         render(); await uniLoadTrending(state.uniType); renderUniSearch();
       }
       else if (a === 'uni-detail') await uniOpenDetail(el.dataset.id);
+      else if (a === 'uni-tag') {
+        // 点标签（列表卡或详情内）→ 以该标签作关键词检索同类作品
+        e.stopPropagation();
+        const tag = el.dataset.tag || '';
+        if (!tag) return;
+        state.uniDetail = null;
+        state.view = 'search';
+        await uniDoSearch(tag, 1, false);
+      }
+      else if (a === 'uni-tag-block') {
+        // 屏蔽某个标签：全站检索维度，带该标签的作品从结果中过滤
+        e.stopPropagation();
+        const tag = el.dataset.tag || '';
+        if (!tag) return;
+        const scope = '__unisearch__';
+        const prev = getBlocked(scope);
+        if (prev.some((x) => normTag(x) === normTag(tag))) { toast(`「${tag}」已屏蔽`); return; }
+        setBlocked(scope, [...prev, tag]);
+        toast(`已屏蔽标签「${tag}」`);
+        state.uniDetail = null;
+        render();
+      }
       else if (a === 'uni-related') {
         // 相关作品站内打开：用列表项做 hint 兜底，避免跳英文 AniList
         const rid = el.dataset.id || '';
         let hint = {};
         try { hint = JSON.parse(el.dataset.hint || '{}'); } catch (e) { /* ignore */ }
         if (rid) await uniOpenDetail(rid, hint);
+      }
+      else if (a === 'uni-char') {
+        // 角色介绍站内弹窗：完全本地中文内容，不跳萌娘百科
+        const idx = Number(el.dataset.idx);
+        const ch = state.uniDetail && (state.uniDetail.characters || [])[idx];
+        if (!ch) return;
+        const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name) || '';
+        openModal(`<div class="char-detail-modal">
+          <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
+          <div class="char-head">
+            ${ch.image ? `<img class="char-avatar" src="${esc(asset(ch.image))}" alt="" />` : '<div class="char-avatar-ph">👤</div>'}
+            <div class="char-head-info">
+              <h2>${esc(ch.name)}</h2>
+              ${ch.role ? `<span class="char-role">${esc(ch.role)}</span>` : ''}
+              ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted">原名：${esc(ch.nameOriginal)}</p>` : ''}
+              ${ch.alias ? `<p class="muted">别名：${esc(ch.alias)}</p>` : ''}
+              ${cv ? `<p>CV / 声优：${esc(cv)}</p>` : ''}
+            </div>
+          </div>
+          <div class="char-body"><h3>角色介绍</h3><p>${esc(ch.description || '暂无角色介绍。')}</p></div>
+        </div>`, true);
       }
       else if (a === 'itb-open') {
         if (state.importTask.comicId) { state.comic = state.importTask.comicId; state.view = 'comic'; render(); }
@@ -2781,8 +3026,49 @@
       else if (a === 'src-mode') setSrcMode(el.dataset.mode);
       else if (a === 'src-retry') await srcDiscover();
       else if (a === 'src-tab') { state.srcTab = Number(el.dataset.tab); state.srcPage = 1; await srcDiscover(); }
-      else if (a === 'src-page') { state.srcPage = Math.max(1, state.srcPage + Number(el.dataset.d)); await srcDiscover(); }
+      else if (a === 'src-page') {
+        state.srcPage = Math.max(1, state.srcPage + Number(el.dataset.d));
+        if (state.srcActiveCategory) {
+          await srcCategory(state.srcActiveCategory.part, state.srcActiveCategory.param, state.srcActiveCategory.name);
+        } else await srcDiscover();
+      }
+      else if (a === 'src-cat') {
+        await srcCategory(el.dataset.part, el.dataset.param, el.dataset.name);
+      }
+      else if (a === 'src-cat-clear') {
+        state.srcActiveCategory = null; state.srcPage = 1; await srcDiscover();
+      }
       else if (a === 'src-search') await srcSearch();
+      else if (a === 'src-tag') { e.stopPropagation(); await srcTagSearch(el.dataset.tag); }
+      else if (a === 'src-block-tag') { e.stopPropagation(); await srcBlockTag(el.dataset.tag); }
+      else if (a === 'src-block-manage') await srcBlockManage();
+      else if (a === 'src-block-toggle') {
+        const t = el.dataset.tag; const draft = window.__srcBlockDraft || [];
+        const hit = draft.find((x) => normTag(x) === normTag(t));
+        window.__srcBlockDraft = hit ? draft.filter((x) => x !== hit) : [...draft, t];
+        el.classList.toggle('active', !hit);
+        const c = $('#srcBlockCount'); if (c) c.textContent = String(window.__srcBlockDraft.length);
+      }
+      else if (a === 'src-block-save') {
+        setBlocked(state.sourceId, window.__srcBlockDraft || []);
+        closeModal();
+        toast((window.__srcBlockDraft || []).length ? '屏蔽设置已保存' : '已清空屏蔽设置');
+        const btn = $('#srcBlockBtn'); if (btn) btn.classList.toggle('primary', (window.__srcBlockDraft || []).length > 0);
+        if (state.srcMode === 'discover') await srcDiscover(); else await srcSearch();
+      }
+      else if (a === 'src-block-clear') {
+        window.__srcBlockDraft = [];
+        $$('#srcBlockChips .chip').forEach((c) => c.classList.remove('active'));
+        const c = $('#srcBlockCount'); if (c) c.textContent = '0';
+      }
+      else if (a === 'src-detail-tag') { e.stopPropagation(); closeModal(); await srcTagSearch(el.dataset.tag); }
+      else if (a === 'src-detail-block') {
+        e.stopPropagation();
+        const t = el.dataset.tag; const prev = getBlocked(state.sourceId);
+        if (!prev.some((x) => normTag(x) === normTag(t))) { setBlocked(state.sourceId, [...prev, t]); toast(`已屏蔽标签「${t}」`); }
+        closeModal();
+        if (state.srcMode === 'discover') await srcDiscover(); else await srcSearch();
+      }
       else if (a === 'src-open') await srcOpen(Number(el.dataset.i));
       else if (a === 'src-import') await srcImport();
       else if (a === 'src-manage') srcManage();

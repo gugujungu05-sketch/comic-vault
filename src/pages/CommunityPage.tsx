@@ -209,7 +209,7 @@ export function CommunityPage() {
                 return (
                   <article className="comic-card anim-fade-up" key={c.id} style={{ animationDelay: `${i * 40}ms` }}>
                     <div className="comic-cover" onClick={() => openComic(c)}>
-                      {c.coverUrl ? <img src={c.coverUrl} alt={c.title} loading="lazy" /> : <div className="cover-empty"><Icon name="book" size={30} /></div>}
+                      {c.coverUrl ? <img src={c.coverUrl} alt={c.title} loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <div className="cover-empty"><Icon name="book" size={30} /></div>}
                       <span className="badge community"><Icon name="globe" size={12} /> 公共</span>
                       {c.sample && <span className="badge sample">示例</span>}
                     </div>
@@ -264,7 +264,7 @@ export function CommunityPage() {
               {ranking.map((r) => (
                 <button className="rank-item" key={r.id} onClick={() => navigate(`/comic/${r.id}`)}>
                   <span className={`rank-no top${r.rank <= 3 ? r.rank : ''}`}>{r.rank}</span>
-                  {r.coverUrl ? <img src={r.coverUrl} alt="" /> : <span className="rank-empty"><Icon name="book" size={16} /></span>}
+                  {r.coverUrl ? <img src={r.coverUrl} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <span className="rank-empty"><Icon name="book" size={16} /></span>}
                   <span className="rank-main">
                     <span className="rank-title">{r.title}</span>
                     <span className="rank-sub">{r.chapterCount} 话 · {r.views} 浏览 · {r.likes} 赞</span>

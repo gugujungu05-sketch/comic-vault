@@ -73,6 +73,20 @@ class MangaPill extends ComicSource {
         } catch { return { comics: [], maxPage: page }; }
     }};
 
+    // 官网题材筛选：MangaPill 详情页 genre 链接用 /genres/{slug}
+    category = { title: "MangaPill 官网题材", parts: [{
+        name: "题材",
+        categories: ["动作","冒险","奇幻","恋爱","搞笑","剧情","恐怖","悬疑","科幻","少年","少女","生活","运动","超自然","后宫"],
+        categoryParams: ["action","adventure","fantasy","romance","comedy","drama","horror","mystery","sci-fi","shounen","shoujo","slice-of-life","supernatural","sports","harem"],
+    }]};
+    categoryComics = { load: async (categoryName, param, options, page) => {
+        try {
+            const url = this.baseUrl + "/genres/" + encodeURIComponent(param) + (page > 1 ? "?page=" + page : "");
+            const comics = this.cardsFrom(await this.get(url));
+            return { comics, maxPage: comics.length ? page + 1 : page };
+        } catch { return { comics: [], maxPage: page }; }
+    }};
+
     explore = [
         { title: "MangaPill · 最近更新", type: "multiPageComicList", load: async (page) => {
             const url = page > 1 ? this.baseUrl + "/?page=" + page : this.baseUrl + "/";
