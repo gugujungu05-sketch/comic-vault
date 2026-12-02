@@ -549,6 +549,64 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .char-detail-modal .char-body { margin-top:18px; }
 .char-detail-modal .char-body h3 { font-size:14px; margin:0 0 8px; }
 .char-detail-modal .char-body p { font-size:13px; line-height:1.8; margin:0; white-space:pre-line; }
+
+/* ===== 角色介绍动效系统（与网页版一致，桌面圆形头像风格） ===== */
+/* 卡片：错落入场 + 悬浮扫光 */
+.char-card {
+  --ch-hue:210; --ch-primary:#5b8def; --ch-glow:#6c9cff;
+  position:relative;
+  animation:charCardIn .5s cubic-bezier(.22,1,.36,1) both;
+  animation-delay:calc(var(--ch-i,0) * 55ms);
+  transition:transform .28s cubic-bezier(.22,1,.36,1);
+}
+@keyframes charCardIn { from{opacity:0;transform:translateY(16px) scale(.86);filter:blur(3px)} to{opacity:1;transform:none;filter:none} }
+.char-card:hover { transform:translateY(-5px) scale(1.06); z-index:2; }
+.char-card-ph { position:relative; display:block; width:84px; height:84px; border-radius:50%; overflow:hidden; }
+.char-card-ph img, .char-card-ph .rel-ph { width:84px; height:84px; border-radius:50%; object-fit:cover; display:block; border:1px solid var(--border); transition:transform .4s cubic-bezier(.22,1,.36,1); }
+.char-card:hover .char-card-ph img { transform:scale(1.1); border-color:var(--ch-glow); box-shadow:0 0 16px color-mix(in srgb,var(--ch-glow) 60%,transparent); }
+.char-card-shine { position:absolute; inset:-40% -60%; pointer-events:none; opacity:0; background:linear-gradient(115deg,transparent 38%,rgba(255,255,255,.55) 50%,transparent 62%); transform:translateX(-40%); }
+.char-card:hover .char-card-shine { opacity:1; animation:charShine .85s ease-out; }
+@keyframes charShine { from{transform:translateX(-55%)} to{transform:translateX(55%)} }
+.char-card-badge { position:absolute; left:50%; bottom:2px; transform:translateX(-50%); z-index:2; font-style:normal; font-size:9px; padding:1px 6px; border-radius:6px; color:#fff; font-weight:600; background:linear-gradient(135deg,var(--ch-primary),var(--ch-glow)); white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,.4); }
+.char-card-name { display:block; margin-top:5px; font-weight:600; font-size:10.5px; color:var(--text); }
+/* 弹窗：弹簧展开 + 主题光环 + 头像呼吸 + 介绍逐段渐显 */
+.char-detail-modal.char-reveal {
+  --ch-hue:210; --ch-primary:#5b8def; --ch-deep:#3a6ad0; --ch-glow:#6c9cff; --ch-soft:#eef4ff;
+  overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--ch-primary) 35%,var(--border));
+  background:radial-gradient(120% 90% at 0% 0%,color-mix(in srgb,var(--ch-glow) 14%,transparent),transparent 55%),
+             radial-gradient(120% 90% at 100% 100%,color-mix(in srgb,var(--ch-deep) 12%,transparent),transparent 55%),var(--surface);
+  box-shadow:0 24px 80px rgba(0,0,0,.45),0 0 60px color-mix(in srgb,var(--ch-glow) 18%,transparent);
+  animation:charModalIn .48s cubic-bezier(.16,1.3,.3,1) both; transform-origin:center 30%;
+}
+@keyframes charModalIn { from{opacity:0;transform:translateY(26px) scale(.9);filter:blur(6px)} to{opacity:1;transform:none;filter:none} }
+.char-aura { position:absolute; inset:-30% -20% auto auto; width:260px; height:260px; pointer-events:none; z-index:0; }
+.char-aura span { position:absolute; inset:0; border-radius:50%; border:1px solid color-mix(in srgb,var(--ch-glow) 22%,transparent); animation:auraSpin 14s linear infinite; }
+.char-aura span:nth-child(2) { inset:30px; animation-duration:10s; animation-direction:reverse; border-style:dashed; }
+.char-aura span:nth-child(3) { inset:60px; animation-duration:7s; background:radial-gradient(circle,color-mix(in srgb,var(--ch-glow) 16%,transparent),transparent 70%); border:none; }
+@keyframes auraSpin { from{transform:rotate(0)} to{transform:rotate(360deg)} }
+.char-detail-modal > *:not(.char-aura) { position:relative; z-index:1; }
+.char-avatar-wrap { position:relative; flex:0 0 92px; width:92px; }
+.char-detail-modal .char-avatar, .char-detail-modal .char-avatar-ph {
+  width:92px; height:92px; object-fit:cover; border-radius:50%;
+  border:2px solid color-mix(in srgb,var(--ch-glow) 65%,transparent);
+  animation:avatarBreathe 3.6s ease-in-out infinite; flex:0 0 92px;
+}
+@keyframes avatarBreathe { 0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--ch-glow) 50%,transparent),0 0 14px color-mix(in srgb,var(--ch-glow) 25%,transparent)} 50%{box-shadow:0 0 0 2px color-mix(in srgb,var(--ch-glow) 85%,transparent),0 0 30px color-mix(in srgb,var(--ch-glow) 55%,transparent)} }
+.char-avatar-ring { position:absolute; inset:-6px; border-radius:50%; pointer-events:none; border:2px solid transparent; background:conic-gradient(from 0deg,transparent,var(--ch-glow),transparent 40%) border-box; -webkit-mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude; animation:auraSpin 5s linear infinite; opacity:.85; }
+.char-detail-modal .char-head-info h2 { color:var(--ch-primary); animation:charFadeUp .5s .08s cubic-bezier(.22,1,.36,1) both; }
+.char-role-pill { display:inline-block; font-size:11px; font-weight:700; color:#fff; margin-bottom:6px; padding:3px 11px; border-radius:20px; background:linear-gradient(135deg,var(--ch-primary),var(--ch-deep)); box-shadow:0 3px 12px color-mix(in srgb,var(--ch-glow) 45%,transparent); animation:charFadeUp .5s .14s cubic-bezier(.22,1,.36,1) both; }
+.char-detail-modal .char-head-info p { animation:charFadeUp .5s .2s cubic-bezier(.22,1,.36,1) both; }
+.char-cv { color:var(--ch-primary); }
+.char-detail-modal .char-body h3 { color:var(--ch-primary); display:flex; align-items:center; gap:7px; }
+.char-body-dot { width:7px; height:7px; border-radius:50%; background:var(--ch-glow); box-shadow:0 0 10px var(--ch-glow); animation:dotPulse 2s ease-in-out infinite; }
+@keyframes dotPulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.45;transform:scale(.7)} }
+.char-desc-lines p { font-size:13px; line-height:1.8; margin:0 0 8px; color:var(--text); white-space:pre-line; animation:charFadeUp .55s cubic-bezier(.22,1,.36,1) both; }
+@keyframes charFadeUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:none} }
+@media (prefers-reduced-motion:reduce) {
+  .char-card,.char-detail-modal.char-reveal,.char-aura span,.char-detail-modal .char-avatar,.char-avatar-ring,.char-detail-modal .char-head-info h2,.char-role-pill,.char-detail-modal .char-head-info p,.char-desc-lines p,.char-body-dot { animation:none !important; }
+  .char-card-shine { display:none; }
+}
 /* 全品类检索增强：多榜单 / 多语言 / 正版 */
 .uni-section { margin-bottom:20px; }
 .uni-section h2 { font-size:15px; margin:0 0 12px; }

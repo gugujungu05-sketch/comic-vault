@@ -52,6 +52,23 @@
   const BLOCK_KEY = 'cv-blocked-tags';
   const LOTTERY_SCOPE = '__lottery__';
   function normTag(t) { return String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase(); }
+  /* 角色主题：由角色名 + 定位生成专属色相（主角暖/配角冷/反派紫），驱动卡片与介绍动效 */
+  function charTheme(name, role) {
+    let h = 0; const s = String(name || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    let hue = h;
+    if (role && /主角|主人公|major|main/i.test(role)) hue = 20 + (h % 50);
+    else if (role && /反派|恶|villain|antagonist/i.test(role)) hue = 265 + (h % 40);
+    else if (role && /配角|support|配/i.test(role)) hue = 185 + (h % 45);
+    return { hue, primary: `hsl(${hue} 82% 64%)`, deep: `hsl(${hue} 78% 42%)`, glow: `hsl(${hue} 95% 60%)`, soft: `hsl(${hue} 70% 94%)` };
+  }
+  function charRoleTag(role) {
+    if (!role) return '';
+    if (/主角|主人公|major|main/i.test(role)) return '主角';
+    if (/反派|恶|villain|antagonist/i.test(role)) return '反派';
+    if (/配角|support/i.test(role)) return '配角';
+    return role;
+  }
   function readBlocks() {
     try { const raw = localStorage.getItem(BLOCK_KEY); const o = raw ? JSON.parse(raw) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
     catch { return {}; }
@@ -871,7 +888,7 @@
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
           ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title, cover: r.cover })); return `<a href="${esc(r.sourceUrl)}" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" target="_blank" rel="noreferrer" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></a>`; }).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); return `<button type="button" class="rel-item rel-item-btn" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span>${esc(ch.name)}</span>${ch.role ? `<em class="rel-cv">${esc(ch.role)}</em>` : ''}${cv && !ch.role ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role); return `<button type="button" class="rel-item rel-item-btn char-card" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
@@ -2900,24 +2917,30 @@
         if (rid) await uniOpenDetail(rid, hint);
       }
       else if (a === 'uni-char') {
-        // 角色介绍站内弹窗：完全本地中文内容，不跳萌娘百科
+        // 角色介绍站内弹窗：完全本地中文内容，不跳萌娘百科；主题色由角色形象生成 + 展开动效
         const idx = Number(el.dataset.idx);
         const ch = state.uniDetail && (state.uniDetail.characters || [])[idx];
         if (!ch) return;
         const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name) || '';
-        openModal(`<div class="char-detail-modal">
+        const th = charTheme(ch.name, ch.role);
+        const paras = String(ch.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
+        openModal(`<div class="char-detail-modal char-reveal" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
+          <div class="char-aura" aria-hidden="true"><span></span><span></span><span></span></div>
           <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
           <div class="char-head">
-            ${ch.image ? `<img class="char-avatar" src="${esc(asset(ch.image))}" alt="" />` : '<div class="char-avatar-ph">👤</div>'}
+            <div class="char-avatar-wrap">
+              ${ch.image ? `<img class="char-avatar" src="${esc(asset(ch.image))}" alt="" />` : '<div class="char-avatar-ph">👤</div>'}
+              <span class="char-avatar-ring" aria-hidden="true"></span>
+            </div>
             <div class="char-head-info">
               <h2>${esc(ch.name)}</h2>
-              ${ch.role ? `<span class="char-role">${esc(ch.role)}</span>` : ''}
+              ${ch.role ? `<span class="char-role-pill">${esc(charRoleTag(ch.role))}</span>` : ''}
               ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted">原名：${esc(ch.nameOriginal)}</p>` : ''}
               ${ch.alias ? `<p class="muted">别名：${esc(ch.alias)}</p>` : ''}
-              ${cv ? `<p>CV / 声优：${esc(cv)}</p>` : ''}
+              ${cv ? `<p>CV / 声优：<b class="char-cv">${esc(cv)}</b></p>` : ''}
             </div>
           </div>
-          <div class="char-body"><h3>角色介绍</h3><p>${esc(ch.description || '暂无角色介绍。')}</p></div>
+          <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${esc(p)}</p>`).join('')}</div></div>
         </div>`, true);
       }
       else if (a === 'itb-open') {

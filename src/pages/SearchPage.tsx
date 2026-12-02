@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { unisearch, mediaUrl, type UniFilters } from '../lib/api';
 import { Icon } from '../components/Icon';
+import CoverImage from '../components/CoverImage';
 import { useErrorToast, useToast } from '../components/Toasts';
 import type { UniversalMedia, UniTrendSection } from '../types';
 import { blockedTags, normalizeTag } from '../lib/blockedTags';
@@ -557,7 +558,7 @@ export function SearchPage() {
             {detail.banner && <div className="detail-banner" style={{ backgroundImage: `url(${detail.banner})` }} />}
             <div className="detail-body">
               <div className="detail-cover-wrap">
-                {detail.cover ? <img src={mediaUrl(detail.cover)} alt={detail.title} /> : <div className="cover-ph"><Icon name="book" size={32} /></div>}
+                <CoverImage src={mediaUrl(detail.cover)} title={detail.title} className="detail-cover-img" />
               </div>
               <div className="detail-info">
                 <h2>{displayTitle(detail, langPref)}</h2>
@@ -718,7 +719,7 @@ export function SearchPage() {
                         <a key={r.id} className="rel-item" href={r.sourceUrl} target="_blank" rel="noreferrer"
                           onClick={(e) => { if (openRelated(r.id, r.title, r.cover)) e.preventDefault(); }}
                           title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内看详情）` : `${r.title}（点击站内看详情）`}>
-                          {r.cover ? <img src={mediaUrl(r.cover)} alt="" /> : <div className="rel-ph"><Icon name="book" size={18} /></div>}
+                          <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
                           <span>{r.title}</span>
                         </a>
                       ))}
@@ -732,13 +733,19 @@ export function SearchPage() {
                     <div className="rel-row">
                       {detail.characters.map((c, i) => {
                         const cv = c.cv || c.voiceActors?.[0]?.name;
+                        const th = charTheme(c.name, c.role);
                         // 全部角色统一站内弹窗展示中文名/原名/角色定位/介绍，不再用角色名拼百科 URL（必然 404）
                         return (
-                          <button key={i} type="button" className="rel-item rel-item-btn" onClick={() => setCharDetail(c)}
+                          <button key={i} type="button" className="rel-item rel-item-btn char-card"
+                            style={{ ['--ch-hue' as string]: th.hue, ['--ch-primary' as string]: th.primary, ['--ch-glow' as string]: th.glow, ['--ch-i' as string]: i } as React.CSSProperties}
+                            onClick={() => setCharDetail(c)}
                             title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）` : `${c.name}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）`}>
-                            {c.image ? <img src={c.image} alt="" /> : <div className="rel-ph"><Icon name="user" size={18} /></div>}
-                            <span>{c.name}</span>
-                            {c.role && <em className="rel-role">{c.role}</em>}
+                            <span className="char-card-ph">
+                              <CoverImage src={c.image} title={c.name} className="char-card-img" />
+                              <span className="char-card-shine" />
+                              {c.role && <em className="char-card-badge">{charRoleTag(c.role)}</em>}
+                            </span>
+                            <span className="char-card-name">{c.name}</span>
                             {cv && <em className="rel-cv">CV {cv}</em>}
                           </button>
                         );
@@ -752,30 +759,70 @@ export function SearchPage() {
         </div>
       )}
 
-      {/* 角色介绍站内弹窗：完全本地中文内容，不跳外站 */}
-      {charDetail && (
+      {/* 角色介绍站内弹窗：完全本地中文内容，不跳外站；主题色由角色形象生成 */}
+      {charDetail && (() => {
+        const th = charTheme(charDetail.name, charDetail.role);
+        const cv = charDetail.cv || charDetail.voiceActors?.[0]?.name;
+        const paras = (charDetail.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
+        return (
         <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
-          <div className="modal char-detail" onClick={(e) => e.stopPropagation()}>
+          <div className="modal char-detail char-reveal" onClick={(e) => e.stopPropagation()}
+            style={{ ['--ch-hue' as string]: th.hue, ['--ch-primary' as string]: th.primary, ['--ch-deep' as string]: th.deep, ['--ch-glow' as string]: th.glow, ['--ch-soft' as string]: th.soft } as React.CSSProperties}>
+            <div className="char-aura" aria-hidden="true"><span /><span /><span /></div>
             <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
-              {charDetail.image ? <img src={charDetail.image} alt="" className="char-avatar" /> : <div className="char-avatar-ph"><Icon name="user" size={36} /></div>}
+              <div className="char-avatar-wrap">
+                <CoverImage src={charDetail.image} title={charDetail.name} className="char-avatar" />
+                <span className="char-avatar-ring" aria-hidden="true" />
+              </div>
               <div className="char-head-info">
                 <h2>{charDetail.name}</h2>
-                {charDetail.role && <span className="char-role">{charDetail.role}</span>}
+                {charDetail.role && <span className="char-role-pill">{charRoleTag(charDetail.role)}</span>}
                 {charDetail.nameOriginal && <p className="muted sm-text">原名：{charDetail.nameOriginal}</p>}
                 {charDetail.alias && <p className="muted sm-text">别名：{charDetail.alias}</p>}
-                {(charDetail.cv || charDetail.voiceActors?.[0]?.name) && <p className="sm-text">声优 / CV：{charDetail.cv || charDetail.voiceActors?.[0]?.name}</p>}
+                {cv && <p className="sm-text">声优 / CV：<b className="char-cv">{cv}</b></p>}
               </div>
             </div>
             <div className="char-body">
-              <h3>角色介绍</h3>
-              <p>{charDetail.description || '暂无角色介绍。'}</p>
+              <h3><span className="char-body-dot" />角色介绍</h3>
+              <div className="char-desc-lines">
+                {paras.map((p, i) => <p key={i} style={{ animationDelay: `${180 + i * 90}ms` }}>{p}</p>)}
+              </div>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
+}
+
+/**
+ * 角色主题：由「角色名 + 角色定位」生成稳定的专属色相，
+ * 让每位角色在卡片与展开介绍里都有属于自己的光效配色（主角暖、配角冷、反派紫）。
+ */
+function charTheme(name: string, role?: string) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+  let hue = h;
+  if (role && /主角|主人公|major|main/i.test(role)) hue = 20 + (h % 50);       // 暖金橙
+  else if (role && /反派|恶|villain|antagonist/i.test(role)) hue = 265 + (h % 40); // 神秘紫
+  else if (role && /配角|support|配/i.test(role)) hue = 185 + (h % 45);        // 清冷青
+  return {
+    hue,
+    primary: `hsl(${hue} 82% 64%)`,
+    deep: `hsl(${hue} 78% 42%)`,
+    glow: `hsl(${hue} 95% 60%)`,
+    soft: `hsl(${hue} 70% 94%)`,
+  };
+}
+/** 角色定位徽章文案（中文优先） */
+function charRoleTag(role?: string) {
+  if (!role) return '';
+  if (/主角|主人公|major|main/i.test(role)) return '主角';
+  if (/反派|恶|villain|antagonist/i.test(role)) return '反派';
+  if (/配角|support/i.test(role)) return '配角';
+  return role;
 }
 
 function originLabel(o: string) {
@@ -794,7 +841,7 @@ function MediaCard({ m, pref, onOpen, onTagClick }: { m: UniversalMedia; pref: L
   return (
     <div className="media-card" onClick={onOpen} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
       <div className="media-cover">
-        {m.cover ? <img src={mediaUrl(m.cover)} alt={main} loading="lazy" /> : <div className="cover-ph"><Icon name="book" size={28} /></div>}
+        <CoverImage src={mediaUrl(m.cover)} title={main} />
         {m.score != null && <span className="media-score"><Icon name="star" size={11} /> {score(m.score)}</span>}
         <span className={`media-kind ${cat.cls}`}>{cat.text}</span>
         {m.source && m.source !== 'AniList' && <span className="media-source" title={`来源：${m.source}`}>{m.source === '哔哩哔哩' ? 'B站' : m.source.replace(/^(豆瓣|Apple)\s*/, '')}</span>}

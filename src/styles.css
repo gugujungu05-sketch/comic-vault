@@ -2857,7 +2857,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .detail-banner { height: 150px; background-size: cover; background-position: center; border-radius: 16px 16px 0 0; }
 .detail-body { display: flex; gap: 20px; padding: 20px; }
 .detail-cover-wrap { flex: 0 0 180px; }
-.detail-cover-wrap img { width: 180px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,.2)); display: block; }
+.detail-cover-wrap img, .detail-cover-wrap .cover-empty { width: 180px; min-height: 250px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,.2)); display: block; }
 .detail-info { flex: 1; min-width: 0; }
 .detail-info h2 { margin: 0 0 4px; font-size: 22px; }
 .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
@@ -2902,6 +2902,128 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-body { margin-top: 18px; border-top: 1px solid var(--border, rgba(127,127,127,.18)); padding-top: 14px; }
 .char-body h3 { font-size: 14px; margin: 0 0 8px; color: var(--accent, #5b8def); }
 .char-body p { font-size: 13px; line-height: 1.8; margin: 0; color: var(--text, #333); }
+
+/* ============ 角色介绍动效系统：由角色形象/定位生成专属主题色 ============ */
+/* 卡片：错落入场 + 悬浮扫光 + 头像呼吸光晕 */
+.char-card {
+  --ch-hue: 210; --ch-primary: #5b8def; --ch-glow: #6c9cff;
+  position: relative; overflow: visible;
+  animation: charCardIn .5s cubic-bezier(.22,1,.36,1) both;
+  animation-delay: calc(var(--ch-i, 0) * 55ms);
+  transition: transform .28s cubic-bezier(.22,1,.36,1);
+}
+@keyframes charCardIn {
+  from { opacity: 0; transform: translateY(16px) scale(.86); filter: blur(3px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+.char-card:hover { transform: translateY(-6px) scale(1.05); z-index: 2; }
+.char-card-ph { position: relative; display: block; border-radius: 9px; overflow: hidden; box-shadow: 0 4px 14px rgba(0,0,0,.28); }
+.char-card-ph img, .char-card-ph .rel-ph { width: 84px; height: 120px; object-fit: cover; border-radius: 9px; display: block; transition: transform .4s cubic-bezier(.22,1,.36,1); }
+.char-card:hover .char-card-ph img { transform: scale(1.09); }
+.char-card-ph::after {
+  content: ''; position: absolute; inset: 0; border-radius: 9px; pointer-events: none;
+  box-shadow: inset 0 0 0 0 var(--ch-glow);
+  transition: box-shadow .3s ease;
+}
+.char-card:hover .char-card-ph::after { box-shadow: inset 0 0 0 2px var(--ch-glow), 0 0 18px color-mix(in srgb, var(--ch-glow) 55%, transparent); }
+/* 扫光：一道高光从左上掠过 */
+.char-card-shine {
+  position: absolute; inset: -40% -60%; pointer-events: none; opacity: 0;
+  background: linear-gradient(115deg, transparent 38%, rgba(255,255,255,.55) 50%, transparent 62%);
+  transform: translateX(-40%);
+}
+.char-card:hover .char-card-shine { opacity: 1; animation: charShine .85s ease-out; }
+@keyframes charShine { from { transform: translateX(-55%); } to { transform: translateX(55%); } }
+/* 角色定位徽章 */
+.char-card-badge {
+  position: absolute; left: 5px; top: 5px; z-index: 2; font-style: normal; font-size: 9px;
+  padding: 2px 6px; border-radius: 5px; color: #fff; font-weight: 600;
+  background: linear-gradient(135deg, var(--ch-primary), var(--ch-glow));
+  box-shadow: 0 2px 8px rgba(0,0,0,.35); letter-spacing: .5px;
+}
+.char-card-name { display: block; margin-top: 5px; font-weight: 600; font-size: 10.5px; color: var(--text, #333); }
+
+/* 弹窗：弹簧展开 + 主题光环 + 头像呼吸 + 介绍逐段渐显 */
+.char-reveal {
+  --ch-hue: 210; --ch-primary: #5b8def; --ch-deep: #3a6ad0; --ch-glow: #6c9cff; --ch-soft: #eef4ff;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ch-primary) 35%, var(--border, rgba(127,127,127,.18)));
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--ch-glow) 14%, transparent), transparent 55%),
+    radial-gradient(120% 90% at 100% 100%, color-mix(in srgb, var(--ch-deep) 12%, transparent), transparent 55%),
+    var(--surface, #fff);
+  box-shadow: 0 24px 80px rgba(0,0,0,.45), 0 0 0 1px color-mix(in srgb, var(--ch-glow) 12%, transparent),
+              0 0 60px color-mix(in srgb, var(--ch-glow) 18%, transparent);
+  animation: charModalIn .48s cubic-bezier(.16,1.3,.3,1) both;
+  transform-origin: center 30%;
+}
+@keyframes charModalIn {
+  from { opacity: 0; transform: translateY(26px) scale(.9); filter: blur(6px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+/* 背景旋转光环 */
+.char-aura { position: absolute; inset: -30% -20% auto auto; width: 260px; height: 260px; pointer-events: none; z-index: 0; }
+.char-aura span { position: absolute; inset: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ch-glow) 22%, transparent); animation: auraSpin 14s linear infinite; }
+.char-aura span:nth-child(2) { inset: 30px; animation-duration: 10s; animation-direction: reverse; border-style: dashed; }
+.char-aura span:nth-child(3) { inset: 60px; animation-duration: 7s; background: radial-gradient(circle, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%); border: none; }
+@keyframes auraSpin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+.char-detail > *:not(.char-aura) { position: relative; z-index: 1; }
+/* 头像：呼吸光环 */
+.char-avatar-wrap { position: relative; flex: 0 0 100px; width: 100px; }
+.char-head-info { flex: 1 1 auto; min-width: 0; }
+/* 封面兜底组件在各容器内的尺寸适配（避免破图空方块） */
+.media-cover, .detail-cover-wrap, .rel-item, .char-card-ph { container-type: inline-size; }
+.media-cover > img, .media-cover > .cover-empty,
+.rel-item > img, .rel-item > .cover-empty, .rel-cover, .rel-cover.cover-empty,
+.char-card-img, .char-card-img.cover-empty { width: 100%; height: 100%; object-fit: cover; display: block; }
+.char-card-ph .cover-empty .cover-fallback-char { font-size: 34cqw; }
+.rel-cover.cover-empty .cover-fallback-char { font-size: 40cqw; }
+.char-avatar.cover-empty .cover-fallback-char { font-size: 40cqw; }
+.char-avatar, .char-avatar-ph {
+  width: 100px; height: 140px; object-fit: cover; border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.4), 0 0 0 2px color-mix(in srgb, var(--ch-glow) 60%, transparent);
+  animation: avatarBreathe 3.6s ease-in-out infinite;
+}
+@keyframes avatarBreathe {
+  0%, 100% { box-shadow: 0 8px 24px rgba(0,0,0,.4), 0 0 0 2px color-mix(in srgb, var(--ch-glow) 55%, transparent), 0 0 14px color-mix(in srgb, var(--ch-glow) 25%, transparent); }
+  50%      { box-shadow: 0 8px 28px rgba(0,0,0,.45), 0 0 0 2px color-mix(in srgb, var(--ch-glow) 85%, transparent), 0 0 30px color-mix(in srgb, var(--ch-glow) 55%, transparent); }
+}
+.char-avatar-ring {
+  position: absolute; inset: -7px; border-radius: 16px; pointer-events: none;
+  border: 2px solid transparent;
+  background: conic-gradient(from 0deg, transparent, var(--ch-glow), transparent 40%) border-box;
+  -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: auraSpin 5s linear infinite; opacity: .8;
+}
+/* 角色名 / 定位胶囊 */
+.char-head-info h2 { color: var(--ch-deep); animation: charFadeUp .5s .08s cubic-bezier(.22,1,.36,1) both; }
+.char-role-pill {
+  display: inline-block; font-size: 11px; font-weight: 700; color: #fff; margin-bottom: 9px;
+  padding: 3px 11px; border-radius: 20px; letter-spacing: 1px;
+  background: linear-gradient(135deg, var(--ch-primary), var(--ch-deep));
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--ch-glow) 45%, transparent);
+  animation: charFadeUp .5s .14s cubic-bezier(.22,1,.36,1) both;
+}
+.char-cv { color: var(--ch-deep); }
+.char-head-info p { animation: charFadeUp .5s .2s cubic-bezier(.22,1,.36,1) both; }
+/* 介绍标题 + 逐段文字 */
+.char-body { border-top-color: color-mix(in srgb, var(--ch-primary) 28%, var(--border, rgba(127,127,127,.18))); }
+.char-body h3 { color: var(--ch-deep); display: flex; align-items: center; gap: 7px; }
+.char-body-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ch-glow); box-shadow: 0 0 10px var(--ch-glow); animation: dotPulse 2s ease-in-out infinite; }
+@keyframes dotPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.7); } }
+.char-desc-lines p {
+  font-size: 13px; line-height: 1.85; margin: 0 0 8px; color: var(--text, #333);
+  animation: charFadeUp .55s cubic-bezier(.22,1,.36,1) both;
+}
+@keyframes charFadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+/* 无障碍：减少动态效果偏好时关闭所有动画 */
+@media (prefers-reduced-motion: reduce) {
+  .char-card, .char-reveal, .char-aura span, .char-avatar, .char-avatar-ring,
+  .char-head-info h2, .char-role-pill, .char-head-info p, .char-desc-lines p,
+  .char-body-dot { animation: none !important; }
+  .char-card-shine { display: none; }
+}
 /* ---------- 全品类聚合检索：语言切换 / 多榜单 / 多语言 / 正版信息 ---------- */
 .search-page .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .lang-switch { position: relative; flex: none; }

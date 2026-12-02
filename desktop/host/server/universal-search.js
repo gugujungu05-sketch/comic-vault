@@ -2292,9 +2292,22 @@ export function registerUniversalSearch(app) {
       });
       // 中文查询时把中文网站来源（B站/豆瓣）穿插到前排，让「从中文网站搬来的内容」明显可见；
       // 非中文查询或含详细筛选时保持原排序，不干扰排序字段的语义。
+      // 改进：只有标题与查询词「高度相关」的中文来源才前排，避免"怪兽上班/Monsters at Work"
+      // 这类只撞到个别字的弱相关条目被顶到前面，造成"乱七八糟"的观感。
       let results = deduped;
       if (q && /[\u4e00-\u9fff]/.test(q) && !customFilter) {
-        const zhSrc = deduped.filter((it) => /哔哩哔哩|豆瓣/.test(String(it.source || '')));
+        const qn = String(q).trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_()（）]/g, '');
+        const relevance = (it) => {
+          const t = String(it.title || '').toLowerCase().replace(/[\s:：·・!！?？~〜\-—_()（）]/g, '');
+          const en = String(it.englishTitle || '').toLowerCase();
+          if (t === qn) return 3;                       // 完全同名
+          if (t.includes(qn) || qn.includes(t)) return 2; // 标题互含
+          if (en && en.includes(String(q).toLowerCase())) return 1;
+          const zhPackHit = it.zhPack || /^zhpack:/.test(String(it.id || ''));
+          return zhPackHit ? 2 : 0;                     // 内置中文包条目视为高相关
+        };
+        const zhSrc = deduped.filter((it) => /哔哩哔哩|豆瓣/.test(String(it.source || '')) && relevance(it) >= 2);
+        const weakZh = deduped.filter((it) => /哔哩哔哩|豆瓣/.test(String(it.source || '')) && relevance(it) < 2);
         const others = deduped.filter((it) => !/哔哩哔哩|豆瓣/.test(String(it.source || '')));
         const merged = [];
         let zi = 0;
@@ -2304,7 +2317,8 @@ export function registerUniversalSearch(app) {
           merged.push(others[i]);
         }
         while (zi < zhSrc.length) merged.push(zhSrc[zi++]);
-        results = merged;
+        // 弱相关中文来源（如"怪兽上班"撞"怪谈上班"）沉到末尾，不再占据前排
+        results = merged.concat(weakZh);
       }
       // 后台预热未翻译条目的中文（不阻塞响应）
       warmTranslateBackground(results.map((m) => m?.__normalized || m));
