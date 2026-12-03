@@ -1804,18 +1804,24 @@ function zhPackSearchItems(hit, cat) {
     tags: hit.tags || [], cover: hit.cover || '',
   };
   if (cat === 'novel') {
-    // 原作小说主条目
+    // 原作小说主条目：标题用完整书名（displayTitle），封面用真实小说封面，
+    // 不再用漫画简称/漫画封面（否则看起来和漫画完全一样，用户误以为「没有小说」）。
+    const novelRels = (hit.relations || []).filter((r) => String(r.kind || '') === 'novel');
+    const mainNovel = novelRels[0] || null;
+    const mainTitle = mainNovel ? (mainNovel.displayTitle || mainNovel.title) : hit.titleZh;
+    const mainDesc = mainNovel
+      ? `《${hit.titleZh}》的原作小说。${mainNovel.note || ''}`
+      : hit.description || '';
     out.push({
-      ...mkBase, id: `zhpack:novel:${mainKey}`, title: hit.titleZh, chineseTitle: hit.titleZh,
-      titles: { native: '', romaji: '', english: '', chinese: hit.titleZh },
+      ...mkBase, id: `zhpack:novel:${mainKey}`, title: mainTitle, chineseTitle: mainTitle,
+      titles: { native: '', romaji: '', english: '', chinese: mainTitle },
+      description: mainDesc,
+      cover: mainNovel ? (mainNovel.cover || hit.cover) : hit.cover,
       kind: 'novel', category: 'novel', subCategory: 'webnovel', fromRelation: true,
     });
-    // 关系里声明为小说的其它作品（跳过与本作主条目同名的原作小说，避免重复）
-    for (const r of (hit.relations || [])) {
-      if (String(r.kind || '') !== 'novel') continue;
+    // 其它小说关联作品（主条目已占用第一个，这里从第二个开始，避免重复）
+    for (const r of novelRels.slice(1)) {
       const rk = normKey(r.title);
-      const bare = rk.replace(/原作小说|原作|小说$/, '');
-      if (bare === mainKey || (mainKey.length >= 3 && bare.includes(mainKey))) continue;
       const disp = r.displayTitle || r.title;
       if (out.some((x) => normKey(x.title) === rk)) continue;
       out.push({
@@ -2470,7 +2476,12 @@ export function registerUniversalSearch(app) {
           if (pack) matchedRelation = (pack.relations || []).find((x) => x.kind === 'novel') || null;
         }
         if (!pack) return res.status(404).json({ error: '未找到该内置条目' });
-        // 关联条目（原作小说）决定显示标题与类别：标题用 displayTitle（去掉"（原作小说）"后缀，与同名漫画一致），
+        // 小说详情（isNovel）若主条目直接命中、尚未锁定 relation，主动取小说关联项，
+        // 以便用完整书名 + 真实小说封面，而不是漫画简称 + 漫画封面。
+        if (isNovel && !matchedRelation) {
+          matchedRelation = (pack.relations || []).find((x) => x.kind === 'novel') || null;
+        }
+        // 关联条目（原作小说）决定显示标题与类别：标题用 displayTitle（完整书名），
         // 类别角标 category=novel 与副标题 note 仍会标明这是小说版，不再在标题里重复后缀。
         const relIsNovel = matchedRelation && matchedRelation.kind === 'novel';
         const relTitle = matchedRelation ? (matchedRelation.displayTitle || matchedRelation.title) : '';
@@ -2478,6 +2489,9 @@ export function registerUniversalSearch(app) {
           ? (matchedRelation ? (matchedRelation.displayTitle || matchedRelation.title) : pack.titleZh)
           : (relTitle || pack.titleZh);
         const detailCategory = isNovel || relIsNovel ? 'novel' : 'manga';
+        // 小说详情封面用真实小说封面（relation.cover），漫画详情用主封面。
+        const detailCover = (isNovel || relIsNovel) && matchedRelation && matchedRelation.cover
+          ? matchedRelation.cover : (pack.cover || '');
         const base = {
           id, source: '内置中文数据包', sourceUrl: '',
           title: detailTitle,
@@ -2485,7 +2499,7 @@ export function registerUniversalSearch(app) {
           titles: { native: '', romaji: '', english: '', chinese: detailTitle },
           subtitleZh: pack.subtitle || (matchedRelation && matchedRelation.note) || '',
           description: pack.description || '', descriptionOriginal: '', translated: true,
-          cover: pack.cover || '', banner: '', color: '',
+          cover: detailCover, banner: '', color: '',
           kind: 'manga', category: detailCategory, subCategory: detailCategory === 'novel' ? 'webnovel' : '',
           format: detailCategory === 'novel' ? 'NOVEL' : 'MANGA', formatZh: detailCategory === 'novel' ? '网络小说' : '漫画',
           status: pack.status || '', statusZh: pack.status || '',
