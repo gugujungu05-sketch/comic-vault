@@ -47,7 +47,7 @@ export function SettingsPage() {
   const [trTest, setTrTest] = useState<{ ok: boolean; msg: string } | null>(null);
   // 翻译服务快速预设：选服务后自动填 provider/baseUrl/model，用户只需粘 Key
   const TR_PRESETS: Record<string, { provider: TranslateConfig['provider']; baseUrl: string; model: string; label: string; hint: string }> = {
-    glm54: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6v', label: '智谱 GLM-5.4 系列 · GLM-4.6V 视觉（国内直连 · 已配好）', hint: '已用你的新 Key 配好。GLM-5.4 是纯文本旗舰、无视觉且当前 Key 无权限，看图翻译已自动选用同账号可用的 GLM-4.6V（定位准、翻译质量高、思考链与正文分离，不会「翻译没文字」）。直接用即可，无需再改。' },
+    glm54: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6v', label: '智谱 GLM · 识别+翻译分离（国内直连 · 已配好 · 推荐）', hint: '参考 Venera 的双模型架构：GLM-4.6V 关闭思考链后只花约 13 秒精准识别文字框与日文原文，再由 GLM 文本模型瞬间翻译成简体中文。比旧版「 thinking 大模型端到端看图」（70~150 秒还会卡住没文字）快数倍且稳定。直接用即可。' },
     google: { provider: 'google', baseUrl: 'https://translate.googleapis.com/translate_a/single', model: 'gtx', label: '谷歌翻译免费接口（无需 Key · 参考 Venera）', hint: '翻译走谷歌免费通道、不扣大模型 token；识图仍用视觉模型（下方「识别模型」，需填智谱 Key）。适合想省额度、能访问谷歌的网络。术语一致性略逊于纯大模型。' },
     gemini: { provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', label: 'Google Gemini（免费额度最香，识图最准 · 需能访问谷歌）', hint: '谷歌账号登录 aistudio.google.com → Get API Key → 复制粘贴到下面。免费版每天 1500 次。国内网络需给软件挂代理。' },
     glm4v: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.1v-thinking-flash', label: '智谱 GLM-4.1V-Thinking（旧版 · 已不建议）', hint: '旧 thinking 模型，思考链易混入译文导致「翻译没文字」，建议改用上面的 GLM-4.6V。' },
@@ -384,8 +384,68 @@ export function SettingsPage() {
                   </label>
                 )}
               </div>
+              {/* Venera 式翻译引擎配置：源语言 / 识别+翻译分离 / AI 训练词 */}
               <label className="field" style={{ width: '100%' }}>
-                <span>② 译文样式</span>
+                <span>② 翻译引擎（参考 Venera：定位语言模型 + 识别翻译分离）</span>
+                <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={trCfg.decoupled !== false}
+                    onChange={(e) => saveTranslate({ decoupled: e.target.checked })}
+                  />
+                  <span>识别与翻译分离（推荐开启：视觉模型只找文字框、文本模型翻译，快且准；关闭则端到端看图翻译）</span>
+                </label>
+              </label>
+              {trCfg.decoupled !== false && (
+                <>
+                  <div className="row wrap" style={{ gap: 8 }}>
+                    <label className="field" style={{ flex: '1 1 150px' }}>
+                      <span>源语言（生肉原语种）</span>
+                      <select
+                        className="input"
+                        value={trCfg.sourceLang || 'auto'}
+                        onChange={(e) => setTrCfg({ ...trCfg, sourceLang: e.target.value })}
+                      >
+                        <option value="auto">自动检测（默认按日文）</option>
+                        <option value="ja">日语生肉</option>
+                        <option value="ko">韩语生肉</option>
+                        <option value="en">英语生肉</option>
+                        <option value="zh">中文</option>
+                      </select>
+                    </label>
+                    <label className="field" style={{ flex: '1 1 170px' }}>
+                      <span>文本翻译模型（极快）</span>
+                      <input
+                        className="input"
+                        value={trCfg.textModel || 'glm-4.5-air'}
+                        placeholder="glm-4.5-air"
+                        onChange={(e) => setTrCfg({ ...trCfg, textModel: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <label className="field" style={{ width: '100%' }}>
+                    <span>AI 训练词 · 术语表（分号分隔，保证专有名词全篇一致）</span>
+                    <input
+                      className="input"
+                      value={trCfg.terms || ''}
+                      placeholder="例：神=神明; モノ=东西; 遺物神=遗物神"
+                      onChange={(e) => setTrCfg({ ...trCfg, terms: e.target.value })}
+                    />
+                  </label>
+                  <label className="field" style={{ width: '100%' }}>
+                    <span>AI 训练词 · 翻译提示词（可编辑；支持 {'{LANG}'}/{'{SOURCE}'}/{'{TERMS}'}/{'{TEXTS}'}）</span>
+                    <textarea
+                      className="input"
+                      rows={4}
+                      value={trCfg.translatePrompt || ''}
+                      onChange={(e) => setTrCfg({ ...trCfg, translatePrompt: e.target.value })}
+                      style={{ resize: 'vertical', lineHeight: 1.5 }}
+                    />
+                  </label>
+                </>
+              )}
+              <label className="field" style={{ width: '100%' }}>
+                <span>③ 译文样式</span>
                 <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -435,6 +495,8 @@ export function SettingsPage() {
                 <button className="btn primary" disabled={trBusy} onClick={() => saveTranslate({
                   provider: trCfg.provider, apiKey: trCfg.apiKey, baseUrl: trCfg.baseUrl, model: trCfg.model,
                   detectorModel: trCfg.detectorModel,
+                  decoupled: trCfg.decoupled, textModel: trCfg.textModel, sourceLang: trCfg.sourceLang,
+                  terms: trCfg.terms, translatePrompt: trCfg.translatePrompt,
                   targetLang: trCfg.targetLang, fontSizeOffset: trCfg.fontSizeOffset, inkColor: trCfg.inkColor,
                   autoStyle: trCfg.autoStyle,
                 })}>

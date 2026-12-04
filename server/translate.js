@@ -92,32 +92,59 @@ async function googleFreeTranslate(texts, from, to) {
   return out;
 }
 
+/* Venera 式解耦文本翻译提示词（AI 训练词）。
+   用户可在设置里编辑：内置术语表 + 翻译风格指令，让专有名词全篇一致。
+   {LANG} = 目标语言；{TERMS} = 术语表；{TEXTS} = 待译台词 JSON 数组。 */
+const DEFAULT_TRANSLATE_PROMPT = `你是专业漫画翻译，把下列{SOURCE}台词翻译成{LANG}。
+要求：口语化、简洁、符合角色语气；专有名词保持一致；只翻译不解释。
+术语表（必须遵守）：{TERMS}
+严格只输出 JSON 数组 ["译1","译2",...]，数量与输入一致：
+{TEXTS}`;
+const DEFAULT_TERMS = '神=神明; モノ=东西; 遺物神=遗物神; 免許証=许可证';
+
+/** 源语言代码 → 中文名（用于解耦翻译提示词） */
+const SOURCE_LANG_NAME = {
+  auto: '日文', ja: '日文', ko: '韩文', en: '英文', zh: '中文',
+  '自动检测': '日文', '日语': '日文', '日语(生肉)': '日文', '韩语': '韩文', '英语': '英文', '中文': '中文',
+};
+
 function cfg() {
   const db = loadDb();
   const t = (db.settings && db.settings.translate) || {};
   let provider = PROVIDER_DEFAULTS[t.provider] ? t.provider : 'gemini';
   const def = PROVIDER_DEFAULTS[provider];
   let model = String(t.model || def.model || '');
-  // 自动修复历史坏配置：
-  //  1) glm-4v-flash 定位文字框极差（全挤角落），几乎"翻译没用"；
-  //  2) glm-4.1v-thinking-flash / glm-5.4 是 thinking 模型且思考链/预算问题导致 content 空 =
-  //     "翻译没文字"。用户实测 glm-5.3-flash 密钥可用、识图准、思考链与正文分离，作为默认视觉模型。
-  //  glm-5.4 是纯文本旗舰无视觉权限（用户实测），一律改到 5.3-flash。
-  if (/bigmodel\.cn/i.test(String(t.baseUrl || '')) && /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-5\.4|glm-5)$/i.test(model)) {
-    model = 'glm-5.3-flash';
+  const isBigmodel = /bigmodel\.cn/i.test(String(t.baseUrl || ''));
+  // 历史坏配置自动修复（实测 2026-12-04）：
+  //  - glm-5.3-flash / glm-4.1v-thinking-flash 是 thinking 模型：真实漫画页思考链吃掉全部 max_tokens，
+  //    content 为空 且 耗时 70~150s（远超 120s 超时）→ "翻译没用/转圈失败"。
+  //  - glm-4v-flash / glm-4v-plus 是非 thinking 但文字框坐标是编造的（全挤角落/均匀网格）→ 定位失败。
+  //  - glm-4.6v + thinking:disabled + detail:low 实测 13s、定位准、竖排识别正确 → 视觉识别最佳。
+  // 解耦模式下 model 用于视觉识别，强制修到 glm-4.6v。
+  if (isBigmodel && /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-4v-plus|glm-5\.3-flash|glm-5\.4|glm-5)$/i.test(model)) {
+    model = 'glm-4.6v';
   }
+  // 文本翻译模型（解耦模式专用）：纯文本极快（1~6s）。默认 glm-4.5-air；坏模型自动修复。
+  let textModel = String(t.textModel || 'glm-4.5-air');
+  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-5\.3-flash)$/i.test(textModel)) textModel = 'glm-4.5-air';
   // 谷歌免费后端需要一个视觉模型来识别文字框（参考 Venera：本机 OCR，这里用视觉模型代替本机 OCR）。
-  let detectorModel = String(t.detectorModel || 'glm-5.3-flash');
-  if (/bigmodel\.cn/i.test(String(t.baseUrl || '')) && /^(glm-4\.6v|glm-5\.4)$/i.test(detectorModel)) {
-    detectorModel = 'glm-5.3-flash';
-  }
+  let detectorModel = String(t.detectorModel || 'glm-4.6v');
+  if (isBigmodel && /^(glm-5\.3-flash|glm-5\.4)$/i.test(detectorModel)) detectorModel = 'glm-4.6v';
+  const sourceLang = String(t.sourceLang || 'auto');
   return {
     provider,
     detectorModel,
     model,
+    textModel,
     apiKey: String(t.apiKey || ''),
     baseUrl: String(t.baseUrl || def.baseUrl || '').replace(/\/+$/, ''),
     targetLang: String(t.targetLang || '简体中文'),
+    sourceLang,
+    sourceName: SOURCE_LANG_NAME[sourceLang] || '日文',
+    terms: String(t.terms || DEFAULT_TERMS),
+    translatePrompt: String(t.translatePrompt || DEFAULT_TRANSLATE_PROMPT),
+    // Venera 式解耦：true=视觉识别原文→文本模型翻译（快、准）；false=端到端看图翻译（旧模式）
+    decoupled: t.decoupled !== false,
     prompt: String(t.prompt || DEFAULT_PROMPT),
     fontFamily: String(t.fontFamily || '"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif'),
     fontSizeOffset: Number(t.fontSizeOffset) || 0,
@@ -251,48 +278,23 @@ async function callGemini(conf, buf) {
   } finally { clearTimeout(timer); }
 }
 
-async function callOpenAICompatible(conf, buf) {
-  const prompt = conf.prompt.replaceAll('{LANG}', conf.targetLang);
+/* 统一的 OpenAI 兼容 chat 调用。
+   opts: { model, messages, maxTokens, thinking, detail, timeoutMs, imageBuf }
+   智谱 GLM-4.5/4.6 视觉模型支持 thinking:{type:'disabled'} 关闭思考链——
+   实测这是"翻译能否用"的关键：开思考链时复杂页 70~150s 且 content 空，关掉后 13s 定位准。 */
+async function chatCompletion(conf, { model, messages, maxTokens, thinking, timeoutMs = 90000 }) {
   if (!conf.baseUrl) throw new Error('请填写 API 地址');
   const url = `${conf.baseUrl}/chat/completions`;
-  const body = {
-    model: conf.model,
-    messages: [{
-      role: 'user',
-      content: [
-        { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: dataUrlOf(buf), detail: 'high' } },
-      ],
-    }],
-    temperature: 0.2,
-    max_tokens: 4096,
-  };
+  const body = { model: model || conf.model, messages, temperature: 0.2, max_tokens: maxTokens || 4096 };
+  if (thinking) body.thinking = thinking;
   const headers = { 'Content-Type': 'application/json' };
   if (conf.apiKey) headers.Authorization = `Bearer ${conf.apiKey}`;
-  // 各家对 max_tokens 上限不同：
-  //   - 智谱 glm-4v-flash 老模型只接受 1-1024，写 4096 会 400「max_tokens参数非法」；
-  //   - glm-4.1v-thinking-flash / glm-4v-plus 支持更大值，但 thinking 模型要输出思考链，
-  //     给太小（1024）会导致译文 JSON 被截断、文字框不全 → 翻译"看起来没用"。
-  // 这里按模型名给安全上限，并在 400 报 max_tokens 非法时自动降到 1024 重试。
-  const base = String(conf.baseUrl || '');
-  const model = String(conf.model || '');
-  if (/bigmodel\.cn/i.test(base)) {
-    // 老 flash 严格 1024；
-    // glm-5.3-flash / glm-5.x / glm-4.5/4.6 等 thinking 模型「强制思考」（无法关闭），
-    // 思考链走 reasoning_content 会占用 max_tokens 预算。给太小（如 4096）时，
-    // 复杂页面思考链把预算吃光 → content 为空 = "翻译没文字显示"。
-    // 实测 glm-5.3-flash 思考约 1300 token、正文 JSON 可达 2000+，16384 保证译文不被挤掉。
-    // 注意：不要传 thinking 参数——5.3-flash 传 disabled/low 会报 1210，默认思考即可。
-    if (/glm-4v-flash$/i.test(model)) body.max_tokens = 1024;
-    else if (/glm-5|glm-4\.5|glm-4\.6|thinking/i.test(model)) body.max_tokens = 16384;
-    else body.max_tokens = 4096;
-  }
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 120000);
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     let r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal });
     let text = await r.text();
-    // 若因 max_tokens 超限被拒，降到 1024 再试一次（兼容未知中转服务）
+    // max_tokens 非法时降到安全值重试（兼容各家中转）
     if (!r.ok && /max_tokens|max_output|超出|非法/i.test(text) && body.max_tokens !== 1024) {
       body.max_tokens = 1024;
       r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal });
@@ -300,10 +302,84 @@ async function callOpenAICompatible(conf, buf) {
     }
     if (!r.ok) throw new Error(`模型请求失败 HTTP ${r.status}：${slice(text, 300)}`);
     let j; try { j = JSON.parse(text); } catch { throw new Error(`返回无法解析：${slice(text, 200)}`); }
-    const content = j?.choices?.[0]?.message?.content;
-    if (!content) throw new Error('模型未返回译文');
+    if (j.error) throw new Error(slice(j.error.message || JSON.stringify(j.error), 200));
+    const msg = j?.choices?.[0]?.message || {};
+    // 部分模型把正文写在 reasoning_content（思考链）里，content 空时兜底取它
+    const content = msg.content || msg.reasoning_content;
+    if (!content) throw new Error('模型未返回内容');
     return typeof content === 'string' ? content : JSON.stringify(content);
   } finally { clearTimeout(timer); }
+}
+
+async function callOpenAICompatible(conf, buf) {
+  const prompt = conf.prompt.replaceAll('{LANG}', conf.targetLang);
+  const raw = await chatCompletion(conf, {
+    model: conf.model,
+    messages: [{ role: 'user', content: [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: { url: dataUrlOf(buf), detail: 'high' } },
+    ] }],
+    maxTokens: 16384,
+    timeoutMs: 120000,
+  });
+  return raw;
+}
+
+/** Venera 式解耦第 1 步：视觉模型只识别文字框和原文（不翻译）。
+    关键优化：thinking:disabled + detail:low + 图片缩小到 760px → 实测 13s、定位准。 */
+const DETECT_PROMPT = `识别图中所有文字框，输出JSON：{"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false}]}。box坐标0-1000归一化，坐标必须对应文字在图中的真实位置，一只框框住一处文字。竖排文字vertical=true。只输出JSON，不要解释。`;
+
+async function detectRegions(conf, buf) {
+  // 关键：缩小 + 压 JPEG，避免把 1.7MB 无损 PNG 丢给模型
+  const { default: sharp } = await import('sharp').catch(() => ({ default: null }));
+  let sendBuf = buf;
+  if (sharp) {
+    try { sendBuf = await sharp(buf).resize({ width: 760, withoutEnlargement: true }).jpeg({ quality: 76 }).toBuffer(); }
+    catch { sendBuf = buf; }
+  }
+  const model = conf.provider === 'google' ? conf.detectorModel : conf.model;
+  const isBigmodel = /bigmodel\.cn/i.test(conf.baseUrl);
+  const thinking = isBigmodel ? { type: 'disabled' } : null;
+  const raw = await chatCompletion(conf, {
+    model,
+    messages: [{ role: 'user', content: [
+      { type: 'text', text: DETECT_PROMPT },
+      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${sendBuf.toString('base64')}`, detail: 'low' } },
+    ] }],
+    maxTokens: 4096,
+    thinking,
+    timeoutMs: 90000,
+  });
+  return raw;
+}
+
+/** Venera 式解耦第 2 步：纯文本模型批量翻译原文（极快，1~6s），带术语表。 */
+async function translateTexts(conf, texts, sourceName) {
+  if (!texts.length) return [];
+  const prompt = conf.translatePrompt
+    .replaceAll('{LANG}', conf.targetLang)
+    .replaceAll('{SOURCE}', sourceName)
+    .replaceAll('{TERMS}', conf.terms || '无')
+    .replaceAll('{TEXTS}', JSON.stringify(texts));
+  // 文本模型候选：用户配置优先，失败时依次降级（都是纯文本、极快）
+  const candidates = [conf.textModel, 'glm-4.5-air', 'glm-4-flash'].filter(Boolean);
+  let lastErr;
+  for (const m of [...new Set(candidates)]) {
+    try {
+      const raw = await chatCompletion(conf, {
+        model: m,
+        messages: [{ role: 'user', content: prompt }],
+        maxTokens: 2048,
+        timeoutMs: 45000,
+      });
+      let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const a = s.indexOf('['), b = s.lastIndexOf(']');
+      if (a >= 0 && b > a) s = s.slice(a, b + 1);
+      const arr = JSON.parse(s);
+      if (Array.isArray(arr) && arr.length) return arr.map((x) => String(x ?? '').trim());
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('文本翻译失败');
 }
 
 function slice(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
@@ -327,9 +403,17 @@ function extractJson(raw) {
   s = s.replace(/<think>[\s\S]*?<\/think>/gi, '');
   s = s.replace(/<think>[\s\S]*$/i, ''); // 思考链未闭合时，丢弃 <think> 之后全部
   s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  const start = s.indexOf('{');
-  const end = s.lastIndexOf('}');
-  if (start >= 0 && end > start) s = s.slice(start, end + 1);
+  // 只取第一个完整 JSON 对象（括号配平）——模型偶尔把同一段 JSON 输出两遍，
+  // 用 first/lastIndexOf 会把两段拼在一起导致解析失败。
+  const first = s.indexOf('{');
+  if (first >= 0) {
+    let depth = 0, last = -1;
+    for (let i = first; i < s.length; i++) {
+      if (s[i] === '{') depth++;
+      else if (s[i] === '}') { depth--; if (depth === 0) { last = i; break; } }
+    }
+    if (last > first) s = s.slice(first, last + 1);
+  }
   try { return JSON.parse(s); }
   catch (e) {
     // 容错 1：智谱 glm-4v 等模型偶尔输出 {\n {...},\n {...}\n }（漏了 "regions":[ 键）。
@@ -536,7 +620,7 @@ function drawChar(ctx, text, x, y, ink, outline, conf) {
 function cacheKey(buf, conf) {
   const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 20);
   const meta = crypto.createHash('sha256')
-    .update(JSON.stringify([conf.provider, conf.model, conf.detectorModel, conf.targetLang, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle]))
+    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle]))
     .digest('hex').slice(0, 10);
   return `${hash}-${meta}`;
 }
@@ -558,40 +642,44 @@ async function translateBuffer(buf, conf) {
   const { loadImage, createCanvas } = cv;
   const img = await loadImage(buf);
   const width = img.width, height = img.height;
-
-  // 调用视觉模型：gemini 原生走 callGemini，其余（custom/google）走 OpenAI 兼容。
-  // google 后端用 detectorModel（视觉模型）只做识别，模型名不同，单独构造 conf。
   const isGoogle = conf.provider === 'google';
-  const visionConf = isGoogle ? { ...conf, model: conf.detectorModel } : conf;
-  const callVision = (c) => c.provider === 'gemini'
-    ? callGemini(c, buf)
-    : callOpenAICompatible(c, buf);
-  let raw = await callVision(visionConf);
-  let regions = parseRegions(raw, width, height);
 
-  // 定位质量校验：弱模型常把所有文字框挤在画面一角，译文全叠一处 = "翻译没用"。
-  // 框数过少（<2）或中心挤在窄区域时，用强调 prompt 重试一次。
-  if (regions.length && !regionSpreadOk(regions, width, height)) {
-    const retryPrompt = conf.prompt
-      + '\n\nIMPORTANT RETRY: Your previous boxes were all clustered in one corner. '
-      + 'Re-examine the WHOLE image from top-left to bottom-right. '
-      + 'Speech bubbles and text are spread across the entire page. '
-      + 'Return boxes with coordinates spanning their ACTUAL positions across the full 0-1000 range.';
-    try {
-      const raw2 = await callVision({ ...visionConf, prompt: retryPrompt });
-      const regions2 = parseRegions(raw2, width, height);
-      if (regions2.length >= regions.length && regionSpreadOk(regions2, width, height)) regions = regions2;
-    } catch { /* 重试失败则用首次结果，不阻断翻译 */ }
+  let regions;
+  if (conf.decoupled && !isGoogle && conf.provider !== 'gemini') {
+    /* ===== Venera 式解耦（默认）：视觉识别原文 → 文本模型翻译 → 原位渲染 =====
+       实测 13s 识别 + 2s 翻译，彻底规避 thinking 模型 70~150s 超时/content 空。 */
+    const rawDetect = await detectRegions(conf, buf);
+    regions = parseRegions(rawDetect, width, height);
+    // 识别阶段 parseRegions 把 text 当作 translation，取出来作为原文
+    const originals = regions.map((r) => r.translation || '');
+    const translated = await translateTexts(conf, originals, conf.sourceName);
+    regions = regions.map((r, i) => ({ ...r, original: originals[i] || '', translation: translated[i] || originals[i] || '' }));
+  } else {
+    /* ===== 旧模式：端到端看图翻译（gemini / google / 手动关闭解耦） ===== */
+    const visionConf = isGoogle ? { ...conf, model: conf.detectorModel } : conf;
+    const callVision = (c) => c.provider === 'gemini'
+      ? callGemini(c, buf)
+      : callOpenAICompatible(c, buf);
+    let raw = await callVision(visionConf);
+    regions = parseRegions(raw, width, height);
+    // 定位质量校验：弱模型把文字框挤在角落时重试一次
+    if (regions.length && !regionSpreadOk(regions, width, height)) {
+      const retryPrompt = conf.prompt
+        + '\n\nIMPORTANT RETRY: boxes were clustered in one corner. Re-examine the WHOLE image. '
+        + 'Return boxes spanning their ACTUAL positions across the full 0-1000 range.';
+      try {
+        const raw2 = await callVision({ ...visionConf, prompt: retryPrompt });
+        const regions2 = parseRegions(raw2, width, height);
+        if (regions2.length >= regions.length && regionSpreadOk(regions2, width, height)) regions = regions2;
+      } catch { /* 重试失败用首次结果 */ }
+    }
+    if (isGoogle) {
+      const originals = regions.map((r) => r.translation || '');
+      const translated = await googleFreeTranslate(originals, 'auto', zhCode(conf.targetLang));
+      regions = regions.map((r, i) => ({ ...r, translation: translated[i] || r.translation }));
+    }
   }
   if (!regions.length) throw new Error('没有识别到可翻译的文字（这一页可能是纯画面/无对白，或文字太淡）');
-
-  // 谷歌免费后端：视觉模型只负责识别原文，翻译改走谷歌免费接口（无需 Key、不扣大模型 token）。
-  // 参考 Venera：识别与翻译解耦，长文本/多页时术语一致性略差但零成本。
-  if (isGoogle) {
-    const originals = regions.map((r) => r.translation || '');
-    const translated = await googleFreeTranslate(originals, 'auto', zhCode(conf.targetLang));
-    regions = regions.map((r, i) => ({ ...r, translation: translated[i] || r.translation }));
-  }
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -613,8 +701,13 @@ export function registerTranslation(app) {
       hasKey: !!c.apiKey,
       baseUrl: c.baseUrl,
       model: c.model,
+      textModel: c.textModel,
       detectorModel: c.detectorModel,
       targetLang: c.targetLang,
+      sourceLang: c.sourceLang,
+      terms: c.terms,
+      translatePrompt: c.translatePrompt,
+      decoupled: c.decoupled,
       fontFamily: c.fontFamily,
       fontSizeOffset: c.fontSizeOffset,
       inkColor: c.inkColor,
@@ -630,7 +723,7 @@ export function registerTranslation(app) {
     const b = req.body || {};
     const prev = (db.settings && db.settings.translate) || {};
     const next = { ...prev };
-    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'detectorModel', 'targetLang', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle'];
+    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle'];
     for (const f of fields) if (f in b) next[f] = b[f];
     // 前端回传打码串时保留原 key
     if (b.apiKey && /••••/.test(String(b.apiKey))) next.apiKey = prev.apiKey;
@@ -656,10 +749,22 @@ export function registerTranslation(app) {
       tc.fillStyle = '#000000'; tc.font = 'bold 48px sans-serif'; tc.textBaseline = 'middle';
       tc.fillText('HELLO', 20, 60);
       const buf = await test.toBuffer('image/png');
-      const testConf = c.provider === 'google' ? { ...c, model: c.detectorModel } : c;
-      const raw = c.provider === 'gemini' ? await callGemini(testConf, buf) : await callOpenAICompatible(testConf, buf);
-      const regions = parseRegions(raw, 240, 120);
-      res.json({ ok: true, regions: regions.length, model: c.provider === 'google' ? c.detectorModel : c.model, provider: c.provider });
+      let regions;
+      if (c.decoupled && c.provider !== 'google' && c.provider !== 'gemini') {
+        // Venera 式解耦：识别 + 文本翻译都测一遍
+        const rawDetect = await detectRegions(c, buf);
+        regions = parseRegions(rawDetect, 240, 120);
+        if (regions.length) await translateTexts(c, regions.map((r) => r.translation || ''), c.sourceName);
+      } else {
+        const testConf = c.provider === 'google' ? { ...c, model: c.detectorModel } : c;
+        const raw = c.provider === 'gemini' ? await callGemini(testConf, buf) : await callOpenAICompatible(testConf, buf);
+        regions = parseRegions(raw, 240, 120);
+      }
+      res.json({
+        ok: true, regions: regions.length,
+        model: c.decoupled ? `${c.model}+${c.textModel}` : (c.provider === 'google' ? c.detectorModel : c.model),
+        provider: c.provider, mode: c.decoupled ? 'decoupled' : 'end-to-end',
+      });
     } catch (err) {
       res.status(502).json({ error: err?.message || '测试失败' });
     }

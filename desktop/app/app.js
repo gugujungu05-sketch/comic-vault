@@ -2856,8 +2856,8 @@
   }
   /** AI 翻译配置面板：多模态大模型看图翻译生肉漫画，服务端原位渲染（与网站设置页一致） */
   const TR_PRESETS = {
+    glm46v: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6v', label: '智谱 GLM · 识别+翻译分离（国内直连 · 已配好 · 推荐）' },
     gemini: { provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', label: 'Google Gemini（识图最准 · 需访问谷歌）' },
-    glm4v: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4v-flash', label: '智谱 GLM-4V-Flash（国内直连 · 免费）' },
     siliconflow: { provider: 'custom', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-VL-32B-Instruct', label: '硅基流动 Qwen-VL（国内直连）' },
     openai: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', label: 'OpenAI GPT-4o（付费）' },
   };
@@ -2873,8 +2873,8 @@
     const psel = (v, p) => `<option value="${v}" ${curPreset === v ? 'selected' : ''}>${esc(p.label)}</option>`;
     return `<div class="panel"><h3>🌐 AI 翻译生肉漫画</h3>
       <p class="muted" style="font-size:12px;margin:0 0 10px">
-        阅读器里对非中文页面点「AI 翻译」：多模态大模型看懂画面上下文后翻译，服务端自动修补底图、把译文按原文位置与配色排回去。
-        译文默认跟随原文颜色/粗细；需自备对应服务的 API Key（保存在服务端，不会外传）。</p>
+        阅读器里对非中文页面点「AI 翻译」：参考 Venera 的双模型架构——视觉模型关闭思考链后精准识别文字框与原文，文本模型瞬间翻译成简体中文，服务端修补底图并把译文按原文位置与配色排回去。
+        默认分离模式约 15~35 秒/页（旧版 thinking 端到端要 70~150 秒还可能没文字）。需自备 API Key（保存在服务端，不会外传）。</p>
       <label class="field"><span>① 选翻译服务（一键填好服务商/地址/模型）</span>
         <select class="input" id="trPreset">
           ${Object.entries(TR_PRESETS).map(([k, p]) => psel(k, p)).join('')}
@@ -2892,7 +2892,21 @@
         <label class="field" style="flex:1 1 180px"><span>模型</span>
           <input class="input" id="trModel" value="${esc(t.model || '')}" placeholder="${esc(d.model)}" /></label>
       </div>
-      <label class="field" style="margin-top:8px"><span>② 译文样式</span>
+      <label class="field" style="margin-top:8px"><span>② 翻译引擎（参考 Venera：定位语言模型 + 识别翻译分离）</span>
+        <label class="row" style="gap:8px;align-items:center;cursor:pointer">
+          <input type="checkbox" id="trDecoupled" ${t.decoupled !== false ? 'checked' : ''} />
+          <span>识别与翻译分离（推荐开启：视觉模型只找文字框、文本模型翻译，快且准）</span></label></label>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+        <label class="field" style="flex:1 1 140px"><span>源语言（生肉原语种）</span>
+          <select class="input" id="trSource">
+            ${[['auto','自动检测（按日文）'],['ja','日语生肉'],['ko','韩语生肉'],['en','英语生肉'],['zh','中文']].map(([v,l]) => `<option value="${v}" ${(t.sourceLang||'auto')===v?'selected':''}>${l}</option>`).join('')}
+          </select></label>
+        <label class="field" style="flex:1 1 160px"><span>文本翻译模型（极快）</span>
+          <input class="input" id="trTextModel" value="${esc(t.textModel || 'glm-4.5-air')}" placeholder="glm-4.5-air" /></label>
+      </div>
+      <label class="field" style="margin-top:8px"><span>AI 训练词 · 术语表（分号分隔，专有名词全篇一致）</span>
+        <input class="input" id="trTerms" value="${esc(t.terms || '')}" placeholder="例：神=神明; モノ=东西; 遺物神=遗物神" /></label>
+      <label class="field" style="margin-top:8px"><span>③ 译文样式</span>
         <label class="row" style="gap:8px;align-items:center;cursor:pointer">
           <input type="checkbox" id="trAutoStyle" ${t.autoStyle !== false ? 'checked' : ''} />
           <span>跟随原文（自动用气泡里原文的颜色与粗细，推荐开启）</span></label></label>
@@ -3343,6 +3357,10 @@
           apiKey: $('#trKey')?.value.trim() || '',
           baseUrl: $('#trBase')?.value.trim() || '',
           model: $('#trModel')?.value.trim() || '',
+          decoupled: $('#trDecoupled') ? $('#trDecoupled').checked : true,
+          sourceLang: $('#trSource')?.value || 'auto',
+          textModel: $('#trTextModel')?.value.trim() || 'glm-4.5-air',
+          terms: $('#trTerms')?.value.trim() || '',
           targetLang: $('#trLang')?.value.trim() || '简体中文',
           fontSizeOffset: Number($('#trSize')?.value) || 0,
           inkColor: $('#trInk')?.value || '#ffffff',

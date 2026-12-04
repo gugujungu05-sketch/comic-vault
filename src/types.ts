@@ -244,6 +244,16 @@ export interface TranslateConfig {
   model: string;
   /** 谷歌免费后端用的视觉识别模型（只识别文字框，翻译走谷歌免费接口） */
   detectorModel?: string;
+  /** Venera 式解耦：纯文本翻译模型（视觉模型只识别原文） */
+  textModel?: string;
+  /** 源语言：auto/ja/ko/en/zh，用于翻译提示词 */
+  sourceLang?: string;
+  /** AI 训练词：术语表，保证专有名词全篇一致 */
+  terms?: string;
+  /** AI 训练词：可编辑的翻译提示词，支持 {LANG}/{SOURCE}/{TERMS}/{TEXTS} 占位符 */
+  translatePrompt?: string;
+  /** Venera 式解耦模式：识别与翻译分离（默认开启，快且准） */
+  decoupled?: boolean;
   targetLang: string;
   fontFamily: string;
   fontSizeOffset: number;
