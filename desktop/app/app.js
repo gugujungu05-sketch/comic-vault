@@ -31,6 +31,7 @@
     comic: null, q: '', board: 'all', category: 'all', update: null, busy: false,
     importPaths: null, importSel: new Set(), importIntoChapter: '', comicCoverPick: null,
     sourcesList: [], sourceId: '', srcResults: [], srcComic: null, srcChecked: new Set(),
+    srcDetailTags: [], srcDetailSelected: [], // 详情页标签多选：全部标签 + 选中标签
     srcMode: 'discover', srcTabs: [], srcTab: 0, srcPage: 1, srcMaxPage: 1, srcKw: '',
     srcCategories: [], srcActiveCategory: null, // 原网站分类筛选：分组 + 当前选中项
     subs: [],
@@ -39,6 +40,8 @@
     // 全站书籍检索
     uniQ: '', uniType: 'all', uniResults: [], uniPage: 1, uniMore: false, uniTotal: 0,
     uniDetail: null, uniSearched: false,
+    // 详情请求序号：防止竞态，旧请求的慢响应不能覆盖新打开作品的详情（避免 banner/角色串台）
+    uniDetailSeq: 0,
     uniLang: localStorage.getItem('cv_unisearch_lang') || 'auto',
     uniGenre: '', uniGenres: [],
     // 详细筛选：排序 / 格式 / 状态 / 地区 / 年份 / 评分
@@ -52,16 +55,19 @@
   const BLOCK_KEY = 'cv-blocked-tags';
   const LOTTERY_SCOPE = '__lottery__';
   function normTag(t) { return String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase(); }
-  /* 角色主题：由角色名 + 定位生成专属色相（主角暖/配角冷/反派紫），驱动卡片与介绍动效 */
-  function charTheme(name, role) {
+  /* 角色主题：优先用作品专属配色（中文包 palette，基于作品真实内容编写），贴合作品设定；仅无配色时回退 hash */
+  function charTheme(name, role, palette) {
     let h = 0; const s = String(name || '');
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     let hue = h;
     if (role && /主角|主人公|major|main/i.test(role)) hue = 20 + (h % 50);
     else if (role && /反派|恶|villain|antagonist/i.test(role)) hue = 265 + (h % 40);
     else if (role && /配角|support|配/i.test(role)) hue = 185 + (h % 45);
+    if (palette && palette.primary) return { hue, ...palette };
     return { hue, primary: `hsl(${hue} 82% 64%)`, deep: `hsl(${hue} 78% 42%)`, glow: `hsl(${hue} 95% 60%)`, soft: `hsl(${hue} 70% 94%)` };
   }
+  const MOTIFS = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary','blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft','volleyball-court','titan-wall'];
+  function motifClass(motif) { return motif && MOTIFS.indexOf(motif) >= 0 ? `motif-${motif}` : ''; }
   function charRoleTag(role) {
     if (!role) return '';
     if (/主角|主人公|major|main/i.test(role)) return '主角';
@@ -91,6 +97,39 @@
     if (Array.isArray(raw)) return raw.map(String);
     if (raw && typeof raw === 'object') return Object.values(raw).flat().map(String);
     return [];
+  }
+  /** 元数据标签判定：作者/更新时间/状态/书名/日期/URL 等不是题材标签 */
+  function isMetaTagValue(v) {
+    const s = String(v == null ? '' : v).trim();
+    if (!s) return true;
+    if (/^\d{1,4}[-/.]\d{1,2}([-/.]\d{1,4})?([\sT]\d{1,2}:\d{2}(:\d{2})?)?$/.test(s)) return true;
+    if (/^\d{8,13}$/.test(s) || /^\d{1,2}:\d{2}(:\d{2})?$/.test(s)) return true;
+    if (/^https?:\/\//i.test(s) || /^www\./i.test(s)) return true;
+    if (/^\s*(作者|作者名|原作者|画师|作画|插画|出版社|状态|连载状态|更新|更新时间|时间|日期|书名|标题|阅读线路|译者|人气|点击|字数|章节|年份|出版|author|artist|status|update|time|date|title)\s*[:：]/i.test(s)) return true;
+    if (/^(连载中|连载|完结|已完结|ongoing|completed|連載中|完結)$/i.test(s)) return true;
+    return false;
+  }
+  const META_PREFIX_RE = /^(作者|作者名|原作者|画师|作画|插画|出版社|状态|连载状态|更新|更新时间|时间|日期|书名|标题|阅读线路|译者|人气|点击|字数|章节|年份|author|artist|status|update|time|date|title)$/i;
+  function stripTagPrefix(s) {
+    const m = String(s).match(/^\s*([^:：]{1,8})[:：](.+)$/);
+    if (!m) return String(s);
+    if (META_PREFIX_RE.test(m[1].trim())) return '';
+    return m[2].trim();
+  }
+  /** 摊平标签并剔除元数据，返回纯题材标签（与网页版 genreTags 一致）；exclude 可传书名/作者精确排除 */
+  function genreTags(raw, exclude) {
+    const arr = Array.isArray(raw) ? raw.map(String)
+      : (raw && typeof raw === 'object' ? Object.values(raw).flat().map(String) : []);
+    const exKeys = (exclude || []).map(normTag).filter(Boolean);
+    const out = [];
+    for (const t of arr) {
+      const s = stripTagPrefix(String(t == null ? '' : t).trim());
+      if (!s || isMetaTagValue(s) || out.includes(s)) continue;
+      const k = normTag(s);
+      if (exKeys.some((e) => e === k)) continue;
+      out.push(s);
+    }
+    return out;
   }
 
   /* ------------------------------ 全局导入任务栏 ------------------------------ */
@@ -645,6 +684,7 @@
     finally { busy(false); }
   }
   async function uniOpenDetail(id, passedHint) {
+    const seq = ++state.uniDetailSeq; // 仅最新请求可写详情
     busy(true);
     // 列表项作兜底：详情接口失败/占位符时保留列表已有的正确标题/封面/评分
     const listItem = (state.uniResults || []).find((x) => x && x.id === id)
@@ -654,6 +694,7 @@
     const hintQuery = hint ? { hint: JSON.stringify(hint) } : {};
     try {
       const d = await api('GET', '/api/unisearch/detail', { query: { id, ...hintQuery }, noCache: true });
+      if (seq !== state.uniDetailSeq) return; // 竞态保护：过期响应丢弃
       const merged = d && !d.error ? {
         ...(listItem || {}), ...d,
         title: (d.title && d.title !== '豆瓣电影' && d.title !== '豆瓣图书') ? d.title : (listItem ? listItem.title : d.title),
@@ -670,6 +711,7 @@
         const poll = async () => {
           try {
             const fresh = await api('GET', '/api/unisearch/detail', { query: { id, ...hintQuery }, noCache: true });
+            if (seq !== state.uniDetailSeq) return; // 过期轮询丢弃
             if (state.uniDetail && state.uniDetail.id === id) { state.uniDetail = { ...state.uniDetail, ...fresh, metaPending: fresh.metaPending }; renderUniDetail(); }
             if (fresh && fresh.metaPending && step < delays.length) {
               setTimeout(poll, delays[step++]);
@@ -678,8 +720,8 @@
         };
         setTimeout(poll, delays[step++]);
       }
-    } catch (err) { toast(err.message, true); }
-    finally { busy(false); }
+    } catch (err) { if (seq === state.uniDetailSeq) toast(err.message, true); }
+    finally { if (seq === state.uniDetailSeq) busy(false); }
   }
   async function uniLoadTrending(cat) {
     try {
@@ -887,9 +929,9 @@
           ${official.length ? `<div class="uni-links"><h3>🌐 正版发布 · 官方网站</h3><div>${official.map((l) => `<a class="uni-link official" href="${esc(l.url)}" target="_blank" rel="noreferrer">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
-          <a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>
+          ${d.zhPack ? `<span class="btn sm ghost detail-source-local" title="内容已完整收录在本地中文资料包，无需跳转外部网站">🌐 资料来源：${esc(d.zhPackSource || '本地中文资料库')}（站内已完整收录）</span>` : `<a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>`}
           ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role); return `<button type="button" class="rel-item rel-item-btn char-card" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role, d.palette); return `<button type="button" class="rel-item rel-item-btn char-card ${motifClass(d.motif)}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
@@ -1089,6 +1131,86 @@
     } catch (err) { toast(err.message || '按标签搜索失败', true); }
     finally { busy(false); }
   }
+  /** 详情页标签多选：刷新选中计数与 chip 高亮 */
+  function srcDetailSyncSelection() {
+    const wrap = $('#srcDetailTags');
+    if (wrap) $$('.src-tag-group', wrap).forEach((g) => {
+      const t = g.dataset.tag;
+      const on = state.srcDetailSelected.some((x) => normTag(x) === normTag(t));
+      g.classList.toggle('selected', on);
+    });
+    const cnt = $('#srcDetailSelCount'); if (cnt) cnt.textContent = String(state.srcDetailSelected.length);
+  }
+  /** 详情页切换单个标签选中 */
+  function srcDetailToggleTag(tag) {
+    state.srcDetailSelected = state.srcDetailSelected.some((x) => normTag(x) === normTag(tag))
+      ? state.srcDetailSelected.filter((x) => normTag(x) !== normTag(tag))
+      : [...state.srcDetailSelected, tag];
+    srcDetailSyncSelection();
+  }
+  /** 详情页「搜同类」：按选中标签（可多选）逐一搜索并合并去重 */
+  async function srcDetailSearchTags() {
+    const tags = state.srcDetailSelected.length ? [...state.srcDetailSelected] : (state.srcDetailTags.length ? [state.srcDetailTags[0]] : []);
+    if (!tags.length) { toast('这本书没有可搜索的题材标签'); return; }
+    closeModal();
+    state.srcKw = tags.join(' '); state.srcMode = 'search'; state.srcActiveCategory = null;
+    renderSources();
+    const inp = $('#srcKw'); if (inp) inp.value = tags.join(' ');
+    busy(true, `查找同类「${tags.join('、')}」…`);
+    try {
+      const blocked = getBlocked(state.sourceId);
+      const seen = new Set(); const merged = [];
+      const addItems = (items) => {
+        for (const it of (items || [])) {
+          const k = `${it.title}|${it.author || ''}`;
+          if (seen.has(k)) continue; seen.add(k);
+          if (!isTagBlocked(flatTags(it.tags), blocked)) merged.push(it);
+        }
+      };
+      const tagKeys = tags.map(normTag).filter(Boolean);
+      const hit = (itemTags) => {
+        const set = new Set(flatTags(itemTags).map(normTag));
+        return tagKeys.some((k) => set.has(k));
+      };
+      // ① 当前已加载列表里按真实 tags 本地筛（最快最准）
+      for (const it of (state.srcResults || [])) if (hit(it.tags)) addItems([it]);
+      // ② 服务端标签索引反查
+      try {
+        const r = await api('GET', `/api/sources/${state.sourceId}/by-tags`, {
+          query: { tags: tags.join(','), ...(blocked.length ? { blocked: blocked.join(',') } : {}) },
+        });
+        addItems(r.items);
+      } catch { /* 该源无索引 */ }
+      // ③ 结果少时补源站搜索
+      if (merged.length < 6) {
+        const rs = await Promise.all(tags.map((tag) =>
+          api('GET', `/api/sources/${state.sourceId}/search`, {
+            query: { kw: tag, ...(blocked.length ? { blocked: blocked.join(',') } : {}) },
+          }).catch(() => ({ items: [] })),
+        ));
+        for (const r of rs) addItems(r.items);
+      }
+      state.srcResults = merged;
+      renderSrcResults();
+      toast(merged.length ? `找到 ${merged.length} 部同类作品` : `「${tags.join('、')}」暂时没有找到同类作品`);
+    } catch (err) { toast(err.message || '按标签搜索失败', true); }
+    finally { busy(false); }
+  }
+  /** 详情页「屏蔽所选」：批量屏蔽选中标签，关闭详情并刷新列表 */
+  async function srcDetailBlockSelected() {
+    const tags = state.srcDetailSelected.length ? [...state.srcDetailSelected] : (state.srcDetailTags.length ? [state.srcDetailTags[0]] : []);
+    if (!tags.length) { toast('这本书没有可屏蔽的题材标签'); return; }
+    const prev = getBlocked(state.sourceId);
+    const add = tags.filter((t) => !prev.some((x) => normTag(x) === normTag(t)));
+    if (!add.length) { toast('所选标签都已在屏蔽列表'); return; }
+    setBlocked(state.sourceId, [...prev, ...add]);
+    closeModal();
+    const btn = $('#srcBlockBtn'); if (btn) btn.classList.add('primary');
+    toast(`已屏蔽 ${add.length} 个标签：${add.join('、')}`);
+    if (state.srcActiveCategory) await srcCategory(state.srcActiveCategory.part, state.srcActiveCategory.param, state.srcActiveCategory.name);
+    else if (state.srcMode === 'search') await srcSearch();
+    else await srcDiscover();
+  }
   /** 直接把某本书上的标签加入当前源屏蔽列表，并重新加载当前结果 */
   async function srcBlockTag(tag) {
     if (!state.sourceId || !tag) return;
@@ -1133,13 +1255,19 @@
       const r = await api('POST', `/api/sources/${state.sourceId}/comic`, { body: { url: item.link } });
       state.srcComic = { ...r, url: item.link };
       state.srcChecked = new Set((r.chapters || []).map((_, j) => j));
-      const detailTags = flatTags(r.tags);
+      // 只保留真实题材标签，剔除作者/时间/状态/书名等元数据（用书名/作者精确排除平铺进 tags 的项）
+      const detailTags = genreTags(r.tags, [r.title, r.author].filter(Boolean));
+      state.srcDetailTags = detailTags;
+      state.srcDetailSelected = [];
       openModal(`<h3>${esc(r.title)}</h3>
         ${r.cover ? `<div class="row"><img src="${esc(r.cover)}" style="width:96px;border-radius:8px" /></div>` : ''}
         ${r.author ? `<p class="muted" style="font-size:12px;margin:6px 0 0">作者：${esc(r.author)}</p>` : ''}
-        ${detailTags.length ? `<div class="src-detail-tags"><div class="src-detail-tags-head">本作品在原网站的标签（${detailTags.length}）· 点击搜同类 / ⊘ 屏蔽</div>
-          <div class="src-card-tags">${detailTags.map((t) =>
-            `<span class="src-tag-group"><span class="src-tag" data-action="src-detail-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」搜同类">${esc(t)}</span><button class="src-tag-x" data-action="src-detail-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div></div>` : ''}
+        ${detailTags.length ? `<div class="src-detail-tags"><div class="src-detail-tags-head">本作品在原网站的标签（${detailTags.length}）· 点选可多选，再搜同类 / 屏蔽</div>
+          <div class="row" style="gap:6px;margin-bottom:8px"><button class="btn sm" data-action="src-detail-all" type="button">全选</button><button class="btn sm" data-action="src-detail-none" type="button">取消选择</button><span class="muted" style="font-size:12px">已选 <b id="srcDetailSelCount">0</b> 个</span></div>
+          <div class="src-card-tags" id="srcDetailTags">${detailTags.map((t, ti) =>
+            `<span class="src-tag-group" data-action="src-detail-toggle" data-tag="${esc(t)}" data-ti="${ti}"><span class="src-tag"><span class="src-tag-check"></span>${esc(t)}</span><button class="src-tag-x" data-action="src-detail-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div>
+          <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm primary" data-action="src-detail-search" type="button">🔍 搜同类</button><button class="btn sm" data-action="src-detail-blocksel" type="button">🚫 屏蔽所选</button></div>
+        </div>` : ''}
         <div class="row" style="gap:8px;margin:10px 0"><span class="muted">共 ${(r.chapters || []).length} 话，已选 ${state.srcChecked.size} 话</span>
           <button class="btn sm" id="srcAll" type="button">全选</button>
           <button class="btn sm" id="srcNone" type="button">清空</button></div>
@@ -2924,10 +3052,14 @@
         const ch = state.uniDetail && (state.uniDetail.characters || [])[idx];
         if (!ch) return;
         const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name) || '';
-        const th = charTheme(ch.name, ch.role);
+        const d0 = state.uniDetail || {};
+        const th = charTheme(ch.name, ch.role, d0.palette);
         const paras = String(ch.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
-        openModal(`<div class="char-detail-modal char-reveal" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
+        const traits = ch.traits || [];
+        const motifCls = motifClass(d0.motif);
+        openModal(`<div class="char-detail-modal char-reveal ${motifCls} fx-${d0.fx || 'default'}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
           <div class="char-aura" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="char-fx-field" aria-hidden="true">${Array.from({length:14},(_,i)=>`<i style="--p:${i}"></i>`).join('')}</div>
           <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
           <div class="char-head">
             <div class="char-avatar-wrap">
@@ -2936,13 +3068,18 @@
             </div>
             <div class="char-head-info">
               <h2>${esc(ch.name)}</h2>
-              ${ch.role ? `<span class="char-role-pill">${esc(charRoleTag(ch.role))}</span>` : ''}
+              <div class="char-head-tags">
+                ${ch.role ? `<span class="char-role-pill">${esc(charRoleTag(ch.role))}</span>` : ''}
+                ${traits.map((t, ti) => `<span class="char-trait" style="animation-delay:${260 + ti * 110}ms">${esc(t)}</span>`).join('')}
+              </div>
               ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted">原名：${esc(ch.nameOriginal)}</p>` : ''}
               ${ch.alias ? `<p class="muted">别名：${esc(ch.alias)}</p>` : ''}
               ${cv ? `<p>CV / 声优：<b class="char-cv">${esc(cv)}</b></p>` : ''}
             </div>
           </div>
-          <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${esc(p)}</p>`).join('')}</div></div>
+          <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${esc(p)}</p>`).join('')}</div>
+            ${d0.vibe ? `<div class="char-vibe"><span class="char-vibe-mark">◇</span>${esc(d0.vibe)}</div>` : ''}
+          </div>
         </div>`, true);
       }
       else if (a === 'itb-open') {
@@ -3086,13 +3223,19 @@
         $$('#srcBlockChips .chip').forEach((c) => c.classList.remove('active'));
         const c = $('#srcBlockCount'); if (c) c.textContent = '0';
       }
-      else if (a === 'src-detail-tag') { e.stopPropagation(); closeModal(); await srcTagSearch(el.dataset.tag); }
+      else if (a === 'src-detail-toggle') { e.stopPropagation(); srcDetailToggleTag(el.dataset.tag); }
+      else if (a === 'src-detail-all') { state.srcDetailSelected = [...state.srcDetailTags]; srcDetailSyncSelection(); }
+      else if (a === 'src-detail-none') { state.srcDetailSelected = []; srcDetailSyncSelection(); }
+      else if (a === 'src-detail-search') { e.stopPropagation(); await srcDetailSearchTags(); }
+      else if (a === 'src-detail-blocksel') { e.stopPropagation(); await srcDetailBlockSelected(); }
       else if (a === 'src-detail-block') {
         e.stopPropagation();
         const t = el.dataset.tag; const prev = getBlocked(state.sourceId);
         if (!prev.some((x) => normTag(x) === normTag(t))) { setBlocked(state.sourceId, [...prev, t]); toast(`已屏蔽标签「${t}」`); }
+        state.srcDetailSelected = state.srcDetailSelected.filter((x) => normTag(x) !== normTag(t));
         closeModal();
-        if (state.srcMode === 'discover') await srcDiscover(); else await srcSearch();
+        if (state.srcActiveCategory) await srcCategory(state.srcActiveCategory.part, state.srcActiveCategory.param, state.srcActiveCategory.name);
+        else if (state.srcMode === 'discover') await srcDiscover(); else await srcSearch();
       }
       else if (a === 'src-open') await srcOpen(Number(el.dataset.i));
       else if (a === 'src-import') await srcImport();

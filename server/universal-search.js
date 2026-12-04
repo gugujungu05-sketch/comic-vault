@@ -1715,6 +1715,11 @@ function applyZhPack(item, pack) {
   if (!item || !pack) return item;
   item.zhPack = true;
   item.zhPackSource = pack.source || '内置中文数据包';
+  // 作品意象/专属配色/氛围特效：让角色介绍弹窗的视觉真正贴合作品内容，而非按名字 hash 随机取色
+  if (pack.motif) item.motif = pack.motif;
+  if (pack.fx) item.fx = pack.fx;
+  if (pack.vibe) item.vibe = pack.vibe;
+  if (pack.palette) item.palette = pack.palette;
   // 数据包自带真实封面（内嵌 base64）：命中包时直接替换，确保「怪谈上班/出道死」有封面不破图
   if (pack.cover) item.cover = pack.cover;
   if (pack.titleZh) {
@@ -1733,6 +1738,25 @@ function applyZhPack(item, pack) {
   if (pack.publisher) item.publisherZh = pack.publisher;
   if (pack.year) item.yearTextZh = pack.year;
   if (pack.status) item.statusTextZh = pack.status;
+  // 命中中文包即「本地数据完全接管」：清空 AniList 原始的评分/人气/制作/国别/年份等，
+  // 防止 AniList 缓存串台把这些字段串成别的作品（如 1997/Toei Animation/海贼王人气）。
+  item.banner = '';
+  item.score = null;
+  item.meanScore = null;
+  item.popularity = 0;
+  item.favourites = 0;
+  item.studios = [];
+  item.country = '';
+  item.countryZh = '';
+  item.year = null;
+  item.seasonYear = null;
+  item.episodes = null;
+  item.chapters = null;
+  item.volumes = null;
+  item.duration = null;
+  item.origin = '';
+  item.originZh = '';
+  item.rankings = [];
   if (pack.tags?.length) {
     item.tagsOriginal = item.tagsOriginal || item.tags;
     item.tags = pack.tags;
@@ -1746,6 +1770,7 @@ function applyZhPack(item, pack) {
       role: c.role || '',
       cv: c.cv || '',
       description: c.desc || '',
+      traits: c.traits || [],
       image: c.image || '',
       voiceActors: c.cv && !/暂无/.test(c.cv) ? [{ name: c.cv, nameOriginal: '', image: '' }] : [],
     }));
@@ -2465,6 +2490,18 @@ export function registerUniversalSearch(app) {
         let pack = zhPackIndex.get(key) || zhPackCache.find((e) => normKey(e.titleZh) === key);
         let matchedRelation = null;
         if (!pack) {
+          // 组合 key（如「出道死不出道就完蛋了」= 标题+副标题拼成）先按各条目的别名做包含匹配。
+          // 必须排在 relation 匹配之前：否则会先命中「怪谈上班」的相关作品里叫「出道死」的那条，
+          // 导致点开出道死却拿到怪谈上班的角色/意象（相关作品串台）。
+          // 取「最长别名」命中的条目，避免短别名（如「怪谈」「出道」）抢先误匹配。
+          let bestK = '';
+          for (const [k, v] of zhPackIndex) {
+            if (k.length >= 2 && (key.includes(k) || k.includes(key)) && k.length > bestK.length) {
+              bestK = k; pack = v;
+            }
+          }
+        }
+        if (!pack) {
           for (const e of zhPackCache) {
             const r = (e.relations || []).find((x) => normKey(x.title) === key);
             if (r) { pack = e; matchedRelation = r; break; }
@@ -2509,10 +2546,11 @@ export function registerUniversalSearch(app) {
           tags: pack.tags || [], tagsOriginal: [],
           links: [], streamingEpisodes: [], relations: [], zhPack: true,
           zhPackSource: pack.source || '内置中文数据包',
+          motif: pack.motif || '', fx: pack.fx || '', vibe: pack.vibe || '', palette: pack.palette || null,
         };
         base.characters = (pack.characters || []).map((c) => ({
           name: c.name, nameOriginal: c.original || '', alias: c.alias || '', role: c.role || '',
-          cv: c.cv || '', description: c.desc || '', image: c.image || '', voiceActors: [],
+          cv: c.cv || '', description: c.desc || '', traits: c.traits || [], image: c.image || '', voiceActors: [],
         }));
         base.relations = (pack.relations || []).map((r) => ({
           id: `zhpack:${normKey(r.title)}`, title: r.displayTitle || r.title, titleOriginal: '',
@@ -2643,10 +2681,16 @@ export function registerUniversalSearch(app) {
       if (!media) return res.status(404).json({ error: '未找到' });
       const item = normalizeMedia(media);
       if (item.category === 'novel') item.subCategory = 'lightnovel';
-      // 内置中文数据包命中时：保留数据包的中文角色/关系（normalizeMedia 已应用），
-      // 并用 AniList 的角色图片按名字补全；不命中则沿用原来的 AniList 逻辑。
+      // 内置中文数据包命中时：彻底以本地包数据接管，切断 AniList 原始数据污染。
+      // 否则线上 AniList 若给同一 id 返回了其它作品的 banner/关系/分集（缓存串台），
+      // 就会出现「怪谈上班详情里混进海贼王 banner + 死神角色 + ONE PIECE 分集」的脏数据。
       const packCharacters = item.zhPack ? (item.characters || []) : null;
       const packRelations = item.zhPack ? (item.relations || []) : [];
+      if (item.zhPack) {
+        item.banner = '';              // 丢弃 AniList 原始横幅（可能属于别的作品）
+        item.streamingEpisodes = [];   // 丢弃 AniList 原始分集（如 ONE PIECE 69 集）
+        item.staff = [];               // 丢弃 AniList 原始制作人员
+      }
       const anilistRelations = ((media.relations?.edges || []).map((e) => {
         const t = e.node?.title || {};
         const p = pickName(t.romaji || t.english, t.native);
@@ -2661,9 +2705,11 @@ export function registerUniversalSearch(app) {
           sourceUrl: e.node?.siteUrl || '',
         };
       }));
-      // 关系合并：AniList 的 + 数据包补充的（原作小说/同作者），按标题去重
+      // 关系合并：命中中文包时只用包内的真实关系（原作小说/同作者），
+      // 绝不并入 AniList 原始 relations——后者在缓存串台时会塞进别的作品（如海贼王）。
       const relSeen = new Set();
-      item.relations = [...anilistRelations, ...packRelations].filter((r) => {
+      const mergedRelations = item.zhPack ? packRelations : [...anilistRelations, ...packRelations];
+      item.relations = mergedRelations.filter((r) => {
         const k = normKey(r.title); if (!k || relSeen.has(k)) return false; relSeen.add(k); return true;
       });
       // 角色/声优/制作：native 纯汉字直接用；片假名/罗马音查本地词典（如 Denji→电次）；
@@ -2701,17 +2747,22 @@ export function registerUniversalSearch(app) {
       } else {
         item.characters = anilistChars;
       }
-      item.staff = (media.staff?.nodes || []).map((s) => {
-        const p = pickName(s.name?.full, s.name?.native);
-        return {
-          name: p.display,
-          nameOriginal: p.display !== p.original ? p.original : '',
-          image: s.image?.large || '', sourceUrl: s.siteUrl || '',
-        };
-      });
-      item.streamingEpisodes = (media.streamingEpisodes || []).map((e) => ({
-        site: watchSiteName(e.site), title: e.title || '', url: e.url || '', thumbnail: e.thumbnail || '',
-      }));
+      if (!item.zhPack) {
+        item.staff = (media.staff?.nodes || []).map((s) => {
+          const p = pickName(s.name?.full, s.name?.native);
+          return {
+            name: p.display,
+            nameOriginal: p.display !== p.original ? p.original : '',
+            image: s.image?.large || '', sourceUrl: s.siteUrl || '',
+          };
+        });
+      }
+      // 命中中文包时保持为空（前面已清空），不再塞入 AniList 原始分集（可能属于别的作品）。
+      if (!item.zhPack) {
+        item.streamingEpisodes = (media.streamingEpisodes || []).map((e) => ({
+          site: watchSiteName(e.site), title: e.title || '', url: e.url || '', thumbnail: e.thumbnail || '',
+        }));
+      }
       // 详情按需中文化：无缓存时翻译标题/简介/标签并落盘（一次性，后续命中缓存）
       // 内置中文数据包已提供完整中文时跳过 GLM，避免现翻译覆盖本地内容、也避免云端卡在英文。
       const cachedI18n = getI18n(id);

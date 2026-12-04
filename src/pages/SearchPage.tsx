@@ -169,6 +169,9 @@ export function SearchPage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const detailRefreshRef = useRef<number[]>([]);
   const detailPollStep = useRef<number[]>([]);
+  // 详情请求序号：防止竞态——快速切换作品时，旧请求的慢响应不能覆盖新打开的详情
+  // （否则会出现「标题是 A、banner/分集/角色却是之前打开的 B」的串台）。
+  const detailReqSeqRef = useRef(0);
   useEffect(() => () => { detailRefreshRef.current.forEach((t) => window.clearTimeout(t)); }, []);
 
   useEffect(() => {
@@ -337,6 +340,7 @@ export function SearchPage() {
     detailRefreshRef.current.forEach((t) => window.clearTimeout(t));
     detailRefreshRef.current = [];
     detailPollStep.current = [];
+    const seq = ++detailReqSeqRef.current; // 本次请求序号，仅最新请求可写详情
     setDetailLoading(true);
     setDetail(m);
     // 列表项作兜底：详情接口失败或返回占位符时，至少保留列表已有的正确标题/评分。
@@ -345,6 +349,8 @@ export function SearchPage() {
     const hint = { title: m.title, score: m.score, year: m.year };
     try {
       const d = await unisearch.detail(m.id, hint);
+      // 竞态保护：若期间又打开了别的作品，丢弃这次过期响应，绝不覆盖当前详情
+      if (seq !== detailReqSeqRef.current) return;
       // 详情字段合并到列表项上：接口返回空/占位符字段不覆盖列表已有数据
       const merged: UniversalMedia = {
         ...m, ...d,
@@ -361,6 +367,7 @@ export function SearchPage() {
         const poll = async () => {
           try {
             const fresh = await unisearch.detail(m.id, hint);
+            if (seq !== detailReqSeqRef.current) return; // 过期轮询，丢弃
             setDetail((cur) => (cur && cur.id === m.id ? { ...cur, ...fresh, metaPending: fresh.metaPending } : cur));
             // 拿到译文后停止；仍在翻译则安排下一次重取
             if (fresh.metaPending) {
@@ -378,9 +385,9 @@ export function SearchPage() {
         detailRefreshRef.current.push(first);
       }
     } catch (err) {
-      errorToast(err);
+      if (seq === detailReqSeqRef.current) errorToast(err);
     } finally {
-      setDetailLoading(false);
+      if (seq === detailReqSeqRef.current) setDetailLoading(false);
     }
   }
 
@@ -709,9 +716,15 @@ export function SearchPage() {
                   </div>
                 )}
 
-                <a className="btn sm ghost detail-source-btn" href={detail.sourceUrl} target="_blank" rel="noreferrer">
-                  <Icon name="globe" size={13} /> 在 {detail.source} 查看完整资料
-                </a>
+                {detail.zhPack ? (
+                  <span className="btn sm ghost detail-source-btn detail-source-local" title="内容已完整收录在本地中文资料包，无需跳转外部网站">
+                    <Icon name="globe" size={13} /> 资料来源：{detail.zhPackSource || '本地中文资料库'}（站内已完整收录）
+                  </span>
+                ) : (
+                  <a className="btn sm ghost detail-source-btn" href={detail.sourceUrl} target="_blank" rel="noreferrer">
+                    <Icon name="globe" size={13} /> 在 {detail.source} 查看完整资料
+                  </a>
+                )}
 
                 {!!detail.relations?.length && (
                   <div className="detail-rel">
@@ -719,8 +732,8 @@ export function SearchPage() {
                     <div className="rel-row">
                       {detail.relations.slice(0, 10).map((r) => (
                         <button key={r.id} type="button" className="rel-item rel-item-btn"
-                          onClick={() => { if (!openRelated(r.id, r.title, r.cover)) window.open(r.sourceUrl, '_blank', 'noopener,noreferrer'); }}
-                          title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内看详情）` : `${r.title}（点击站内看详情）`}>
+                          onClick={() => { if (!openRelated(r.id, r.title, r.cover)) doSearch(r.title, category, 1, false); }}
+                          title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内查看）` : `${r.title}（点击站内查看）`}>
                           <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
                           <span>{r.title}</span>
                         </button>
@@ -735,10 +748,10 @@ export function SearchPage() {
                     <div className="rel-row">
                       {detail.characters.map((c, i) => {
                         const cv = c.cv || c.voiceActors?.[0]?.name;
-                        const th = charTheme(c.name, c.role);
+                        const th = charTheme(c.name, c.role, detail.palette);
                         // 全部角色统一站内弹窗展示中文名/原名/角色定位/介绍，不再用角色名拼百科 URL（必然 404）
                         return (
-                          <button key={i} type="button" className="rel-item rel-item-btn char-card"
+                          <button key={i} type="button" className={`rel-item rel-item-btn char-card ${motifClass(detail.motif)}`}
                             style={{ ['--ch-hue' as string]: th.hue, ['--ch-primary' as string]: th.primary, ['--ch-glow' as string]: th.glow, ['--ch-i' as string]: i } as React.CSSProperties}
                             onClick={() => setCharDetail(c)}
                             title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）` : `${c.name}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）`}>
@@ -763,14 +776,20 @@ export function SearchPage() {
 
       {/* 角色介绍站内弹窗：完全本地中文内容，不跳外站；主题色由角色形象生成 */}
       {charDetail && (() => {
-        const th = charTheme(charDetail.name, charDetail.role);
+        const th = charTheme(charDetail.name, charDetail.role, detail?.palette);
         const cv = charDetail.cv || charDetail.voiceActors?.[0]?.name;
         const paras = (charDetail.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
+        const traits = charDetail.traits || [];
+        const motif = motifClass(detail?.motif);
         return (
         <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
-          <div className="modal char-detail char-reveal" onClick={(e) => e.stopPropagation()}
+          <div className={`modal char-detail char-reveal ${motif} fx-${detail?.fx || 'default'}`} onClick={(e) => e.stopPropagation()}
             style={{ ['--ch-hue' as string]: th.hue, ['--ch-primary' as string]: th.primary, ['--ch-deep' as string]: th.deep, ['--ch-glow' as string]: th.glow, ['--ch-soft' as string]: th.soft } as React.CSSProperties}>
+            {/* 作品意象层：光环 + 专属粒子场（按 motif/fx 切换纹样与节奏） */}
             <div className="char-aura" aria-hidden="true"><span /><span /><span /></div>
+            <div className="char-fx-field" aria-hidden="true">
+              {Array.from({ length: 14 }, (_, i) => <i key={i} style={{ ['--p' as string]: i } as React.CSSProperties} />)}
+            </div>
             <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
               <div className="char-avatar-wrap">
@@ -779,7 +798,10 @@ export function SearchPage() {
               </div>
               <div className="char-head-info">
                 <h2>{charDetail.name}</h2>
-                {charDetail.role && <span className="char-role-pill">{charRoleTag(charDetail.role)}</span>}
+                <div className="char-head-tags">
+                  {charDetail.role && <span className="char-role-pill">{charRoleTag(charDetail.role)}</span>}
+                  {traits.map((t, ti) => <span key={ti} className="char-trait" style={{ animationDelay: `${260 + ti * 110}ms` }}>{t}</span>)}
+                </div>
                 {charDetail.nameOriginal && <p className="muted sm-text">原名：{charDetail.nameOriginal}</p>}
                 {charDetail.alias && <p className="muted sm-text">别名：{charDetail.alias}</p>}
                 {cv && <p className="sm-text">声优 / CV：<b className="char-cv">{cv}</b></p>}
@@ -790,6 +812,7 @@ export function SearchPage() {
               <div className="char-desc-lines">
                 {paras.map((p, i) => <p key={i} style={{ animationDelay: `${180 + i * 90}ms` }}>{p}</p>)}
               </div>
+              {detail?.vibe && <div className="char-vibe"><span className="char-vibe-mark">◇</span>{detail.vibe}</div>}
             </div>
           </div>
         </div>
@@ -800,16 +823,20 @@ export function SearchPage() {
 }
 
 /**
- * 角色主题：由「角色名 + 角色定位」生成稳定的专属色相，
- * 让每位角色在卡片与展开介绍里都有属于自己的光效配色（主角暖、配角冷、反派紫）。
+ * 角色主题：优先使用「作品专属配色」（中文包 palette，基于作品真实内容人工编写），
+ * 让怪谈上班=诡异青、电锯人=血色红、芙莉莲=空灵蓝……真正贴合作品与角色设定。
+ * 仅当作品没有专属配色时，才回退到「角色名 + 定位」的 hash 取色（兼容 AniList 普通条目）。
  */
-function charTheme(name: string, role?: string) {
+function charTheme(name: string, role?: string, palette?: { primary: string; deep: string; glow: string; soft: string }) {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
   let hue = h;
-  if (role && /主角|主人公|major|main/i.test(role)) hue = 20 + (h % 50);       // 暖金橙
-  else if (role && /反派|恶|villain|antagonist/i.test(role)) hue = 265 + (h % 40); // 神秘紫
-  else if (role && /配角|support|配/i.test(role)) hue = 185 + (h % 45);        // 清冷青
+  if (role && /主角|主人公|major|main/i.test(role)) hue = 20 + (h % 50);
+  else if (role && /反派|恶|villain|antagonist/i.test(role)) hue = 265 + (h % 40);
+  else if (role && /配角|support|配/i.test(role)) hue = 185 + (h % 45);
+  if (palette && palette.primary) {
+    return { hue, ...palette };
+  }
   return {
     hue,
     primary: `hsl(${hue} 82% 64%)`,
@@ -817,6 +844,13 @@ function charTheme(name: string, role?: string) {
     glow: `hsl(${hue} 95% 60%)`,
     soft: `hsl(${hue} 70% 94%)`,
   };
+}
+/** 意象 id → CSS 类名（白名单，避免任意字符串注入） */
+function motifClass(motif?: string): string {
+  const ok = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary',
+    'blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft',
+    'volleyball-court','titan-wall'];
+  return motif && ok.includes(motif) ? `motif-${motif}` : '';
 }
 /** 角色定位徽章文案（中文优先） */
 function charRoleTag(role?: string) {

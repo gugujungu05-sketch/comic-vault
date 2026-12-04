@@ -533,6 +533,11 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .src-tag { display:inline-flex; align-items:center; font-size:12px; padding:4px 10px; border-radius:999px;
   background:var(--surface-2); border:1px solid rgba(124,108,255,.35); cursor:pointer; transition:border-color .15s,color .15s,transform .12s; }
 .src-tag:hover { border-color:var(--accent); color:var(--accent); transform:translateY(-1px); }
+/* 详情页标签多选态 */
+.src-tag-check { display:inline-block; width:12px; margin-right:3px; font-weight:800; color:transparent; }
+.src-tag-group.selected { border-color:var(--accent); background:rgba(124,108,255,.22); box-shadow:0 0 0 1px var(--accent) inset; }
+.src-tag-group.selected .src-tag { color:var(--accent); }
+.src-tag-group.selected .src-tag-check { color:#fff; background:var(--accent); border-radius:3px; text-align:center; width:14px; height:14px; line-height:14px; }
 .src-tag-x { border:0; background:transparent; color:var(--muted,#999); cursor:pointer; font-size:13px; line-height:1; padding:0 2px; }
 .src-tag-x:hover { color:#e5484d; }
 .uni-desc { font-size:13px; line-height:1.7; white-space:pre-line; max-height:160px; overflow:auto; }
@@ -616,9 +621,38 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 @keyframes dotPulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.45;transform:scale(.7)} }
 .char-desc-lines p { font-size:13px; line-height:1.8; margin:0 0 8px; color:var(--text); white-space:pre-line; animation:charFadeUp .55s cubic-bezier(.22,1,.36,1) both; }
 @keyframes charFadeUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:none} }
+
+/* ===== 作品意象系统：角色弹窗视觉贴合作品内容（与网页端一致） ===== */
+.char-head-tags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:2px 0 8px; }
+.char-trait { display:inline-block; font-size:10px; line-height:1.4; padding:2px 8px; border-radius:999px; color:var(--ch-deep); font-weight:600; background:color-mix(in srgb,var(--ch-soft) 92%,#fff); border:1px solid color-mix(in srgb,var(--ch-primary) 32%,transparent); animation:traitFlyIn .5s cubic-bezier(.22,1,.36,1) both; }
+@keyframes traitFlyIn { from{opacity:0;transform:translateY(8px) scale(.8);filter:blur(3px)} to{opacity:1;transform:none;filter:none} }
+.char-vibe { margin-top:14px; padding:9px 12px; border-radius:9px; font-size:11.5px; letter-spacing:.5px; color:var(--ch-deep); background:color-mix(in srgb,var(--ch-soft) 70%,transparent); border-left:3px solid var(--ch-primary); animation:charFadeUp .6s .5s cubic-bezier(.22,1,.36,1) both; }
+.char-vibe-mark { color:var(--ch-glow); margin-right:6px; animation:dotPulse 2.4s ease-in-out infinite; }
+.char-fx-field { position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0; }
+.char-fx-field i { position:absolute; left:calc((var(--p) * 37) % 100 * 1%); top:calc((var(--p) * 61) % 100 * 1%); width:5px; height:5px; border-radius:50%; background:var(--ch-glow); opacity:0; animation:fxFloat 9s linear infinite; animation-delay:calc(var(--p) * -.7s); }
+@keyframes fxFloat { 0%{opacity:0;transform:translate3d(0,20px,0) scale(.5)} 25%{opacity:.55} 75%{opacity:.35} 100%{opacity:0;transform:translate3d(14px,-160px,0) scale(1.2)} }
+.motif-ghost-office.char-detail-modal { background:repeating-linear-gradient(0deg,transparent 0 3px,color-mix(in srgb,var(--ch-glow) 6%,transparent) 3px 4px),radial-gradient(120% 90% at 0% 0%,color-mix(in srgb,var(--ch-glow) 20%,transparent),transparent 60%),var(--surface,#0f1418); }
+.motif-ghost-office .char-fx-field i { border-radius:0; width:2px; height:11px; animation-duration:5s; }
+.motif-chainsaw-dark.char-detail-modal { background:repeating-linear-gradient(45deg,transparent 0 12px,color-mix(in srgb,var(--ch-glow) 5%,transparent) 12px 14px),radial-gradient(120% 90% at 100% 0%,color-mix(in srgb,var(--ch-glow) 22%,transparent),transparent 60%),var(--surface,#fff); }
+.motif-chainsaw-dark .char-fx-field i { clip-path:polygon(50% 0,100% 100%,0 100%); border-radius:0; animation-duration:3.5s; }
+.motif-elf-magic.char-detail-modal { background:radial-gradient(80% 60% at 20% 0%,color-mix(in srgb,var(--ch-glow) 24%,transparent),transparent 70%),radial-gradient(80% 60% at 90% 100%,color-mix(in srgb,var(--ch-primary) 18%,transparent),transparent 70%),var(--surface,#fff); }
+.motif-elf-magic .char-fx-field i { width:3px; height:3px; box-shadow:0 0 10px 3px var(--ch-glow); animation-duration:13s; }
+.motif-curse-energy.char-detail-modal { background:radial-gradient(circle at 80% 20%,color-mix(in srgb,var(--ch-glow) 20%,transparent),transparent 45%),var(--surface,#fff); }
+.motif-curse-energy .char-aura span:nth-child(2) { border-width:2px; border-style:dotted; }
+.motif-idol-stage.char-detail-modal { background:conic-gradient(from 200deg at 50% -10%,transparent 0deg,color-mix(in srgb,var(--ch-glow) 16%,transparent) 30deg,transparent 60deg),radial-gradient(100% 70% at 50% 0%,color-mix(in srgb,var(--ch-glow) 16%,transparent),transparent 70%),var(--surface,#fff); }
+.motif-idol-stage .char-fx-field i { border-radius:2px; width:3px; height:3px; box-shadow:0 0 8px var(--ch-glow); }
+.motif-blue-prison.char-detail-modal,.motif-volleyball-court.char-detail-modal { background:repeating-linear-gradient(-20deg,transparent 0 18px,color-mix(in srgb,var(--ch-glow) 8%,transparent) 18px 20px),var(--surface,#fff); }
+.motif-blue-prison .char-fx-field i,.motif-volleyball-court .char-fx-field i { width:2px; height:16px; animation-duration:4s; }
+.motif-spy-family.char-detail-modal,.motif-cosplay-craft.char-detail-modal { background:radial-gradient(110% 80% at 50% 0%,color-mix(in srgb,var(--ch-glow) 18%,transparent),transparent 70%),var(--surface,#fff); }
+.motif-spy-family .char-fx-field i,.motif-cosplay-craft .char-fx-field i { width:4px; height:4px; clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%); animation-duration:6s; }
+.motif-apothecary.char-detail-modal,.motif-student-council.char-detail-modal { background:radial-gradient(100% 70% at 0% 100%,color-mix(in srgb,var(--ch-glow) 16%,transparent),transparent 70%),var(--surface,#fff); }
+.motif-apothecary .char-fx-field i,.motif-student-council .char-fx-field i { border-radius:50% 0 50% 0; width:7px; height:7px; animation-duration:8s; }
+.motif-dungeon-cooking.char-detail-modal,.motif-titan-wall.char-detail-modal { background:radial-gradient(100% 70% at 50% 100%,color-mix(in srgb,var(--ch-glow) 18%,transparent),transparent 70%),var(--surface,#fff); }
+.motif-dungeon-cooking .char-fx-field i,.motif-titan-wall .char-fx-field i { background:radial-gradient(circle,var(--ch-glow),transparent 70%); width:8px; height:8px; animation-duration:7s; }
+.fx-static-noise .char-aura span { animation-duration:22s; opacity:.55; }
 @media (prefers-reduced-motion:reduce) {
-  .char-card,.char-detail-modal.char-reveal,.char-aura span,.char-detail-modal .char-avatar,.char-avatar-ring,.char-detail-modal .char-head-info h2,.char-role-pill,.char-detail-modal .char-head-info p,.char-desc-lines p,.char-body-dot { animation:none !important; }
-  .char-card-shine { display:none; }
+  .char-card,.char-detail-modal.char-reveal,.char-aura span,.char-detail-modal .char-avatar,.char-avatar-ring,.char-detail-modal .char-head-info h2,.char-role-pill,.char-detail-modal .char-head-info p,.char-desc-lines p,.char-body-dot,.char-trait,.char-vibe,.char-vibe-mark,.char-fx-field i { animation:none !important; }
+  .char-card-shine,.char-fx-field { display:none; }
 }
 /* 全品类检索增强：多榜单 / 多语言 / 正版 */
 .uni-section { margin-bottom:20px; }
@@ -675,3 +709,5 @@ body.mobile .field-row { grid-template-columns: 1fr; }
   .uni-row { grid-auto-columns:128px; }
   .uni-facts { grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); }
 }
+.detail-source-local { cursor:default; opacity:.85; border-style:dashed; }
+.detail-source-local:hover { opacity:.85; }

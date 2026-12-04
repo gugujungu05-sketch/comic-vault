@@ -2878,6 +2878,14 @@ html, body, #root { overscroll-behavior-x: none; }
 .detail-tag-block { border: 0; background: transparent; color: var(--muted, #999); padding: 0 2px;
   cursor: pointer; font-size: 13px; line-height: 1; }
 .detail-tag-block:hover { color: #e5484d; }
+/* 详情页标签多选态 */
+.detail-tags .detail-tag .detail-tag-check { display: inline-block; width: 12px; font-weight: 800; font-size: 12px; color: transparent; }
+.detail-tags .detail-tag.selected { background: rgba(124,108,255,.22); border-color: var(--accent, #8a7cff);
+  color: var(--accent, #8a7cff); box-shadow: 0 0 0 1px var(--accent, #8a7cff) inset; }
+.detail-tags .detail-tag.selected .detail-tag-check { color: #fff; background: var(--accent, #8a7cff);
+  border-radius: 3px; text-align: center; width: 14px; height: 14px; line-height: 14px; }
+.detail-tags .detail-tag.is-blocked { opacity: .55; }
+.detail-tags .detail-tag.is-blocked::after { content: '已屏蔽'; font-size: 10px; color: #e5484d; margin-left: 2px; }
 .tag-block-x { border: 0; background: transparent; color: var(--muted, #999); padding: 0 1px; cursor: pointer; font-size: 12px; line-height: 1; }
 .tag-block-x:hover { color: #e5484d; }
 .detail-desc { font-size: 13px; line-height: 1.7; color: var(--text, #444); white-space: pre-line; max-height: 160px; overflow: auto; }
@@ -3028,12 +3036,134 @@ html, body, #root { overscroll-behavior-x: none; }
   animation: charFadeUp .55s cubic-bezier(.22,1,.36,1) both;
 }
 @keyframes charFadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* ===== 作品意象系统：角色弹窗视觉真正贴合作品内容（非名字hash随机色） ===== */
+/* 人设关键词标签：逐个飞入 + 呼吸微光 */
+.char-head-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 2px 0 9px; }
+.char-trait {
+  display: inline-block; font-size: 10px; line-height: 1.4; padding: 2px 8px; border-radius: 999px;
+  color: var(--ch-deep); font-weight: 600; letter-spacing: .2px;
+  background: color-mix(in srgb, var(--ch-soft) 92%, #fff);
+  border: 1px solid color-mix(in srgb, var(--ch-primary) 32%, transparent);
+  animation: traitFlyIn .5s cubic-bezier(.22,1,.36,1) both;
+}
+@keyframes traitFlyIn {
+  from { opacity: 0; transform: translateY(8px) scale(.8); filter: blur(3px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+/* 作品氛围文案页脚 */
+.char-vibe {
+  margin-top: 14px; padding: 9px 12px; border-radius: 9px; font-size: 11.5px; letter-spacing: .5px;
+  color: var(--ch-deep); background: color-mix(in srgb, var(--ch-soft) 70%, transparent);
+  border-left: 3px solid var(--ch-primary);
+  animation: charFadeUp .6s .5s cubic-bezier(.22,1,.36,1) both;
+}
+.char-vibe-mark { color: var(--ch-glow); margin-right: 6px; animation: dotPulse 2.4s ease-in-out infinite; }
+
+/* 专属粒子场：14 个微粒随机漂浮，节奏/轨迹由各作品 fx 决定 */
+.char-fx-field { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.char-fx-field i {
+  position: absolute; left: calc((var(--p) * 37) % 100 * 1%); top: calc((var(--p) * 61) % 100 * 1%);
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--ch-glow); opacity: 0;
+  animation: fxFloat 9s linear infinite;
+  animation-delay: calc(var(--p) * -.7s);
+}
+@keyframes fxFloat {
+  0%   { opacity: 0; transform: translate3d(0, 20px, 0) scale(.5); }
+  25%  { opacity: .55; }
+  75%  { opacity: .35; }
+  100% { opacity: 0; transform: translate3d(14px, -160px, 0) scale(1.2); }
+}
+
+/* --- 各作品意象：专属背景纹样 + 粒子形态 --- */
+/* 怪谈上班：诡异职场，监控雪花 + 冷青扫描线 */
+.motif-ghost-office.char-reveal {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in srgb, var(--ch-glow) 6%, transparent) 3px 4px),
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--ch-glow) 20%, transparent), transparent 60%),
+    var(--surface, #0f1418);
+}
+.motif-ghost-office .char-fx-field i { border-radius: 0; width: 2px; height: 11px; animation-duration: 5s; }
+
+/* 电锯人：血色火花，锯齿光斑 */
+.motif-chainsaw-dark.char-reveal {
+  background:
+    repeating-linear-gradient(45deg, transparent 0 12px, color-mix(in srgb, var(--ch-glow) 5%, transparent) 12px 14px),
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--ch-glow) 22%, transparent), transparent 60%),
+    var(--surface, #fff);
+}
+.motif-chainsaw-dark .char-fx-field i { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; animation-duration: 3.5s; }
+
+/* 芙莉莲 / 精灵魔法：空灵光尘，缓慢上浮的柔光点 */
+.motif-elf-magic.char-reveal {
+  background:
+    radial-gradient(80% 60% at 20% 0%, color-mix(in srgb, var(--ch-glow) 24%, transparent), transparent 70%),
+    radial-gradient(80% 60% at 90% 100%, color-mix(in srgb, var(--ch-primary) 18%, transparent), transparent 70%),
+    var(--surface, #fff);
+}
+.motif-elf-magic .char-fx-field i { width: 3px; height: 3px; box-shadow: 0 0 10px 3px var(--ch-glow); animation-duration: 13s; }
+
+/* 咒术回战：咒力符文，旋转的暗紫环 */
+.motif-curse-energy.char-reveal {
+  background:
+    radial-gradient(circle at 80% 20%, color-mix(in srgb, var(--ch-glow) 20%, transparent), transparent 45%),
+    var(--surface, #fff);
+}
+.motif-curse-energy .char-aura span:nth-child(2) { border-width: 2px; border-style: dotted; }
+
+/* 偶像舞台（出道死 / 我推）：聚光灯扫过 */
+.motif-idol-stage.char-reveal {
+  background:
+    conic-gradient(from 200deg at 50% -10%, transparent 0deg, color-mix(in srgb, var(--ch-glow) 16%, transparent) 30deg, transparent 60deg),
+    radial-gradient(100% 70% at 50% 0%, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%),
+    var(--surface, #fff);
+}
+.motif-idol-stage .char-fx-field i { border-radius: 2px; width: 3px; height: 3px; box-shadow: 0 0 8px var(--ch-glow); }
+
+/* 蓝色监狱 / 排球少年：冲刺速度线 */
+.motif-blue-prison.char-reveal, .motif-volleyball-court.char-reveal {
+  background:
+    repeating-linear-gradient(-20deg, transparent 0 18px, color-mix(in srgb, var(--ch-glow) 8%, transparent) 18px 20px),
+    var(--surface, #fff);
+}
+.motif-blue-prison .char-fx-field i, .motif-volleyball-court .char-fx-field i { width: 2px; height: 16px; animation-duration: 4s; }
+
+/* 间谍过家家 / 更衣人偶：温柔星光闪烁 */
+.motif-spy-family.char-reveal, .motif-cosplay-craft.char-reveal {
+  background: radial-gradient(110% 80% at 50% 0%, color-mix(in srgb, var(--ch-glow) 18%, transparent), transparent 70%), var(--surface, #fff);
+}
+.motif-spy-family .char-fx-field i, .motif-cosplay-craft .char-fx-field i {
+  width: 4px; height: 4px;
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+  animation-duration: 6s;
+}
+
+/* 药屋 / 辉夜：花瓣飘落 */
+.motif-apothecary.char-reveal, .motif-student-council.char-reveal {
+  background: radial-gradient(100% 70% at 0% 100%, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%), var(--surface, #fff);
+}
+.motif-apothecary .char-fx-field i, .motif-student-council .char-fx-field i {
+  border-radius: 50% 0 50% 0; width: 7px; height: 7px; animation-duration: 8s;
+}
+
+/* 迷宫饭 / 进击的巨人：火光余烬上升 */
+.motif-dungeon-cooking.char-reveal, .motif-titan-wall.char-reveal {
+  background: radial-gradient(100% 70% at 50% 100%, color-mix(in srgb, var(--ch-glow) 18%, transparent), transparent 70%), var(--surface, #fff);
+}
+.motif-dungeon-cooking .char-fx-field i, .motif-titan-wall .char-fx-field i {
+  background: radial-gradient(circle, var(--ch-glow), transparent 70%); width: 8px; height: 8px; animation-duration: 7s;
+}
+
+/* fx 节奏微调：静态噪点显得更诡异 */
+.fx-static-noise .char-aura span { animation-duration: 22s; opacity: .55; }
+
 /* 无障碍：减少动态效果偏好时关闭所有动画 */
 @media (prefers-reduced-motion: reduce) {
   .char-card, .char-reveal, .char-aura span, .char-avatar, .char-avatar-ring,
   .char-head-info h2, .char-role-pill, .char-head-info p, .char-desc-lines p,
-  .char-body-dot { animation: none !important; }
-  .char-card-shine { display: none; }
+  .char-body-dot, .char-trait, .char-vibe, .char-vibe-mark, .char-fx-field i { animation: none !important; }
+  .char-card-shine, .char-fx-field { display: none; }
 }
 /* ---------- 全品类聚合检索：语言切换 / 多榜单 / 多语言 / 正版信息 ---------- */
 .search-page .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -3115,6 +3245,8 @@ html, body, #root { overscroll-behavior-x: none; }
 .ep-idx { flex: none; color: var(--accent, #5b8def); font-weight: 700; }
 .ep-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-source-btn { margin-top: 14px; }
+.detail-source-local { cursor: default; opacity: .85; border-style: dashed; }
+.detail-source-local:hover { opacity: .85; }
 .rel-ph { width: 84px; height: 120px; display: grid; place-items: center; background: var(--surface-2, rgba(127,127,127,.08)); border-radius: 8px; color: var(--muted, #999); }
 
 /* ===== 全品类检索：中文展示 / 品类差异化 / 标签 ===== */
