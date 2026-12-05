@@ -266,7 +266,13 @@ async function httpRequest(method, url, headers = {}, body = undefined, sourceKe
       const bytes = Buffer.from(buf);
       // bytes 供需要按指定编码解码的源使用（如拷贝轻小说 GBK 正文 txt）；
       // body 仍是 utf8 字符串，保持对所有现有源的行为不变。
-      const out = { status: res.status, body: bytes.toString('utf8'), bytes: new Uint8Array(bytes), url: res.url || url };
+      const out = {
+        status: res.status,
+        body: bytes.toString('utf8'),
+        bytes: new Uint8Array(bytes),
+        url: res.url || url,
+        contentType: res.headers.get('content-type') || '',
+      };
       if (cacheable && res.status >= 200 && res.status < 400) {
         HTTP_CACHE.set(ckey, { t: Date.now(), v: { ...out } });
         if (HTTP_CACHE.size > 300) {
@@ -1004,7 +1010,7 @@ export function jsClearSourceLogin(sourceKey) {
 
 /** 源账号密码登录：调用源脚本 account.login（如拷贝/热辣/vomic），凭据由源自行 saveData 持久化。
  *  返回 { ok, message }。用户可选用，非强制——登录只为同步书架/解锁受限内容。 */
-export async function jsAccountLogin(sourceKey, account, password) {
+export async function jsAccountLogin(sourceKey, account, password, extra = {}) {
   const key = String(sourceKey || '').replace(/^js:/, '');
   const s = getJsSource('js:' + key);
   if (!s) return { ok: false, error: '来源不存在' };
@@ -1012,10 +1018,28 @@ export async function jsAccountLogin(sourceKey, account, password) {
     return { ok: false, error: '这个来源不支持账号密码登录，请用「打开官网登录」后粘贴 Cookie' };
   }
   try {
-    await s.account.login(String(account || '').trim(), String(password || ''));
-    return { ok: true, message: '登录成功，登录态已保存' };
+    const msg = await s.account.login(String(account || '').trim(), String(password || ''), extra || {});
+    return { ok: true, message: msg || '登录成功，登录态已保存' };
   } catch (e) {
     return { ok: false, error: String(e?.message || e || '登录失败') };
+  }
+}
+
+/** 源登录页图形验证码：后端代理图片，避免前端跳站导致登录态丢失。
+ *  仅当源实现 account.captcha() 时可用；返回 bytes/contentType，绝不返回 Cookie。 */
+export async function jsSourceCaptcha(sourceKey) {
+  const key = String(sourceKey || '').replace(/^js:/, '');
+  const s = getJsSource('js:' + key);
+  if (!s) return { ok: false, error: '来源不存在' };
+  if (!s.account || typeof s.account.captcha !== 'function') {
+    return { ok: false, supported: false, error: '该来源登录无需验证码' };
+  }
+  try {
+    const r = await s.account.captcha.call(s);
+    if (!r || !r.bytes) return { ok: false, supported: true, error: '验证码获取失败' };
+    return { ok: true, supported: true, bytes: r.bytes, contentType: r.contentType || 'image/jpeg' };
+  } catch (e) {
+    return { ok: false, supported: true, error: String(e?.message || e || '验证码获取失败') };
   }
 }
 

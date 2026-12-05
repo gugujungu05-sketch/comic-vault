@@ -28,7 +28,7 @@ import {
   jsSearch, jsComicDetail, jsChapterImages, jsImageHeaders, jsImageDecode,
   jsDiscoverTabs, jsDiscoverLoad, jsLotteryGenreEntries, jsLotteryLoad,
   jsCollectTags, normalizeTag, isTagBlocked, jsTagsIndexApply, jsBooksByTags,
-  jsSetSourceCookies, jsAccountLogin, jsRegisterWebsite,
+  jsSetSourceCookies, jsAccountLogin, jsRegisterWebsite, jsSourceCaptcha,
   jsSourceLoginStatus, jsClearSourceLogin, jsSyncShelf,
 } from './js-sources.js';
 
@@ -937,6 +937,20 @@ export function registerSources(app) {
     res.json({ ok: true });
   });
 
+  // 站点登录页图形验证码（漫蛙等）：后端代理图片，前端在站内直接显示，不需要跳官网。
+  // 生成验证码时会同步访问登录页建立会话 Cookie，随后账号密码登录复用同一 cookie 罐。
+  router.get('/:id/captcha', async (req, res) => {
+    try {
+      const r = await jsSourceCaptcha(req.params.id);
+      if (!r.ok) return res.status(400).json({ ok: false, error: r.error || '验证码获取失败' });
+      res.set('Content-Type', r.contentType || 'image/jpeg');
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.send(Buffer.from(r.bytes));
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e?.message || '验证码获取失败' });
+    }
+  });
+
   // 书源站点账号登录：把登录后的 Cookie 存进该源的 cookie 罐，供后续请求自动携带
   // 读取站点登录入口（官网地址 / 是否支持密码登录）——只返回公开配置，不含 Cookie 值，
   // 因此不要求网站登录：未登录用户点「站点账号」也能看到官网登录入口，
@@ -946,21 +960,25 @@ export function registerSources(app) {
     if (!js) return res.status(404).json({ error: '书源不存在' });
     let website = '';
     let canPasswordLogin = false;
+    let hasCaptcha = false;
     try {
       website = jsRegisterWebsite(req.params.id) || '';
       const src = getJsSource(req.params.id);
       canPasswordLogin = !!(src && src.account && typeof src.account.login === 'function');
+      hasCaptcha = !!(src && src.account && typeof src.account.captcha === 'function');
     } catch { /* 忽略 */ }
     // 当前登录态（只含布尔/计数，不含 Cookie/token 值），供前端显示是否已生效
     let login = { loggedIn: false, cookieCount: 0, credentialCount: 0 };
     try { login = jsSourceLoginStatus(req.params.id); } catch { /* 忽略 */ }
-    res.json({ ok: true, source: js.name, accountHint: js.accountHint || '', website, canPasswordLogin, ...login });
+    res.json({ ok: true, source: js.name, accountHint: js.accountHint || '', website, canPasswordLogin, hasCaptcha, ...login });
   });
 
   // 源账号密码登录（可选）：直接调用源脚本的 account.login
   router.post('/:id/account-login', requireUser, async (req, res) => {
     try {
-      const r = await jsAccountLogin(req.params.id, req.body?.account, req.body?.password);
+      const r = await jsAccountLogin(req.params.id, req.body?.account, req.body?.password, {
+        captcha: req.body?.captcha,
+      });
       if (!r.ok) return res.status(400).json(r);
       res.json(r);
     } catch (e) { res.status(400).json({ ok: false, error: e?.message || '登录失败' }); }

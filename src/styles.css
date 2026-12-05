@@ -3673,3 +3673,109 @@ html, body, #root { overscroll-behavior-x: none; }
   border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; display: grid; place-items: center; }
 .lightbox-close:hover { background: rgba(255,255,255,.26); }
 .lightbox-caption { color: rgba(255,255,255,.75); font-size: 13px; margin-top: 16px; text-align: center; }
+
+/* ---------- 全品类角色场景：每个 motif 独立意象与动效 ---------- */
+.scene-thematic { --scene-a: #172033; --scene-b: #314c72; --scene-ink: rgba(235,244,255,.82); overflow: hidden;
+  background: radial-gradient(circle at 78% 18%, color-mix(in srgb, var(--scene-b) 72%, transparent), transparent 58%),
+              linear-gradient(135deg, color-mix(in srgb, var(--scene-a) 92%, transparent), transparent 70%);
+  animation: sceneFade .7s ease both; }
+@keyframes sceneFade { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
+.scene-thematic .scene-halo { position: absolute; right: -60px; top: -90px; width: 300px; height: 300px; border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--scene-ink) 30%, transparent); box-shadow: inset 0 0 90px color-mix(in srgb, var(--scene-b) 38%, transparent);
+  animation: haloDrift 16s linear infinite; }
+@keyframes haloDrift { from { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.08); } to { transform: rotate(360deg) scale(1); } }
+.scene-thematic .scene-glyph { position: absolute; right: 26px; top: 46px; font-size: 92px; line-height: 1; font-weight: 800;
+  color: color-mix(in srgb, var(--scene-ink) 18%, transparent); text-shadow: 0 0 28px color-mix(in srgb, var(--scene-b) 50%, transparent);
+  animation: glyphPulse 5.5s ease-in-out infinite; }
+@keyframes glyphPulse { 0%,100% { opacity: .42; transform: scale(1) rotate(-3deg); } 50% { opacity: .9; transform: scale(1.12) rotate(3deg); } }
+.scene-thematic .scene-label { position: absolute; left: 18px; bottom: 16px; padding: 5px 12px; border-radius: 20px;
+  font-size: 11px; letter-spacing: .12em; color: var(--scene-ink); border: 1px solid color-mix(in srgb, var(--scene-ink) 28%, transparent);
+  background: color-mix(in srgb, var(--scene-a) 72%, transparent); backdrop-filter: blur(3px); }
+.scene-thematic .scene-prop { position: absolute; font-size: 10px; letter-spacing: .18em; writing-mode: vertical-rl;
+  color: color-mix(in srgb, var(--scene-ink) 34%, transparent); border-left: 1px solid color-mix(in srgb, var(--scene-ink) 18%, transparent);
+  padding-left: 6px; }
+.scene-thematic .prop-a { right: 24px; top: 160px; animation: propFloat 6s ease-in-out infinite; }
+.scene-thematic .prop-b { right: 58px; top: 210px; animation: propFloat 7.5s .6s ease-in-out infinite reverse; }
+.scene-thematic .prop-c { right: 92px; top: 170px; animation: propFloat 8.5s 1.2s ease-in-out infinite; }
+@keyframes propFloat { 0%,100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(-16px); opacity: .95; } }
+.scene-thematic .scene-sweep { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 42%, color-mix(in srgb, var(--scene-ink) 10%, transparent) 50%, transparent 58%);
+  transform: translateX(-70%); animation: sceneSweep 7s ease-in-out infinite; }
+@keyframes sceneSweep { 0%,70%,100% { transform: translateX(-70%); } 35% { transform: translateX(70%); } }
+
+/* 每个 motif 的专属色与专属纹样 */
+[data-scene="elf-magic"] { --scene-a:#142e2a; --scene-b:#4aa88c; --scene-ink:#d6fff0; }
+[data-scene="elf-magic"] .scene-halo { border-style: dotted; border-width: 3px; }
+[data-scene="curse-energy"] { --scene-a:#1c1229; --scene-b:#8d3ec7; --scene-ink:#f3dcff; }
+[data-scene="curse-energy"] .scene-halo { border-radius: 12px; transform: rotate(45deg); }
+[data-scene="spy-family"] { --scene-a:#101c24; --scene-b:#2f6d75; --scene-ink:#d9f6ff; }
+[data-scene="spy-family"] .scene-sweep { background: conic-gradient(from 0deg at 78% 18%, color-mix(in srgb,var(--scene-ink) 16%,transparent), transparent 22%, transparent); }
+[data-scene="apothecary"] { --scene-a:#2b2018; --scene-b:#a87945; --scene-ink:#ffeccf; }
+[data-scene="apothecary"] .scene-prop { border-left: 0; border-top: 1px solid currentColor; writing-mode: horizontal-tb; padding: 5px 0 0; }
+[data-scene="blue-prison"] { --scene-a:#071b32; --scene-b:#1f6fd0; --scene-ink:#d5ecff; }
+[data-scene="blue-prison"] .scene-halo { border-radius: 0; border-width: 6px; border-style: double; }
+[data-scene="chainsaw-dark"] { --scene-a:#210b0f; --scene-b:#c62828; --scene-ink:#ffd9d9; }
+[data-scene="chainsaw-dark"] .scene-sweep { background: repeating-linear-gradient(135deg, transparent 0 12px, color-mix(in srgb,var(--scene-ink) 9%,transparent) 12px 18px); }
+[data-scene="student-council"] { --scene-a:#1d1830; --scene-b:#6a5bbf; --scene-ink:#eee9ff; }
+[data-scene="student-council"] .scene-glyph { font-family: serif; }
+[data-scene="dungeon-cooking"] { --scene-a:#221b12; --scene-b:#9a6f2e; --scene-ink:#ffedcf; }
+[data-scene="dungeon-cooking"] .scene-halo { border-radius: 45%; border-style: double; }
+[data-scene="cosplay-craft"] { --scene-a:#251526; --scene-b:#b4559c; --scene-ink:#ffe3f8; }
+[data-scene="cosplay-craft"] .scene-prop { transform: rotate(-8deg); }
+[data-scene="volleyball-court"] { --scene-a:#0c2233; --scene-b:#e8a33a; --scene-ink:#fff1d8; }
+[data-scene="volleyball-court"] .scene-halo { border-radius: 50% 50% 0 0; border-width: 2px; }
+[data-scene="titan-wall"] { --scene-a:#201a16; --scene-b:#8d7a66; --scene-ink:#f2e8dc; }
+[data-scene="titan-wall"] .scene-halo { border-radius: 0; background: repeating-linear-gradient(0deg, transparent 0 18px, color-mix(in srgb,var(--scene-ink) 10%,transparent) 18px 20px); }
+[data-scene="film-sci"] { --scene-a:#07172b; --scene-b:#2f79b8; --scene-ink:#dcefff; }
+[data-scene="film-sci"] .scene-halo { background: radial-gradient(circle, color-mix(in srgb,var(--scene-b) 55%,transparent), transparent 65%); }
+[data-scene="film-fantasy"] { --scene-a:#2a0f08; --scene-b:#e45b22; --scene-ink:#ffe0c4; }
+[data-scene="film-fantasy"] .scene-glyph { text-shadow: 0 0 34px #ff6a2c; }
+[data-scene="film-poetry"] { --scene-a:#211c12; --scene-b:#b79a5a; --scene-ink:#fff4d8; }
+[data-scene="film-poetry"] .scene-sweep { background: linear-gradient(160deg, transparent 30%, color-mix(in srgb,var(--scene-ink) 12%,transparent) 45%, transparent 62%); }
+[data-scene="film-wuxia"] { --scene-a:#0d241a; --scene-b:#4d9b70; --scene-ink:#e2ffe9; }
+[data-scene="film-wuxia"] .scene-prop { writing-mode: horizontal-tb; border-left: 0; border-bottom: 1px solid currentColor; padding: 0 0 5px; }
+[data-scene="game-myth"] { --scene-a:#241506; --scene-b:#c98a2e; --scene-ink:#ffedc8; }
+[data-scene="game-myth"] .scene-glyph { border: 2px solid currentColor; border-radius: 50%; width: 96px; height: 96px; display: grid; place-items: center; font-size: 52px; }
+[data-scene="game-openworld"] { --scene-a:#0b2030; --scene-b:#3a9ec5; --scene-ink:#dcf7ff; }
+[data-scene="game-openworld"] .scene-halo { border-style: double; border-width: 4px; }
+[data-scene="game-moba"] { --scene-a:#1c1710; --scene-b:#c69a3f; --scene-ink:#fff0c9; }
+[data-scene="game-moba"] .scene-sweep { background: repeating-linear-gradient(90deg, transparent 0 30px, color-mix(in srgb,var(--scene-ink) 8%,transparent) 30px 34px); }
+[data-scene="game-space"] { --scene-a:#0d1230; --scene-b:#5263c9; --scene-ink:#e4e8ff; }
+[data-scene="game-space"] .scene-halo { border-radius: 30%; box-shadow: 0 0 70px color-mix(in srgb,var(--scene-b) 60%,transparent); }
+[data-scene="music-pop"] { --scene-a:#12261a; --scene-b:#5aa86a; --scene-ink:#e6ffe6; }
+[data-scene="music-pop"] .scene-halo { background: repeating-radial-gradient(circle, transparent 0 7px, color-mix(in srgb,var(--scene-ink) 13%,transparent) 7px 8px); }
+[data-scene="music-rock"] { --scene-a:#290d14; --scene-b:#cf3d55; --scene-ink:#ffe1e8; }
+[data-scene="music-rock"] .scene-halo { border-radius: 0; transform: skew(-18deg) rotate(12deg); }
+[data-scene="music-ballad"] { --scene-a:#141b33; --scene-b:#7b8fd1; --scene-ink:#f0f3ff; }
+[data-scene="music-ballad"] .scene-halo { background: radial-gradient(circle at 35% 35%, color-mix(in srgb,var(--scene-ink) 32%,transparent), transparent 58%); }
+[data-scene="music-festival"] { --scene-a:#2b1108; --scene-b:#d66b2a; --scene-ink:#ffe6c9; }
+[data-scene="music-festival"] .scene-prop { color: #ffd08a; text-shadow: 0 0 12px #ff9b45; }
+[data-scene="classic-dream"] { --scene-a:#2b1520; --scene-b:#b4627d; --scene-ink:#ffe4ef; }
+[data-scene="classic-dream"] .scene-halo { background: radial-gradient(circle at 70% 30%, color-mix(in srgb,#ffb7cf 38%,transparent), transparent 60%); }
+[data-scene="classic-pilgrim"] { --scene-a:#241b0c; --scene-b:#b58a3d; --scene-ink:#fff0cd; }
+[data-scene="classic-pilgrim"] .scene-glyph { border: 1px solid currentColor; padding: 10px; border-radius: 4px; }
+[data-scene="classic-war"] { --scene-a:#24100d; --scene-b:#a8452e; --scene-ink:#ffe1d3; }
+[data-scene="classic-war"] .scene-sweep { background: repeating-linear-gradient(45deg, transparent 0 22px, color-mix(in srgb,var(--scene-ink) 8%,transparent) 22px 26px); }
+[data-scene="classic-outlaw"] { --scene-a:#111c25; --scene-b:#547b8c; --scene-ink:#dcecf7; }
+[data-scene="classic-outlaw"] .scene-sweep { background: repeating-linear-gradient(105deg, transparent 0 8px, color-mix(in srgb,var(--scene-ink) 9%,transparent) 8px 10px); }
+[data-scene="classic-ghost"] { --scene-a:#0d221f; --scene-b:#3d9a84; --scene-ink:#d8fff2; }
+[data-scene="classic-ghost"] .scene-halo { background: radial-gradient(circle at 60% 40%, color-mix(in srgb,#8fffdc 28%,transparent), transparent 58%); }
+[data-scene="classic-satire"] { --scene-a:#231d12; --scene-b:#9d824d; --scene-ink:#fff1d4; }
+[data-scene="classic-satire"] .scene-glyph { transform: rotate(-12deg); border-bottom: 3px solid currentColor; }
+
+/* 同作品内角色细分：怪谈上班不再全是“探员记录” */
+.scene-variant-anomaly .scene-dossier { filter: hue-rotate(58deg) saturate(1.25); }
+.scene-variant-management .scene-dossier { filter: hue-rotate(-22deg) saturate(.75); }
+.scene-variant-staff .scene-dossier { filter: hue-rotate(160deg) saturate(.8); }
+.scene-variant-rival .stage-neon { color: #ffd1f2; text-shadow: 0 0 14px #ff5fd0; }
+.scene-variant-center .stage-neon { color: #ffe9a8; text-shadow: 0 0 14px #ffd45f; }
+.scene-variant-contract .scene-magic { filter: hue-rotate(110deg); }
+
+/* 内容导览 / 新分类角标 */
+.detail-content-guide, .uni-guide { margin: 14px 0; }
+.detail-content-guide h3, .uni-guide h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.guide-item { position: relative; padding: 10px 10px 10px 34px; border-radius: 8px; background: rgba(127,127,127,.09); border: 1px solid rgba(127,127,127,.16); }
+.guide-item .guide-no { position: absolute; left: 9px; top: 11px; font-size: 11px; opacity: .55; font-weight: 800; }
+.guide-item b { display: block; font-size: 12px; margin-bottom: 4px; }
+.guide-item p { margin: 0; font-size: 11px; line-height: 1.6; opacity: .82; }
+.cat-classic { background: linear-gradient(135deg, #8b5a2b, #c99a54); color: #fff; }

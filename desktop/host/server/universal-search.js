@@ -585,7 +585,8 @@ export const UNI_CATEGORIES = [
   { key: 'anime', label: '动画', hint: 'TV / 网络 / OVA' },
   { key: 'movie', label: '影视', hint: '剧场版 / 电影' },
   { key: 'game', label: '游戏', hint: '改编游戏 / 原作游戏' },
-  { key: 'music', label: '音乐', hint: '原声 / 主题曲' },
+  { key: 'music', label: '音乐', hint: '华语歌曲 / 专辑 / 原声' },
+  { key: 'classic', label: '中国古典小说', hint: '四大名著 / 志怪 / 世情 / 讽刺' },
 ];
 
 /* AniList 详情字段（列表页与详情共用；全部多语言与正版信息字段都在内） */
@@ -996,6 +997,15 @@ const LANG_ZH = {
   French: '法语', German: '德语', Indonesian: '印尼语', Vietnamese: '越南语',
 };
 function langZh(s) { return LANG_ZH[s] || s || ''; }
+/** 中文包平台语言如实标注：国内站=中文，海外站按地区标注，绝不给外网硬标“中文”。 */
+function packLanguage(site) {
+  const s = String(site || '');
+  if (/中文|哔哩|网易云|QQ音乐|豆瓣|百科|哲学书|维基文库|TapTap|官网|作家|阅文|起点/.test(s)) return '中文';
+  if (/韩国|Kakao|RIDI|NAVER|Lezhin|Toomics|Comico|Bomtoon/.test(s)) return '韩语';
+  if (/日本|Piccoma|Jump|小学馆|讲谈社|Cycomi|Comic/.test(s)) return '日语';
+  if (/英文|English|Steam|App Store|Apple/.test(s)) return '英语 / 多语言';
+  return '多语言';
+}
 
 /* 中文网站入口：为详情补充中文权威站/百科/正版平台的「直接看介绍」搜索链接。
    之前外链几乎全是 AniList / Crunchyroll / Twitter 等英文站，用户点开跳英文。
@@ -1167,7 +1177,10 @@ function normalizeItunes(x, category) {
     tags: localizedTags(genres.length ? genres : [x.primaryGenreName, x.genreName].filter(Boolean)),
     tagsOriginal: genres.length ? genres : [x.primaryGenreName, x.genreName].filter(Boolean),
     price,
-    links: url ? [{ site: category === 'game' ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
+    links: url ? [{
+      site: category === 'game' ? 'App Store（正版下载）' : 'Apple Music（正版收听）',
+      rawSite: 'Apple', url, type: category === 'game' ? 'official' : 'watch', language: packLanguage(category === 'game' ? 'App Store' : 'Apple Music'), color: '#fa2d48',
+    }] : [],
     streamingEpisodes: [], relations: [],
   };
 }
@@ -1567,7 +1580,10 @@ function normalizeItunesRss(entry, category, opts = {}) {
     rankings: [{ name: chartName, rank: 0 }],
     tags: localizedTags([label(entry.category?.attributes?.label)].filter(Boolean)),
     tagsOriginal: [label(entry.category?.attributes?.label)].filter(Boolean),
-    links: url ? [{ site: isGame ? 'App Store（正版）' : 'Apple Music（正版）', rawSite: 'Apple', url, type: 'watch', language: '', color: '#fa2d48' }] : [],
+    links: url ? [{
+      site: isGame ? 'App Store（正版下载）' : 'Apple Music（正版收听）',
+      rawSite: 'Apple', url, type: isGame ? 'official' : 'watch', language: packLanguage(isGame ? 'App Store' : 'Apple Music'), color: '#fa2d48',
+    }] : [],
     streamingEpisodes: [], relations: [],
   };
 }
@@ -1866,6 +1882,15 @@ function applyZhPack(item, pack) {
   if (pack.fx) item.fx = pack.fx;
   if (pack.vibe) item.vibe = pack.vibe;
   if (pack.palette) item.palette = pack.palette;
+  // 内容导览：章节/篇章/曲目结构也是本地中文，不跳外链、不现翻译
+  if (pack.contentGuide?.length) item.contentGuide = pack.contentGuide;
+  if (pack.category) {
+    item.category = pack.category;
+    item.kind = pack.category === 'classic' ? 'novel' : pack.category;
+    item.formatZh = pack.subCategory === 'song' ? '歌曲' : pack.subCategory === 'album' ? '专辑'
+      : pack.category === 'classic' ? '中国古典小说' : pack.category === 'game' ? '游戏'
+      : pack.category === 'movie' ? '影视' : pack.category === 'music' ? '音乐' : '漫画';
+  }
   // 数据包自带真实封面（内嵌 base64）：命中包时直接替换，确保「怪谈上班/出道死」有封面不破图
   if (pack.cover) item.cover = pack.cover;
   if (pack.titleZh) {
@@ -1947,7 +1972,7 @@ function applyZhPack(item, pack) {
       url: p.url,
       type: p.type === 'zh' ? 'zh' : 'watch',
       note: p.note || '',
-      language: '中文',
+      language: p.language || packLanguage(p.site),
       fromZhPack: true,
     }));
     const seen = new Set((item.links || []).map((l) => l.url));
@@ -1976,7 +2001,22 @@ function zhPackSearchItems(hit, cat) {
     formatZh: '网络小说', statusZh: hit.status || '',
     yearTextZh: hit.year || '', authorZh: hit.author || '',
     tags: hit.tags || [], cover: hit.cover || '',
+    motif: hit.motif || '', palette: hit.palette || null, vibe: hit.vibe || '', fx: hit.fx || '',
   };
+  // 影视 / 游戏 / 音乐 / 中国古典小说：站内直接产出完整中文条目，不再只跳外链。
+  const extraCat = ['movie', 'game', 'music', 'classic'].includes(hit.category) ? hit.category : '';
+  if (extraCat && (cat === extraCat || cat === 'all')) {
+    out.push({
+      ...mkBase, id: `zhpack:${mainKey}`, title: hit.titleZh, chineseTitle: hit.titleZh,
+      titles: { native: '', romaji: '', english: '', chinese: hit.titleZh },
+      kind: extraCat === 'classic' ? 'novel' : extraCat, category: extraCat,
+      subCategory: hit.subCategory || '', formatZh: hit.subCategory === 'song' ? '歌曲'
+        : hit.subCategory === 'album' ? '专辑' : extraCat === 'classic' ? '中国古典小说'
+        : extraCat === 'game' ? '游戏' : extraCat === 'movie' ? '影视' : '音乐',
+      contentGuide: hit.contentGuide || [],
+    });
+    return out;
+  }
   if (cat === 'novel') {
     // 原作小说主条目：标题用完整书名（displayTitle），封面用真实小说封面，
     // 不再用漫画简称/漫画封面（否则看起来和漫画完全一样，用户误以为「没有小说」）。
@@ -2029,6 +2069,19 @@ function zhPackSearchItems(hit, cat) {
     }
   }
   return out;
+}
+
+/** 按品类列出内置中文内容包条目（影视/游戏/音乐/中国古典小说）。
+ *  有关键词时按标题/别名筛选；无关键词时给出该品类全部本地条目，保证页面不空白。 */
+function zhPackCategoryItems(cat, q = '') {
+  loadZhPack();
+  const key = String(q || '').trim().toLowerCase();
+  return zhPackCache
+    .filter((e) => e && e.category === cat)
+    .filter((e) => !key || [e.titleZh, e.subtitle, ...(e.keys || [])]
+      .some((s) => String(s || '').toLowerCase().includes(key)))
+    .map((e) => zhPackSearchItems(e, cat)[0])
+    .filter(Boolean);
 }
 
 /* 中文查询命中内置包时，过滤掉仅撞个别字的弱相关条目（如「怪兽上班」撞「怪谈上班」）。
@@ -2284,11 +2337,23 @@ export function registerUniversalSearch(app) {
       ])];
       const filter = buildFilterVars(req, { q, page, perPage: 20 });
       const customFilter = filter.active || !!filter.vars.format_in; // 用户启用详细筛选
-      if (!q && !genreList.length && !customFilter) return res.json({ results: [], page: 1, hasNextPage: false, query: q });
+      // 影视 / 游戏 / 音乐 / 古典小说有本地榜单与内容包，无关键词也应正常返回。
+      if (!q && !genreList.length && !customFilter && !['classic', 'movie', 'game', 'music'].includes(cat)) {
+        return res.json({ results: [], page: 1, hasNextPage: false, query: q });
+      }
       const constraint = anilistConstraint(cat);
 
-      /* 游戏 / 音乐品类：有关键词走 iTunes Search；无关键词（含题材/格式浏览）走 iTunes RSS 真实榜单，
-         不再把 game/music 当 anime 处理。 */
+      /* 中国古典小说：独立本地中文内容包，站内提供简介/角色/内容导览/正版古籍入口，不跳站。 */
+      if (cat === 'classic') {
+        const results = zhPackCategoryItems('classic', q).slice(0, 30);
+        return res.json({
+          results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat,
+          source: '内置中文内容包 · 中国古典小说',
+        });
+      }
+
+      /* 游戏 / 音乐品类：先补入本地中文条目，再用 iTunes 正版榜单/搜索扩充，
+         不再把 game/music 当 anime 处理，也不把海外平台硬标为中文。 */
       if (cat === 'game' || cat === 'music') {
         const media = cat === 'game' ? 'software' : 'music';
         // 中国区优先（中文名/国产游戏召回好），美国区补充（英文名游戏），去重合并
@@ -2315,7 +2380,10 @@ export function registerUniversalSearch(app) {
         }
         // 命中内置中文包时过滤弱相关游戏/音乐（如「怪兽上班」撞「怪谈上班」）
         results = filterWeakMatchesWhenZhHit(results, q, zhPackHitForQuery(q));
-        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: 'App Store 中国区 + 美国区（正版）' });
+        // 本地中文条目排在前面：站内已有完整内容，iTunes 结果作为正版入口补充。
+        const local = zhPackCategoryItems(cat, q);
+        results = dedupeByTitle([...local, ...results]).slice(0, 30);
+        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: '内置中文内容包 + App Store 中国区 / 美国区（正版）' });
       }
 
       /* 影视品类：豆瓣电影/电视剧（真人影视，中文/日文/英文命中好）+ AniList 剧场版（动画电影）补充。
@@ -2353,7 +2421,10 @@ export function registerUniversalSearch(app) {
           for (const f of fallback) if (f.status === 'fulfilled') sources.push(...f.value);
           results = dedupeByTitle(sources).slice(0, 24);
         }
-        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: '豆瓣电影 + AniList 剧场版' });
+        // 本地中文影视条目优先：站内剧情/角色/内容导览完整，外站只作正版入口补充。
+        const localMovies = zhPackCategoryItems('movie', q);
+        results = dedupeByTitle([...localMovies, ...results]).slice(0, 30);
+        return res.json({ results, page: 1, hasNextPage: false, total: results.length, query: q, category: cat, source: '内置中文内容包 + 豆瓣电影 + AniList 剧场版' });
       }
 
       /* 小说品类：聚合三源（日系轻小说 AniList + 正版电子书 Apple Books + 中文图书豆瓣）
@@ -2483,6 +2554,14 @@ export function registerUniversalSearch(app) {
           const bili = await biliTrending(3, -1, -1, 8);
           for (const it of bili) media.push({ __normalized: it });
         } catch { /* ignore */ }
+      }
+      /* 「全部」补入本地影视 / 游戏 / 音乐 / 中国古典小说中文条目，
+         保证综合页真正各品类都有站内内容，而不是只有动画和漫画。 */
+      if (cat === 'all') {
+        for (const localCat of ['classic', 'movie', 'game', 'music']) {
+          const limit = localCat === 'classic' ? 6 : 4;
+          for (const it of zhPackCategoryItems(localCat, q).slice(0, limit)) media.push({ __normalized: it });
+        }
       }
       /* 漫画品类中文单行本补充：AniList 对韩漫/国漫收录少（如「怪谈上班」只有 1 条），
          豆瓣读书搜索页有原作单行本中文条目。仅在 AniList 命中 ≤2 条时用原词补入，
@@ -2690,7 +2769,7 @@ export function registerUniversalSearch(app) {
         const detailTitle = isNovel || relIsNovel
           ? (matchedRelation ? (matchedRelation.displayTitle || matchedRelation.title) : pack.titleZh)
           : (relTitle || pack.titleZh);
-        const detailCategory = isNovel || relIsNovel ? 'novel' : 'manga';
+        const detailCategory = isNovel || relIsNovel ? 'novel' : (pack.category || 'manga');
         // 小说详情封面用真实小说封面（relation.cover），漫画详情用主封面。
         const detailCover = (isNovel || relIsNovel) && matchedRelation && matchedRelation.cover
           ? matchedRelation.cover : (pack.cover || '');
@@ -2702,8 +2781,14 @@ export function registerUniversalSearch(app) {
           subtitleZh: pack.subtitle || (matchedRelation && matchedRelation.note) || '',
           description: pack.description || '', descriptionOriginal: '', translated: true,
           cover: detailCover, banner: '', color: '',
-          kind: 'manga', category: detailCategory, subCategory: detailCategory === 'novel' ? 'webnovel' : '',
-          format: detailCategory === 'novel' ? 'NOVEL' : 'MANGA', formatZh: detailCategory === 'novel' ? '网络小说' : '漫画',
+          kind: detailCategory === 'classic' ? 'novel' : detailCategory,
+          category: detailCategory,
+          subCategory: pack.subCategory || (detailCategory === 'novel' ? 'webnovel' : ''),
+          format: detailCategory === 'novel' ? 'NOVEL' : detailCategory === 'classic' ? 'NOVEL'
+            : detailCategory === 'game' ? 'GAME' : detailCategory === 'music' ? 'MUSIC' : 'MANGA',
+          formatZh: pack.subCategory === 'song' ? '歌曲' : pack.subCategory === 'album' ? '专辑'
+            : detailCategory === 'classic' ? '中国古典小说' : detailCategory === 'novel' ? '网络小说'
+            : detailCategory === 'game' ? '游戏' : detailCategory === 'movie' ? '影视' : detailCategory === 'music' ? '音乐' : '漫画',
           status: pack.status || '', statusZh: pack.status || '',
           yearTextZh: pack.year || '',
           score: null, meanScore: null, popularity: 0, favourites: 0,
@@ -2712,6 +2797,7 @@ export function registerUniversalSearch(app) {
           links: [], streamingEpisodes: [], relations: [], zhPack: true,
           zhPackSource: pack.source || '内置中文数据包',
           motif: pack.motif || '', fx: pack.fx || '', vibe: pack.vibe || '', palette: pack.palette || null,
+          contentGuide: pack.contentGuide || [],
         };
         base.characters = (pack.characters || []).map((c) => ({
           name: c.name, nameOriginal: c.original || '', alias: c.alias || '', role: c.role || '',
@@ -2726,7 +2812,7 @@ export function registerUniversalSearch(app) {
         }));
         base.links = (pack.platforms || []).map((p) => ({
           site: p.site, rawSite: p.site, url: p.url, note: p.note || '',
-          type: p.type === 'zh' ? 'zh' : 'watch', language: '中文', fromZhPack: true,
+          type: p.type === 'zh' ? 'zh' : 'watch', language: p.language || packLanguage(p.site), fromZhPack: true,
         }));
         return res.json(base);
       }
@@ -3037,7 +3123,7 @@ export function registerUniversalSearch(app) {
           if (md) {
             const seen = new Set((item.links || []).map((l) => l.url));
             if (!seen.has(md.url)) item.links.push({
-              site: 'MangaDex（免费在线·直达）', rawSite: 'MangaDex', url: md.url,
+              site: 'MangaDex（社区免费在线）', rawSite: 'MangaDex', url: md.url,
               type: 'watch', language: '多语言（含中文）', fromFreeSource: true,
             });
           }
@@ -3074,6 +3160,16 @@ export function registerUniversalSearch(app) {
         : cat === 'movie' ? [{ type: 'ANIME', format: 'MOVIE', n: 6, label: '剧场版' }]
         : []; // game / music 走 iTunes RSS，不查 AniList
 
+      // 中国古典小说榜单：完全本地中文内容，四个 section 轮换不同起点，不跳外链。
+      if (cat === 'classic') {
+        const local = zhPackCategoryItems('classic', '');
+        const sections = lists.map((lst, i) => {
+          const rotated = [...local.slice(i % local.length), ...local.slice(0, i % local.length)];
+          return { key: lst.key, label: lst.label, results: rotated.slice(0, 14) };
+        });
+        return res.json({ sections, results: sections[0]?.results || [], source: '内置中文内容包 · 中国古典小说', mixed: false });
+      }
+
       // game / music 榜单：4 个榜单各用不同真实榜单，不再同一批数据重复。
       // 游戏＝免费/畅销/付费/新游；音乐＝专辑/热门单曲/MV/新歌。
       if (cat === 'game' || cat === 'music') {
@@ -3091,10 +3187,13 @@ export function registerUniversalSearch(app) {
           let rows = fetched[i] || [];
           if (cat === 'game' && lst.key === 'new') rows = gameFreeFallback.slice(14, 28);
           else if (cat === 'music' && lst.key === 'new') rows = rows.slice(14, 28); // 共用单曲榜取靠后段错开
-          rows = rows.slice(0, 14).map((it, idx) => ({
-            ...it,
-            rankings: [{ name: it.rankings?.[0]?.name || (cat === 'game' ? 'App Store 游戏榜' : 'Apple Music 榜'), rank: idx + 1 }],
-          }));
+          const local = zhPackCategoryItems(cat, '');
+          const offset = local.length ? i % local.length : 0;
+          rows = dedupeByTitle([...local.slice(offset), ...local.slice(0, offset), ...rows]).slice(0, 14)
+            .map((it, idx) => ({
+              ...it,
+              rankings: [{ name: it.rankings?.[0]?.name || (cat === 'game' ? 'App Store 游戏榜' : 'Apple Music 榜'), rank: idx + 1 }],
+            }));
           return { key: lst.key, label: lst.label, results: rows };
         });
         return res.json({ sections, results: sections[0]?.results || [], source: cat === 'game' ? 'App Store 中国区正版榜单' : 'Apple Music 正版榜单', mixed: false });
@@ -3124,9 +3223,11 @@ export function registerUniversalSearch(app) {
             if (f[i]) out.push({ ...f[i], subCategory: f[i].subCategory || 'movie' });
             if ((lst.key === 'top' || lst.key === 'new') && i < 2 && a[i]) out.push({ ...a[i], subCategory: 'anime-movie' });
           }
-          return { key: lst.key, label: lst.label, results: out.slice(0, 14) };
+          const local = zhPackCategoryItems('movie', '');
+          const merged = dedupeByTitle([...local.slice(0, 4), ...out]).slice(0, 14);
+          return { key: lst.key, label: lst.label, results: merged };
         }));
-        return res.json({ sections, results: sections[0]?.results || [], source: '豆瓣电影（多榜单）+ AniList 剧场版', mixed: true });
+        return res.json({ sections, results: sections[0]?.results || [], source: '内置中文内容包 + 豆瓣电影（多榜单）+ AniList 剧场版', mixed: true });
       }
 
       const sections = await Promise.all(lists.map(async (lst) => {
@@ -3167,6 +3268,16 @@ export function registerUniversalSearch(app) {
             const rows = await biliTrending(biliCfg.order, -1, -1, cat === 'all' ? 4 : 5, biliCfg.page);
             if (rows.length) groups.push(rows);
           } catch { /* 中文源失败不影响其它榜单 */ }
+        }
+        // 「全部」混入本地中文影视/游戏/音乐/古典小说，四个榜单各自错开，确保品类齐全
+        if (cat === 'all') {
+          for (const lc of ['classic', 'movie', 'game', 'music']) {
+            const local = zhPackCategoryItems(lc, '');
+            if (!local.length) continue;
+            const idx = lists.findIndex((x) => x.key === lst.key);
+            const offset = idx % local.length;
+            groups.push([...local.slice(offset), ...local.slice(0, offset)].slice(0, 3));
+          }
         }
         // 交错混合，避免同一品类扎堆
         const maxLen = Math.max(0, ...groups.map((g) => g.length));

@@ -1053,7 +1053,7 @@ export const sources = {
 
   /** 书源站点账号：保存/清除登录 Cookie（拷贝/热辣/vomic 等需登录的源） */
   getCookies: (id: string) => request<{
-    ok: boolean; source: string; accountHint?: string; website?: string; canPasswordLogin?: boolean;
+    ok: boolean; source: string; accountHint?: string; website?: string; canPasswordLogin?: boolean; hasCaptcha?: boolean;
     loggedIn?: boolean; cookieCount?: number; credentialCount?: number;
   }>(`/api/sources/${id}/cookies`),
   saveCookies: (id: string, cookies: string) =>
@@ -1064,11 +1064,13 @@ export const sources = {
     request<{ ok: boolean; clearedCredentials?: number; hadCookie?: boolean; login?: { loggedIn: boolean; cookieCount: number; credentialCount: number } }>(
       `/api/sources/${id}/logout`, { method: 'POST' },
     ),
-  /** 源账号密码登录（可选，用于同步书架/解锁受限内容） */
-  accountLogin: (id: string, account: string, password: string) =>
+  /** 源账号密码登录（可选，用于同步书架/解锁受限内容）；captcha 为站点图形验证码 */
+  accountLogin: (id: string, account: string, password: string, captcha?: string) =>
     request<{ ok: boolean; message?: string; error?: string }>(`/api/sources/${id}/account-login`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, password }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, password, captcha }),
     }),
+  /** 站内显示站点登录验证码（后端代理，保持同一 cookie 会话） */
+  captchaUrl: (id: string, nonce: number | string = Date.now()) => `/api/sources/${encodeURIComponent(id)}/captcha?t=${nonce}`,
   /** 同步该源站点书架/收藏/阅读记录（需先登录，返回 remote 条目） */
   syncShelf: (id: string) => request<{
     ok: boolean; supported?: boolean; needLogin?: boolean; error?: string;

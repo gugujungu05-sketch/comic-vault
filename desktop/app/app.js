@@ -66,7 +66,7 @@
     if (palette && palette.primary) return { hue, ...palette };
     return { hue, primary: `hsl(${hue} 82% 64%)`, deep: `hsl(${hue} 78% 42%)`, glow: `hsl(${hue} 95% 60%)`, soft: `hsl(${hue} 70% 94%)` };
   }
-  const MOTIFS = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary','blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft','volleyball-court','titan-wall','magical-girl'];
+  const MOTIFS = ['ghost-office','idol-stage','magical-girl','elf-magic','curse-energy','spy-family','apothecary','blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft','volleyball-court','titan-wall','film-sci','film-fantasy','film-poetry','film-wuxia','game-myth','game-openworld','game-moba','game-space','music-pop','music-rock','music-ballad','music-festival','classic-dream','classic-pilgrim','classic-war','classic-outlaw','classic-ghost','classic-satire'];
   function motifClass(motif) { return motif && MOTIFS.indexOf(motif) >= 0 ? `motif-${motif}` : ''; }
   function charRoleTag(role) {
     if (!role) return '';
@@ -74,6 +74,63 @@
     if (/反派|恶|villain|antagonist/i.test(role)) return '反派';
     if (/配角|support/i.test(role)) return '配角';
     return role;
+  }
+  const THEME_SCENES = {
+    'elf-magic': { glyph:'✧', label:'精灵魔法 · 千年时光', props:['符文','苔痕','星尘'] },
+    'curse-energy': { glyph:'呪', label:'咒力结算 · 领域展开', props:['咒印','屏障','业火'] },
+    'spy-family': { glyph:'✦', label:'黄昏特工 · 家庭档案', props:['眼线','密函','合影'] },
+    'apothecary': { glyph:'药', label:'后宫药屋 · 毒理手记', props:['药柜','银针','香囊'] },
+    'blue-prison': { glyph:'⚽', label:'蓝色监狱 · 进球协议', props:['球门','战术板','号码牌'] },
+    'chainsaw-dark': { glyph:'⚡', label:'公安除魔 · 警报启动', props:['警灯','契约','锯齿'] },
+    'student-council': { glyph:'♛', label:'学生会 · 告白攻防', props:['议事录','选票','秒表'] },
+    'dungeon-cooking': { glyph:'♨', label:'迷宫饭 · 地下厨房', props:['汤锅','食材牌','法杖'] },
+    'cosplay-craft': { glyph:'✂', label:'更衣人偶 · 裁缝工坊', props:['纸样','针线','假发'] },
+    'volleyball-court': { glyph:'◐', label:'排球少年 · 赛场轨迹', props:['球网','发球线','球影'] },
+    'titan-wall': { glyph:'▥', label:'进击的巨人 · 城墙内外', props:['城墙','立体机动','蒸汽'] },
+    'film-sci': { glyph:'◎', label:'流浪地球 · 行星发动机', props:['星轨','冰原','尾焰'] },
+    'film-fantasy': { glyph:'炎', label:'哪吒 · 我命由我', props:['风火轮','混天绫','天劫'] },
+    'film-poetry': { glyph:'诗', label:'长安三万里 · 唐诗山河', props:['墨痕','卷轴','长安月'] },
+    'film-wuxia': { glyph:'剑', label:'卧虎藏龙 · 竹林江湖', props:['竹影','青冥','轻功'] },
+    'game-myth': { glyph:'悟', label:'黑神话 · 天命之路', props:['金箍','妖雾','古刹'] },
+    'game-openworld': { glyph:'◇', label:'原神 · 七国元素', props:['风纹','岩印','星尘'] },
+    'game-moba': { glyph:'◆', label:'王者荣耀 · 峡谷对战', props:['兵线','防御塔','五杀'] },
+    'game-space': { glyph:'✧', label:'星穹铁道 · 开拓命途', props:['列车','星轨','命途'] },
+    'music-pop': { glyph:'♪', label:'七里香 · 夏日唱片', props:['黑胶','雨痕','歌词'] },
+    'music-rock': { glyph:'♫', label:'倔强 · 现场舞台', props:['吉他','荧光棒','鼓点'] },
+    'music-ballad': { glyph:'☾', label:'月亮代表我的心 · 气声', props:['月光','波纹','老唱片'] },
+    'music-festival': { glyph:'灯', label:'难忘今宵 · 团圆舞台', props:['灯笼','舞台','除夕'] },
+    'classic-dream': { glyph:'梦', label:'红楼梦 · 大观园', props:['落花','诗社','朱门'] },
+    'classic-pilgrim': { glyph:'经', label:'西游记 · 取经路', props:['经卷','山妖','莲灯'] },
+    'classic-war': { glyph:'策', label:'三国演义 · 群雄逐鹿', props:['战旗','沙盘','烽火'] },
+    'classic-outlaw': { glyph:'义', label:'水浒传 · 逼上梁山', props:['酒旗','雨夜','梁山'] },
+    'classic-ghost': { glyph:'狐', label:'聊斋 · 狐鬼情义', props:['狐火','灯笼','荒寺'] },
+    'classic-satire': { glyph:'讽', label:'儒林外史 · 科举百态', props:['科榜','毛笔','旧砚'] },
+  };
+  function charSceneVariant(motif, ch) {
+    const t = `${ch?.name||''} ${ch?.role||''} ${ch?.group||''} ${ch?.description||''}`;
+    if (motif === 'ghost-office') {
+      if (/研究|怪谈|怪物|鬼|灵|异|布朗|科长/.test(t)) return { cls:'scene-variant-anomaly', label:'异常事件记录 / 案件档案', stamp:'异动' };
+      if (/管理|上司|李在勋|郭在江|恩哈杰/.test(t)) return { cls:'scene-variant-management', label:'内部通告 / 管理层', stamp:'内部' };
+      if (/外勤|探员|金率音|白思勋|高英恩|朴敏成/.test(t)) return { cls:'scene-variant-field', label:'外勤报告 / 调查记录', stamp:'外勤' };
+      return { cls:'scene-variant-staff', label:'白日梦株式会社 / 员工档案', stamp:'在编' };
+    }
+    if (motif === 'idol-stage') {
+      if (/VITC|清丽|彩律|信旿|朱丹/.test(t)) return { cls:'scene-variant-rival', label:'对手团体 / 舞台记录', stamp:'演出' };
+      if (/主舞|门面|Center|宣雅炫|柳建佑/.test(t)) return { cls:'scene-variant-center', label:'出道团体 / 中心位', stamp:'C位' };
+      return { cls:'scene-variant-member', label:'出道团体 / 成员档案', stamp:'出道' };
+    }
+    if (motif === 'magical-girl' && /丘比/.test(t)) return { cls:'scene-variant-contract', label:'契约记录 / 魔法少女', stamp:'契约' };
+    return { cls:'scene-variant-default', label:THEME_SCENES[motif]?.label || '角色档案', stamp:'' };
+  }
+  function charSceneHtml(motif, ch, chars) {
+    const v = charSceneVariant(motif, ch);
+    const no = Math.max(0, (chars || []).findIndex((x) => x.name === ch?.name)) + 1;
+    if (motif === 'ghost-office') return `<div class="char-scene scene-dossier ${v.cls}" aria-hidden="true"><span class="dossier-rules"></span><span class="dossier-tab">${esc(v.label)}</span><span class="dossier-stamp">${esc(v.stamp || '机密')}</span><span class="dossier-no">NO.${String(no).padStart(2,'0')} · 白日梦株式会社</span><span class="dossier-clip"></span><span class="dossier-barcode"></span></div>`;
+    if (motif === 'idol-stage') return `<div class="char-scene scene-stage ${v.cls}" aria-hidden="true"><span class="stage-beam stage-beam-1"></span><span class="stage-beam stage-beam-2"></span><span class="stage-beam stage-beam-3"></span><span class="stage-glowsticks"></span><span class="stage-floor"></span><span class="stage-neon">${esc(v.label)}</span></div>`;
+    if (motif === 'magical-girl') return `<div class="char-scene scene-magic ${v.cls}" aria-hidden="true"><span class="magic-circle"></span><span class="magic-ribbon"></span><span class="magic-star star-a">✦</span><span class="magic-star star-b">✧</span><span class="magic-star star-c">✦</span></div>`;
+    const c = THEME_SCENES[motif];
+    if (!c) return '';
+    return `<div class="char-scene scene-thematic ${v.cls}" data-scene="${esc(motif)}" aria-hidden="true"><span class="scene-halo"></span><span class="scene-glyph">${esc(c.glyph)}</span><span class="scene-label">${esc(c.label)}</span><span class="scene-prop prop-a">${esc(c.props[0])}</span><span class="scene-prop prop-b">${esc(c.props[1])}</span><span class="scene-prop prop-c">${esc(c.props[2])}</span><span class="scene-sweep"></span></div>`;
   }
   function readBlocks() {
     try { const raw = localStorage.getItem(BLOCK_KEY); const o = raw ? JSON.parse(raw) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
@@ -454,7 +511,7 @@
   /* ------------------------------ 视图框架 ------------------------------ */
   const VIEW_META = {
     library: ['我的书架', '本地客户端 · 与网站共用同一份数据'],
-    search: ['全品类检索', '漫画/小说(轻小说·网文·实体书·电子书)/动画/影视/游戏/音乐 · 多语言译名 + 正版发布信息'],
+    search: ['全品类检索', '漫画/小说(轻小说·网文·实体书·电子书)/动画/影视/游戏/音乐/中国古典小说 · 全中文内容 + 正版发布信息'],
     sources: ['在线来源', '配置书源，从漫画站把漫画搬进书库'],
     updates: ['追更', '订阅在更新的漫画，自动检查并下载新章节'],
     community: ['公共书库', '所有人共享的漫画，服务端实时同步'],
@@ -764,6 +821,10 @@
   }
   function uniKindLabel(m) {
     const map = { TV: 'TV 动画', MOVIE: '剧场版', ONA: '网络动画', OVA: 'OVA', TV_SHORT: '短篇动画', SPECIAL: '特别篇', MANGA: '漫画', NOVEL: '轻小说', ONE_SHOT: '短篇', MUSIC: '音乐', GAME: '游戏' };
+    if (m.category === 'classic') return '中国古典小说';
+    if (m.category === 'movie') return '影视';
+    if (m.subCategory === 'song') return '歌曲';
+    if (m.subCategory === 'album') return '专辑';
     if (m.category === 'novel') return uniNovelSub(m);
     return map[m.format] || (m.category === 'game' ? '游戏' : m.category === 'music' ? '音乐' : m.kind === 'manga' ? '漫画' : '动画');
   }
@@ -804,9 +865,10 @@
         const extra = m.volumes ? ` · ${m.volumes}卷` : m.author ? ` · ${m.author}` : '';
         return { text: `${sub}${extra}`, cls: m.subCategory === 'lightnovel' ? 'cat-novel' : 'cat-book' };
       }
-      case 'movie': return { text: '剧场版', cls: 'cat-movie' };
+      case 'classic': return { text: '中国古典小说', cls: 'cat-classic' };
+      case 'movie': return { text: '影视', cls: 'cat-movie' };
       case 'game': return { text: '游戏', cls: 'cat-game' };
-      case 'music': return { text: '音乐', cls: 'cat-music' };
+      case 'music': return { text: m.subCategory === 'song' ? '歌曲' : m.subCategory === 'album' ? '专辑' : '音乐', cls: 'cat-music' };
       default: return { text: m.formatZh || uniKindLabel(m), cls: 'cat-anime' };
     }
   }
@@ -834,7 +896,7 @@
       state.uniTrendLoading = true;
       uniLoadTrending(state.uniType).then(() => { state.uniTrendLoading = false; if (state.view === 'search' && !state.uniSearched) renderUniSearch(); });
     }
-    const tabs = [['all','全部'],['manga','漫画'],['novel','小说'],['anime','动画'],['movie','影视'],['game','游戏'],['music','音乐']];
+    const tabs = [['all','全部'],['manga','漫画'],['novel','小说'],['anime','动画'],['movie','影视'],['game','游戏'],['music','音乐'],['classic','中国古典小说']];
     let html = `<div class="uni-wrap">
       <div class="uni-tabs">${tabs.map(([k, l]) => `<button class="tab ${state.uniType === k ? 'active' : ''}" data-action="uni-tab" data-type="${k}">${l}</button>`).join('')}</div>`;
     if (state.uniGenres.length) {
@@ -953,10 +1015,11 @@
           ${prod}
           ${d.description ? `<p class="uni-desc">${esc(d.description)}</p>` : ''}
           ${d.descriptionOriginal && d.descriptionOriginal !== d.description ? `<details class="uni-desc-orig"><summary>查看原文</summary><p>${esc(d.descriptionOriginal)}</p></details>` : ''}
+          ${d.contentGuide?.length ? `<div class="uni-guide"><h3>📚 站内内容导览（${d.contentGuide.length}）</h3><div>${d.contentGuide.map((g, gi) => `<div class="uni-guide-item"><span>${String(gi + 1).padStart(2, '0')}</span><b>${esc(g.title)}</b><p>${esc(g.text)}</p></div>`).join('')}</div></div>` : ''}
           ${d.tags && d.tags.length ? `<div class="uni-tags"><div class="src-detail-tags-head">本作品标签（${d.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</div><div class="src-card-tags">${d.tags.map((t) => `<span class="src-tag-group"><span class="src-tag" data-action="uni-tag" data-tag="${esc(t)}" title="点击按「${esc(t)}」筛选同类">${esc(t)}</span><button class="src-tag-x" data-action="uni-tag-block" data-tag="${esc(t)}" title="屏蔽此标签">⊘</button></span>`).join('')}</div></div>` : ''}
           ${d.synonyms?.length ? `<details class="uni-names"><summary>多语言译名（${d.synonyms.length}）</summary><div>${d.synonyms.map((n) => `<span class="uni-name-chip">${esc(n)}</span>`).join('')}</div></details>` : ''}
           ${zhLinks.length ? `<div class="uni-links uni-zh-links"><h3>🌐 中文网站 · 直接看介绍（${zhLinks.length}）</h3><div>${zhLinks.map((l) => `<a class="uni-link zh" href="${esc(l.url)}" target="_blank" rel="noreferrer" title="在${esc(l.site)}查看介绍">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
-          ${watch.length ? `<div class="uni-links"><h3>▶ 哪里能看 · 正版观看平台（${watch.length}）</h3><div>${watch.map((l) => `<a class="uni-link" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}${l.language ? ` · ${esc(l.language)}` : ''}</a>`).join('')}</div></div>` : ''}
+          ${watch.length ? `<div class="uni-links"><h3>▶ 观看 / 收听平台（${watch.length}）</h3><div>${watch.map((l) => `<a class="uni-link" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}${l.language ? ` · ${esc(l.language)}` : ''}</a>`).join('')}</div></div>` : ''}
           ${official.length ? `<div class="uni-links"><h3>🌐 正版发布 · 官方网站</h3><div>${official.map((l) => `<a class="uni-link official" href="${esc(l.url)}" target="_blank" rel="noreferrer">🌐 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
@@ -1443,6 +1506,7 @@
     try { info = await api('GET', `/api/sources/${encodeURIComponent(sid)}/cookies`); } catch { /* 忽略 */ }
     const website = info?.website || '';
     const canPwd = !!info?.canPasswordLogin;
+    const hasCaptcha = !!info?.hasCaptcha;
     openModal(`<h3>站点账号（可选） · ${esc(src?.name || '书源')}</h3>
       <p class="muted" style="font-size:12px;margin:6px 0 10px;line-height:1.7">
         登录<b>不是必须</b>的，不登录也能浏览、搜索、看免费内容。登录只用于<b>同步书架 / 收藏</b>或<b>解锁会员/受限内容</b>（和 kira / ciallo reader 一样）。
@@ -1452,11 +1516,13 @@
         <p class="muted" style="font-size:11px;margin:6px 0 8px">在新窗口打开官网登录账号，登录后回到这里粘贴 Cookie（方式③）。</p>
         <button class="btn primary" data-action="src-account-open" data-url="${esc(website)}">🌐 打开官网登录</button></div>` : ''}
       ${canPwd ? `<div class="card" style="padding:12px;margin-bottom:10px">
-        <b style="font-size:13px">② 账号密码登录</b>
-        <div class="row" style="gap:8px;margin-top:8px">
-          <input class="input" id="srcAcctUser" placeholder="账号 / 手机号" style="flex:1;min-width:120px" />
+        <b style="font-size:13px">② 站内直接登录（无需打开官网）</b>
+        <div class="row" style="gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+          <input class="input" id="srcAcctUser" placeholder="用户名 / 邮箱" style="flex:1;min-width:120px" />
           <input class="input" id="srcAcctPwd" type="password" placeholder="密码" style="flex:1;min-width:120px" />
-          <button class="btn" data-action="src-account-pwd">登录</button></div></div>` : ''}
+          ${hasCaptcha ? `<img src="/api/sources/${encodeURIComponent(sid)}/captcha?t=${Date.now()}" alt="验证码" title="点击刷新" data-action="src-account-captcha-refresh" style="height:34px;min-width:88px;background:#fff;border-radius:4px;cursor:pointer" />
+          <input class="input" id="srcAcctCaptcha" placeholder="图形验证码" style="width:110px" />` : ''}
+          <button class="btn primary" data-action="src-account-pwd">直接登录</button></div></div>` : ''}
       <div class="card" style="padding:12px">
         <b style="font-size:13px">③ 粘贴 Cookie（通用兜底）</b>
         <p class="muted" style="font-size:11px;margin:6px 0 8px">官网登录后按 F12 → Network → 任选请求 → 复制请求头 Cookie，粘贴到下面。留空保存 = 清除。</p>
@@ -1467,11 +1533,12 @@
       </div>`, true);
   }
   async function srcAccountPwd() {
-    const u = $('#srcAcctUser')?.value || '', p = $('#srcAcctPwd')?.value || '';
+    const u = $('#srcAcctUser')?.value || '', p = $('#srcAcctPwd')?.value || '', c = $('#srcAcctCaptcha')?.value || '';
     if (!u.trim() || !p) return toast('请填写账号和密码', true);
+    if ($('#srcAcctCaptcha') && !c.trim()) return toast('请填写图形验证码', true);
     busy(true, '登录中…');
     try {
-      const r = await api('POST', `/api/sources/${encodeURIComponent(state.sourceId)}/account-login`, { body: { account: u.trim(), password: p } });
+      const r = await api('POST', `/api/sources/${encodeURIComponent(state.sourceId)}/account-login`, { body: { account: u.trim(), password: p, captcha: c.trim() } });
       toast(r?.message || '登录成功');
       closeModal();
     } catch (err) { toast(err.message || '登录失败', true); }
@@ -3108,12 +3175,11 @@
         const paras = String(ch.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
         const traits = ch.traits || [];
         const motifCls = motifClass(d0.motif);
-        openModal(`<div class="char-detail-modal char-reveal ${motifCls} fx-${d0.fx || 'default'}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
+        const variantCls = charSceneVariant(d0.motif, ch).cls;
+        openModal(`<div class="char-detail-modal char-reveal ${motifCls} ${variantCls} fx-${d0.fx || 'default'}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
           <div class="char-aura" aria-hidden="true"><span></span><span></span><span></span></div>
           <div class="char-fx-field" aria-hidden="true">${Array.from({length:14},(_,i)=>`<i style="--p:${i}"></i>`).join('')}</div>
-          ${d0.motif === 'ghost-office' ? `<div class="char-scene scene-dossier" aria-hidden="true"><span class="dossier-rules"></span><span class="dossier-tab">CASE FILE / 案件档案</span><span class="dossier-stamp">机密</span><span class="dossier-no">NO.${(state.uniDetail && state.uniDetail.characters ? state.uniDetail.characters.findIndex(x=>x.name===ch.name)+1 : 1)} · 探员记录</span><span class="dossier-clip"></span><span class="dossier-barcode"></span></div>` : ''}
-          ${d0.motif === 'idol-stage' ? `<div class="char-scene scene-stage" aria-hidden="true"><span class="stage-beam stage-beam-1"></span><span class="stage-beam stage-beam-2"></span><span class="stage-beam stage-beam-3"></span><span class="stage-glowsticks"></span><span class="stage-floor"></span><span class="stage-neon">● LIVE</span></div>` : ''}
-          ${d0.motif === 'magical-girl' ? `<div class="char-scene scene-magic" aria-hidden="true"><span class="magic-circle"></span><span class="magic-ribbon"></span><span class="magic-star star-a">✦</span><span class="magic-star star-b">✧</span><span class="magic-star star-c">✦</span></div>` : ''}
+          ${charSceneHtml(d0.motif, ch, d0.characters || [])}
           <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
           <div class="char-head">
             <div class="char-avatar-wrap">
@@ -3300,6 +3366,7 @@
       else if (a === 'src-import-book') await srcImportBook(b.dataset.book);
       else if (a === 'src-account-pwd') await srcAccountPwd();
       else if (a === 'src-account-open') { const url = b.dataset.url; if (url) { if (Host.openExternal) await Host.openExternal(url); else window.open(url, '_blank', 'noopener'); } }
+      else if (a === 'src-account-captcha-refresh') { const u = new URL(el.src); u.searchParams.set('t', String(Date.now())); el.src = u.toString(); }
       else if (a === 'src-subscribe') await subscribe(el.dataset.url, el.dataset.title, el.dataset.cover);
       else if (a === 'rename-chapter') await renameChapter(id);
       else if (a === 'manage-pages') await openPageManager(id);

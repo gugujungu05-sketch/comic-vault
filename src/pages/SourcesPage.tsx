@@ -82,9 +82,11 @@ export default function SourcesPage() {
   const [showManage, setShowManage] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
   const [accountCookie, setAccountCookie] = useState('');
-  const [accountInfo, setAccountInfo] = useState<{ website: string; canPasswordLogin: boolean; loggedIn: boolean; cookieCount: number; credentialCount: number }>({ website: '', canPasswordLogin: false, loggedIn: false, cookieCount: 0, credentialCount: 0 });
+  const [accountInfo, setAccountInfo] = useState<{ website: string; canPasswordLogin: boolean; hasCaptcha: boolean; loggedIn: boolean; cookieCount: number; credentialCount: number }>({ website: '', canPasswordLogin: false, hasCaptcha: false, loggedIn: false, cookieCount: 0, credentialCount: 0 });
   const [accountUser, setAccountUser] = useState('');
   const [accountPwd, setAccountPwd] = useState('');
+  const [accountCaptcha, setAccountCaptcha] = useState('');
+  const [captchaNonce, setCaptchaNonce] = useState(() => Date.now());
   // 站点账号书架同步：结果按源隔离存本地（remote_ 前缀），带同步时间，可刷新
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<{ ok: boolean; msg: string; count: number; at: number } | null>(null);
@@ -841,15 +843,15 @@ export default function SourcesPage() {
             <Icon name="dice" size={16} /> 抽奖机
           </button>
           <button className="btn" onClick={async () => {
-            setAccountCookie(''); setAccountUser(''); setAccountPwd('');
+            setAccountCookie(''); setAccountUser(''); setAccountPwd(''); setAccountCaptcha(''); setCaptchaNonce(Date.now());
             if (activeId) {
               try {
                 const info = await sourcesApi.getCookies(activeId);
                 setAccountInfo({
-                  website: info.website || '', canPasswordLogin: !!info.canPasswordLogin,
+                  website: info.website || '', canPasswordLogin: !!info.canPasswordLogin, hasCaptcha: !!info.hasCaptcha,
                   loggedIn: !!info.loggedIn, cookieCount: info.cookieCount || 0, credentialCount: info.credentialCount || 0,
                 });
-              } catch { setAccountInfo({ website: '', canPasswordLogin: false, loggedIn: false, cookieCount: 0, credentialCount: 0 }); }
+              } catch { setAccountInfo({ website: '', canPasswordLogin: false, hasCaptcha: false, loggedIn: false, cookieCount: 0, credentialCount: 0 }); }
             }
             setShowAccount(true);
           }} title={activeLogin?.loggedIn ? '该源已保存登录态，点击查看 / 清除' : '可选：登录站点以解锁会员或受限章节'}>
@@ -1580,12 +1582,12 @@ export default function SourcesPage() {
             </div>
           )}
 
-          {/* 方式一：打开官网直接登录（推荐，和 kira / ciallo reader 一致） */}
+          {/* 方式一：官网登录入口（仅作备用，不再要求跳站） */}
           {accountInfo.website && (
             <div className="panel" style={{ padding: 12, marginBottom: 12 }}>
-              <div style={{ fontWeight: 700, marginBottom: 6 }}>① 打开官网登录（推荐）</div>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>① 官网登录入口（备用）</div>
               <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                点下面按钮在新窗口打开该站点，登录你的账号。登录后回到这里，用「方式二」一键粘贴 Cookie 即可（多数浏览器已自动复制）。
+                优先用下方「站内直接登录」。只有在站点改版、验证码识别失败时，才需要打开官网；登录后仍可用「方式三」粘贴 Cookie。
               </div>
               <a className="btn primary" href={accountInfo.website} target="_blank" rel="noopener noreferrer">
                 <Icon name="globe" size={15} /> 打开官网登录
@@ -1593,27 +1595,40 @@ export default function SourcesPage() {
             </div>
           )}
 
-          {/* 方式二：账号密码直接登录（源支持时） */}
+          {/* 方式二：站内直接账密登录（漫蛙等站点验证码由后端代理，不再跳官网） */}
           {accountInfo.canPasswordLogin && (
             <div className="panel" style={{ padding: 12, marginBottom: 12 }}>
-              <div style={{ fontWeight: 700, marginBottom: 6 }}>② 账号密码登录</div>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <input className="input" style={{ flex: 1, minWidth: 140 }} placeholder="账号 / 手机号"
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>② 站内直接登录（无需打开官网）</div>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                账号密码只提交给本站后端，由后端用该站点的官方登录接口完成验证；验证码也直接显示在这里。
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input className="input" style={{ flex: 1, minWidth: 140 }} placeholder="用户名 / 邮箱"
                   value={accountUser} onChange={(e) => setAccountUser(e.target.value)} />
                 <input className="input" type="password" style={{ flex: 1, minWidth: 140 }} placeholder="密码"
                   value={accountPwd} onChange={(e) => setAccountPwd(e.target.value)} />
-                <button className="btn" onClick={async () => {
+                {accountInfo.hasCaptcha && activeId && (
+                  <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                    <img src={sourcesApi.captchaUrl(activeId, captchaNonce)} alt="验证码"
+                      onClick={() => setCaptchaNonce(Date.now())}
+                      title="点击刷新验证码" style={{ height: 34, minWidth: 88, objectFit: 'contain', background: '#fff', borderRadius: 4, cursor: 'pointer', border: '1px solid var(--border)' }} />
+                    <input className="input" style={{ width: 110 }} placeholder="图形验证码"
+                      value={accountCaptcha} onChange={(e) => setAccountCaptcha(e.target.value)} />
+                  </div>
+                )}
+                <button className="btn primary" onClick={async () => {
                   if (!activeId || !accountUser.trim() || !accountPwd) { errorToast(new Error('请填写账号和密码'), '登录失败'); return; }
+                  if (accountInfo.hasCaptcha && !accountCaptcha.trim()) { errorToast(new Error('请填写图形验证码'), '登录失败'); return; }
                   try {
-                    const r = await sourcesApi.accountLogin(activeId, accountUser.trim(), accountPwd);
+                    const r = await sourcesApi.accountLogin(activeId, accountUser.trim(), accountPwd, accountCaptcha.trim() || undefined);
                     if (!r.ok) throw new Error(r.error || '登录失败');
                     toast(r.message || '登录成功');
-                    setAccountPwd('');
+                    setAccountPwd(''); setAccountCaptcha(''); setCaptchaNonce(Date.now());
                     const st = await sourcesApi.getCookies(activeId);
-                    setAccountInfo((x) => ({ ...x, loggedIn: !!st.loggedIn, cookieCount: st.cookieCount || 0, credentialCount: st.credentialCount || 0 }));
+                    setAccountInfo((x) => ({ ...x, hasCaptcha: !!st.hasCaptcha, loggedIn: !!st.loggedIn, cookieCount: st.cookieCount || 0, credentialCount: st.credentialCount || 0 }));
                     refreshLoginStatus();
-                  } catch (err) { errorToast(err, '登录失败'); }
-                }}>登录</button>
+                  } catch (err) { errorToast(err, '登录失败'); setCaptchaNonce(Date.now()); }
+                }}>直接登录</button>
               </div>
             </div>
           )}

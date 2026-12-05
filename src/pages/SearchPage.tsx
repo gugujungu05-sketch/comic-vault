@@ -36,7 +36,8 @@ const DEFAULT_CATEGORIES = [
   { key: 'anime', label: '动画', hint: 'TV / 网络 / OVA' },
   { key: 'movie', label: '影视', hint: '剧场版 / 电影' },
   { key: 'game', label: '游戏', hint: '改编游戏 / 原作游戏' },
-  { key: 'music', label: '音乐', hint: '原声 / 主题曲' },
+  { key: 'music', label: '音乐', hint: '华语歌曲 / 专辑 / 原声' },
+  { key: 'classic', label: '中国古典小说', hint: '四大名著 / 志怪 / 世情 / 讽刺' },
 ];
 
 function score(s: number | null | undefined) {
@@ -99,6 +100,10 @@ function kindLabel(m: UniversalMedia) {
     TV: 'TV 动画', MOVIE: '剧场版', ONA: '网络动画', OVA: 'OVA', TV_SHORT: '短篇动画',
     SPECIAL: '特别篇', MANGA: '漫画', NOVEL: '轻小说', ONE_SHOT: '短篇', MUSIC: '音乐', GAME: '游戏',
   };
+  if (m.category === 'classic') return '中国古典小说';
+  if (m.category === 'movie') return '影视';
+  if (m.subCategory === 'song') return '歌曲';
+  if (m.subCategory === 'album') return '专辑';
   if (m.category === 'novel') return novelSubLabel(m);
   return map[m.format] || (m.category === 'game' ? '游戏' : m.category === 'music' ? '音乐' : m.kind === 'manga' ? '漫画' : '动画');
 }
@@ -121,9 +126,10 @@ function categoryBadge(m: UniversalMedia): { text: string; cls: string } {
       const extra = m.volumes ? ` · ${m.volumes}卷` : m.author ? ` · ${m.author}` : '';
       return { text: `${sub}${extra}`, cls: m.subCategory === 'lightnovel' ? 'cat-novel' : 'cat-book' };
     }
-    case 'movie': return { text: '剧场版', cls: 'cat-movie' };
+    case 'classic': return { text: '中国古典小说', cls: 'cat-classic' };
+    case 'movie': return { text: '影视', cls: 'cat-movie' };
     case 'game': return { text: '游戏', cls: 'cat-game' };
-    case 'music': return { text: '音乐', cls: 'cat-music' };
+    case 'music': return { text: m.subCategory === 'song' ? '歌曲' : m.subCategory === 'album' ? '专辑' : '音乐', cls: 'cat-music' };
     default: return { text: m.formatZh || kindLabel(m), cls: 'cat-anime' };
   }
 }
@@ -735,6 +741,21 @@ export function SearchPage() {
                   </div>
                 )}
 
+                {!!detail.contentGuide?.length && (
+                  <div className="detail-content-guide">
+                    <h3><Icon name="book" size={14} /> 站内内容导览（{detail.contentGuide.length}）</h3>
+                    <div className="guide-grid">
+                      {detail.contentGuide.map((g, i) => (
+                        <div className="guide-item" key={i}>
+                          <span className="guide-no">{String(i + 1).padStart(2, '0')}</span>
+                          <b>{g.title}</b>
+                          <p>{g.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {!!detail.tags?.length && (() => {
                   const blocked = blockedTags.get(UNISEARCH_SCOPE);
                   return (
@@ -776,7 +797,7 @@ export function SearchPage() {
 
                 {watchLinks(detail).length > 0 && (
                   <div className="detail-links">
-                    <h3><Icon name="play" size={14} /> 哪里能看 · 正版观看平台（{watchLinks(detail).length}）</h3>
+                    <h3><Icon name="play" size={14} /> 观看 / 收听平台（{watchLinks(detail).length}）</h3>
                     <div className="link-grid">
                       {watchLinks(detail).map((l, i) => (
                         <a key={i} className="watch-link" href={l.url} target="_blank" rel="noreferrer" title={l.language ? `语言：${l.language}` : ''}>
@@ -896,45 +917,18 @@ export function SearchPage() {
         const paras = (charDetail.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
         const traits = charDetail.traits || [];
         const motif = motifClass(detail?.motif);
+        const variant = charSceneVariant(detail?.motif, charDetail).cls;
         return (
         <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
-          <div className={`modal char-detail char-reveal ${motif} fx-${detail?.fx || 'default'}`} onClick={(e) => e.stopPropagation()}
+          <div className={`modal char-detail char-reveal ${motif} ${variant} fx-${detail?.fx || 'default'}`} onClick={(e) => e.stopPropagation()}
             style={{ ['--ch-hue' as string]: th.hue, ['--ch-primary' as string]: th.primary, ['--ch-deep' as string]: th.deep, ['--ch-glow' as string]: th.glow, ['--ch-soft' as string]: th.soft } as React.CSSProperties}>
             {/* 作品意象层：光环 + 专属粒子场（按 motif/fx 切换纹样与节奏） */}
             <div className="char-aura" aria-hidden="true"><span /><span /><span /></div>
             <div className="char-fx-field" aria-hidden="true">
               {Array.from({ length: 14 }, (_, i) => <i key={i} style={{ ['--p' as string]: i } as React.CSSProperties} />)}
             </div>
-            {/* 主题场景层：按作品切换完全不同的视觉语言（档案袋 / 舞台 / 魔法结界） */}
-            {motif === 'motif-ghost-office' && (
-              <div className="char-scene scene-dossier" aria-hidden="true">
-                <span className="dossier-rules" />
-                <span className="dossier-tab">CASE FILE / 案件档案</span>
-                <span className="dossier-stamp">机密</span>
-                <span className="dossier-no">NO.{(detail?.characters?.findIndex((c) => c.name === charDetail.name) ?? 0) + 1} · 探员记录</span>
-                <span className="dossier-clip" />
-                <span className="dossier-barcode" />
-              </div>
-            )}
-            {motif === 'motif-idol-stage' && (
-              <div className="char-scene scene-stage" aria-hidden="true">
-                <span className="stage-beam stage-beam-1" />
-                <span className="stage-beam stage-beam-2" />
-                <span className="stage-beam stage-beam-3" />
-                <span className="stage-glowsticks" />
-                <span className="stage-floor" />
-                <span className="stage-neon">● LIVE</span>
-              </div>
-            )}
-            {motif === 'motif-magical-girl' && (
-              <div className="char-scene scene-magic" aria-hidden="true">
-                <span className="magic-circle" />
-                <span className="magic-ribbon" />
-                <span className="magic-star star-a">✦</span>
-                <span className="magic-star star-b">✧</span>
-                <span className="magic-star star-c">✦</span>
-              </div>
-            )}
+            {/* 主题场景层：按作品 + 角色定位切换完全不同的视觉语言 */}
+            {renderCharScene(detail?.motif, charDetail, detail?.characters || [])}
             <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
               <div className="char-avatar-wrap">
@@ -995,6 +989,100 @@ export function SearchPage() {
 }
 
 /**
+ * 全品类角色场景配置：每个 motif 都有专属意象、字样与动效语言。
+ * 三个已有场景（档案袋/舞台/魔法结界）保留，其余用 scene-thematic 统一骨架 + 数据属性分主题。
+ */
+const THEME_SCENES: Record<string, { glyph: string; label: string; props: [string, string, string] }> = {
+  'elf-magic': { glyph: '✧', label: '精灵魔法 · 千年时光', props: ['符文', '苔痕', '星尘'] },
+  'curse-energy': { glyph: '呪', label: '咒力结算 · 领域展开', props: ['咒印', '屏障', '业火'] },
+  'spy-family': { glyph: '✦', label: '黄昏特工 · 家庭档案', props: ['眼线', '密函', '合影'] },
+  'apothecary': { glyph: '药', label: '后宫药屋 · 毒理手记', props: ['药柜', '银针', '香囊'] },
+  'blue-prison': { glyph: '⚽', label: '蓝色监狱 · 进球协议', props: ['球门', '战术板', '号码牌'] },
+  'chainsaw-dark': { glyph: '⚡', label: '公安除魔 · 警报启动', props: ['警灯', '契约', '锯齿'] },
+  'student-council': { glyph: '♛', label: '学生会 · 告白攻防', props: ['议事录', '选票', '秒表'] },
+  'dungeon-cooking': { glyph: '♨', label: '迷宫饭 · 地下厨房', props: ['汤锅', '食材牌', '法杖'] },
+  'cosplay-craft': { glyph: '✂', label: '更衣人偶 · 裁缝工坊', props: ['纸样', '针线', '假发'] },
+  'volleyball-court': { glyph: '◐', label: '排球少年 · 赛场轨迹', props: ['球网', '发球线', '球影'] },
+  'titan-wall': { glyph: '▥', label: '进击的巨人 · 城墙内外', props: ['城墙', '立体机动', '蒸汽'] },
+  'film-sci': { glyph: '◎', label: '流浪地球 · 行星发动机', props: ['星轨', '冰原', '尾焰'] },
+  'film-fantasy': { glyph: '炎', label: '哪吒 · 我命由我', props: ['风火轮', '混天绫', '天劫'] },
+  'film-poetry': { glyph: '诗', label: '长安三万里 · 唐诗山河', props: ['墨痕', '卷轴', '长安月'] },
+  'film-wuxia': { glyph: '剑', label: '卧虎藏龙 · 竹林江湖', props: ['竹影', '青冥', '轻功'] },
+  'game-myth': { glyph: '悟', label: '黑神话 · 天命之路', props: ['金箍', '妖雾', '古刹'] },
+  'game-openworld': { glyph: '◇', label: '原神 · 七国元素', props: ['风纹', '岩印', '星尘'] },
+  'game-moba': { glyph: '◆', label: '王者荣耀 · 峡谷对战', props: ['兵线', '防御塔', '五杀'] },
+  'game-space': { glyph: '✧', label: '星穹铁道 · 开拓命途', props: ['列车', '星轨', '命途'] },
+  'music-pop': { glyph: '♪', label: '七里香 · 夏日唱片', props: ['黑胶', '雨痕', '歌词'] },
+  'music-rock': { glyph: '♫', label: '倔强 · 现场 Stage', props: ['吉他', '荧光棒', '鼓点'] },
+  'music-ballad': { glyph: '☾', label: '月亮代表我的心 · 气声', props: ['月光', '波纹', '老唱片'] },
+  'music-festival': { glyph: '灯', label: '难忘今宵 · 团圆舞台', props: ['灯笼', '舞台', '除夕'] },
+  'classic-dream': { glyph: '梦', label: '红楼梦 · 大观园', props: ['落花', '诗社', '朱门'] },
+  'classic-pilgrim': { glyph: '经', label: '西游记 · 取经路', props: ['经卷', '山妖', '莲灯'] },
+  'classic-war': { glyph: '策', label: '三国演义 · 群雄逐鹿', props: ['战旗', '沙盘', '烽火'] },
+  'classic-outlaw': { glyph: '义', label: '水浒传 · 逼上梁山', props: ['酒旗', '雨夜', '梁山'] },
+  'classic-ghost': { glyph: '狐', label: '聊斋 · 狐鬼情义', props: ['狐火', '灯笼', '荒寺'] },
+  'classic-satire': { glyph: '讽', label: '儒林外史 · 科举百态', props: ['科榜', '毛笔', '旧砚'] },
+};
+
+/** 同一作品内按角色定位再细分场景，避免「怪谈上班全是探员档案」这类同质化。 */
+function charSceneVariant(motif: string | undefined, char: { name?: string; role?: string; group?: string; description?: string } | null) {
+  const t = `${char?.name || ''} ${char?.role || ''} ${char?.group || ''} ${char?.description || ''}`;
+  if (motif === 'ghost-office') {
+    if (/研究|怪谈|怪物|鬼|灵|异|布朗|科长/.test(t)) return { cls: 'scene-variant-anomaly', label: '异常事件记录 / 案件档案', stamp: '异动' };
+    if (/管理|上司|李在勋|郭在江|恩哈杰/.test(t)) return { cls: 'scene-variant-management', label: '内部通告 / 管理层', stamp: '内部' };
+    if (/外勤|探员|金率音|白思勋|高英恩|朴敏成/.test(t)) return { cls: 'scene-variant-field', label: '外勤报告 / 调查记录', stamp: '外勤' };
+    return { cls: 'scene-variant-staff', label: '白日梦株式会社 / 员工档案', stamp: '在编' };
+  }
+  if (motif === 'idol-stage') {
+    if (/VITC|清丽|彩律|信旿|朱丹|비한/.test(t)) return { cls: 'scene-variant-rival', label: '对手团体 / 舞台记录', stamp: '演出' };
+    if (/主舞|门面|Center|宣雅炫|柳建佑/.test(t)) return { cls: 'scene-variant-center', label: '出道团体 / 中心位', stamp: 'C位' };
+    return { cls: 'scene-variant-member', label: '出道团体 / 成员档案', stamp: '出道' };
+  }
+  if (motif === 'magical-girl' && /丘比/.test(t)) return { cls: 'scene-variant-contract', label: '契约记录 / 魔法少女', stamp: '契约' };
+  return { cls: 'scene-variant-default', label: THEME_SCENES[motif || '']?.label || '角色档案', stamp: '' };
+}
+
+/** 生成角色弹窗的场景层：按 motif 切换完全不同的视觉语言。 */
+function renderCharScene(motif: string | undefined, char: NonNullable<UniversalMedia['characters']>[number] | null, chars: NonNullable<UniversalMedia['characters']> = []) {
+  const variant = charSceneVariant(motif, char);
+  const no = Math.max(0, chars.findIndex((c) => c.name === char?.name)) + 1;
+  if (motif === 'ghost-office') return (
+    <div className={`char-scene scene-dossier ${variant.cls}`} aria-hidden="true">
+      <span className="dossier-rules" />
+      <span className="dossier-tab">{variant.label}</span>
+      <span className="dossier-stamp">{variant.stamp || '机密'}</span>
+      <span className="dossier-no">NO.{String(no).padStart(2, '0')} · 白日梦株式会社</span>
+      <span className="dossier-clip" />
+      <span className="dossier-barcode" />
+    </div>
+  );
+  if (motif === 'idol-stage') return (
+    <div className={`char-scene scene-stage ${variant.cls}`} aria-hidden="true">
+      <span className="stage-beam stage-beam-1" /><span className="stage-beam stage-beam-2" /><span className="stage-beam stage-beam-3" />
+      <span className="stage-glowsticks" /><span className="stage-floor" /><span className="stage-neon">{variant.label}</span>
+    </div>
+  );
+  if (motif === 'magical-girl') return (
+    <div className={`char-scene scene-magic ${variant.cls}`} aria-hidden="true">
+      <span className="magic-circle" /><span className="magic-ribbon" />
+      <span className="magic-star star-a">✦</span><span className="magic-star star-b">✧</span><span className="magic-star star-c">✦</span>
+    </div>
+  );
+  const conf = THEME_SCENES[motif || ''];
+  if (!conf) return null;
+  return (
+    <div className={`char-scene scene-thematic ${variant.cls}`} data-scene={motif} aria-hidden="true">
+      <span className="scene-halo" />
+      <span className="scene-glyph">{conf.glyph}</span>
+      <span className="scene-label">{conf.label}</span>
+      <span className="scene-prop prop-a">{conf.props[0]}</span>
+      <span className="scene-prop prop-b">{conf.props[1]}</span>
+      <span className="scene-prop prop-c">{conf.props[2]}</span>
+      <span className="scene-sweep" />
+    </div>
+  );
+}
+/**
  * 角色主题：优先使用「作品专属配色」（中文包 palette，基于作品真实内容人工编写），
  * 让怪谈上班=诡异青、电锯人=血色红、芙莉莲=空灵蓝……真正贴合作品与角色设定。
  * 仅当作品没有专属配色时，才回退到「角色名 + 定位」的 hash 取色（兼容 AniList 普通条目）。
@@ -1021,7 +1109,10 @@ function charTheme(name: string, role?: string, palette?: { primary: string; dee
 function motifClass(motif?: string): string {
   const ok = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary',
     'blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft',
-    'volleyball-court','titan-wall','magical-girl'];
+    'volleyball-court','titan-wall','magical-girl',
+    'film-sci','film-fantasy','film-poetry','film-wuxia','game-myth','game-openworld',
+    'game-moba','game-space','music-pop','music-rock','music-ballad','music-festival',
+    'classic-dream','classic-pilgrim','classic-war','classic-outlaw','classic-ghost','classic-satire'];
   return motif && ok.includes(motif) ? `motif-${motif}` : '';
 }
 /** 角色定位徽章文案（中文优先） */

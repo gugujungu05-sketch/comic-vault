@@ -291,7 +291,7 @@ export interface UniversalMedia {
   kind: string;          // manga / anime / game / music
   category?: string;     // manga / novel / anime / movie / game / music
   /** 小说子类：lightnovel=日系轻小说 / chinese=中文小说 / ebook=正版电子书 / book=实体或网络小说 */
-  subCategory?: 'lightnovel' | 'chinese' | 'ebook' | 'book';
+  subCategory?: 'lightnovel' | 'chinese' | 'ebook' | 'book' | 'classic' | 'film' | 'game' | 'album' | 'song' | 'app' | string;
   author?: string;       // 小说作者（Apple Books / 豆瓣）
   publisher?: string;    // 出版社（豆瓣）
   price?: string;        // 正版价格（Apple Books）
@@ -331,6 +331,8 @@ export interface UniversalMedia {
   fx?: string;
   vibe?: string;
   palette?: { primary: string; deep: string; glow: string; soft: string };
+  /** 本地中文内容导览：篇章 / 曲目 / 剧情结构，不跳外链 */
+  contentGuide?: { title: string; text: string }[];
   subtitleZh?: string;
   authorZh?: string;
   artistZh?: string;

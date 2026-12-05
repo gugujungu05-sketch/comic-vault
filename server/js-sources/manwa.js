@@ -166,15 +166,52 @@ class ManWa extends ComicSource {
         onImageLoad: (url) => new ImageLoadingConfig({ url: url, headers: { "Referer": "https://manwaua.cc/", "User-Agent": "Mozilla/5.0" } }),
     };
 
-    /* 账号：漫蛙走网页登录（Cookie 粘贴），登录后用同一 Cookie 罐请求书架页。
-       书架路径随站点改版可能变化，逐个尝试并在失败时空列表（不编造数据）。 */
+    /* 账号：站内直接账密登录。站点登录表单要求「用户名/邮箱 + 密码 + 图形验证码」，
+       本项目用后端代理验证码图片并把验证码随账号密码一起提交，用户无需跳官网，
+       Cookie 直接落在该源的隔离 cookie 罐，书架同步立即可用。 */
     account = {
-        registerWebsite: "https://manwaua.cc/",
+        registerWebsite: "https://manwaua.cc/login.html",
+        /** 代理登录页验证码：先访问登录页建立 PHPSESSID，再取 /captcha，二者同会话才校验通过。 */
+        captcha: async () => {
+            const base = await this.resolveBase();
+            await Network.get(base + "/login.html", { ...this.headers, Referer: base + "/login.html" });
+            const r = await Network.get(base + "/captcha?rnd=" + randomInt(1, 999999), {
+                ...this.headers, Referer: base + "/login.html", Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            });
+            if (!r || r.status !== 200 || !r.bytes) throw new Error("验证码获取失败：HTTP " + (r && r.status));
+            return { bytes: r.bytes, contentType: r.contentType || "image/jpeg" };
+        },
+        /** 直接账密登录：POST /login，和官网表单字段完全一致。 */
+        login: async (account, password, extra) => {
+            const base = await this.resolveBase();
+            // 复用 captcha() 的预热逻辑，确保 cookie 罐里有本次会话的 PHPSESSID
+            await Network.get(base + "/login.html", { ...this.headers, Referer: base + "/login.html" });
+            const code = String((extra && extra.captcha) || "").trim();
+            if (!code) throw new Error("请输入图形验证码");
+            const r = await Network.post(base + "/login", {
+                ...this.headers,
+                Referer: base + "/login.html",
+                "X-Requested-With": "XMLHttpRequest",
+                "Content-Type": "application/x-www-form-urlencoded",
+            }, {
+                username: String(account || "").trim(),
+                password: String(password || ""),
+                captcha: code,
+            });
+            let data;
+            try { data = JSON.parse(String((r && r.body) || "")); }
+            catch { throw new Error("漫蛙登录响应异常，请稍后重试"); }
+            if (data && Number(data.err) === 0) {
+                this.saveData("username", String(account || "").trim());
+                return data.msg || "登录成功";
+            }
+            throw new Error((data && data.msg) || "账号或验证码不正确");
+        },
         shelf: async () => {
             const base = await this.resolveBase();
             const out = [];
             const seen = new Set();
-            for (const path of ["/bookshelf", "/shelf", "/user/bookshelf", "/mybooks"]) {
+            for (const path of ["/ucenter", "/bookshelf", "/shelf", "/user/bookshelf", "/mybooks", "/bookcase"]) {
                 try {
                     const html = await this.get(base + path);
                     if (!html || /登录|login/i.test(html.slice(0, 400))) continue;
