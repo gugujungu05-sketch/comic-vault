@@ -2845,6 +2845,16 @@ html, body, #root { overscroll-behavior-x: none; }
 .genre-chip { border: 1px solid var(--border, rgba(127,127,127,.24)); background: transparent; color: var(--text, #444); border-radius: 999px; padding: 3px 11px; font-size: 11px; cursor: pointer; transition: .18s; }
 .genre-chip:hover { border-color: var(--accent, #5b8def); color: var(--accent, #5b8def); }
 .genre-chip.active { background: var(--accent, #5b8def); color: #fff; border-color: var(--accent, #5b8def); }
+/* 标签筛选：像爱奇艺/B站那样点选同类，可多选、有选中态 */
+.tag-filter-bar { display:flex; align-items:flex-start; gap:8px; flex-wrap:wrap; margin:0 0 16px; padding:10px 12px; border-radius:10px; background:var(--surface-2, rgba(127,127,127,.05)); border:1px solid var(--border, rgba(127,127,127,.14)); }
+.tag-filter-bar .genre-filter-label { padding-top:5px; }
+.tag-filter-chips { display:flex; flex-wrap:wrap; gap:6px; flex:1 1 240px; }
+.tag-filter-chip { border:1px solid var(--border, rgba(127,127,127,.24)); background:transparent; color:var(--text,#444); border-radius:999px; padding:4px 12px; font-size:12px; cursor:pointer; transition:.18s; }
+.tag-filter-chip:hover { border-color:var(--accent,#5b8def); color:var(--accent,#5b8def); }
+.tag-filter-chip.active { background:var(--accent,#5b8def); color:#fff; border-color:var(--accent,#5b8def); font-weight:600; box-shadow:0 2px 8px color-mix(in srgb,var(--accent,#5b8def) 35%,transparent); }
+.tag-filter-chip.custom.active { background:#e0673b; border-color:#e0673b; }
+.tag-filter-clear { border:none; background:transparent; color:var(--accent,#5b8def); font-size:12px; cursor:pointer; padding:5px 2px; white-space:nowrap; }
+.tag-filter-clear:hover { text-decoration:underline; }
 /* 详细筛选面板：排序 / 格式 / 状态 / 地区 / 年份 / 评分 */
 .detail-filter-bar { display: flex; gap: 8px; align-items: center; margin: -6px 0 12px; }
 .detail-filter-panel {
@@ -3018,7 +3028,7 @@ html, body, #root { overscroll-behavior-x: none; }
   background: linear-gradient(135deg, var(--ch-primary), var(--ch-glow));
   box-shadow: 0 2px 8px rgba(0,0,0,.35); letter-spacing: .5px;
 }
-.char-card-name { display: block; margin-top: 5px; font-weight: 600; font-size: 10.5px; color: var(--text, #333); }
+.char-card-name { display: block; margin-top: 6px; font-weight: 700; font-size: 13px; color: var(--text, #333); }
 
 /* 弹窗：弹簧展开 + 主题光环 + 头像呼吸 + 介绍逐段渐显 */
 .char-reveal {
@@ -3045,8 +3055,9 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-aura span:nth-child(3) { inset: 60px; animation-duration: 7s; background: radial-gradient(circle, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%); border: none; }
 @keyframes auraSpin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
 .char-detail > *:not(.char-aura):not(.char-scene) { position: relative; z-index: 1; }
-/* 主题场景层需在内容之上（印章/标签不被头像区盖住），但不拦截点击 */
-.char-detail > .char-scene { z-index: 3; }
+/* 主题场景层只做背景氛围，必须在内容之下，绝不能盖住角色名/介绍正文。
+   （曾设 z-index:3 导致舞台聚光灯/档案印章压在文字上，手机端完全看不清） */
+.char-detail > .char-scene { z-index: 0; }
 /* 头像：呼吸光环 */
 .char-avatar-wrap { position: relative; flex: 0 0 100px; width: 100px; }
 .char-head-info { flex: 1 1 auto; min-width: 0; }
@@ -3057,7 +3068,10 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-card-img, .char-card-img.cover-empty { width: 100%; height: 100%; object-fit: cover; display: block; }
 .char-card-ph .cover-empty .cover-fallback-char { font-size: 34cqw; }
 .rel-cover.cover-empty .cover-fallback-char { font-size: 40cqw; }
-.char-avatar.cover-empty .cover-fallback-char { font-size: 40cqw; }
+/* 头像占位首字：必须在头像自身建立容器上下文，否则 cqw 回退到视口宽度，
+   首字被放大到铺满整个弹窗、把角色名/介绍全部盖住（用户实测反馈）。 */
+.char-avatar-wrap { container-type: inline-size; }
+.char-avatar.cover-empty .cover-fallback-char { font-size: clamp(28px, 34cqw, 44px); }
 .char-avatar, .char-avatar-ph {
   width: 100px; height: 140px; object-fit: cover; border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0,0,0,.4), 0 0 0 2px color-mix(in srgb, var(--ch-glow) 60%, transparent);
@@ -3092,7 +3106,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-body-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ch-glow); box-shadow: 0 0 10px var(--ch-glow); animation: dotPulse 2s ease-in-out infinite; }
 @keyframes dotPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.7); } }
 .char-desc-lines p {
-  font-size: 13px; line-height: 1.85; margin: 0 0 8px; color: var(--text, #333);
+  font-size: 15px; line-height: 1.9; margin: 0 0 10px; color: var(--text, #333);
   animation: charFadeUp .55s cubic-bezier(.22,1,.36,1) both;
 }
 @keyframes charFadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
@@ -3283,17 +3297,30 @@ html, body, #root { overscroll-behavior-x: none; }
 .fx-static-noise .char-aura span { animation-duration: 22s; opacity: .55; }
 
 /* 新补充的资料行样式：简称/圈内译名/生日/动物塑/团体/后续登场 */
-.char-info-k { display: inline-block; min-width: 62px; color: var(--ch-deep, #888); opacity: .8; font-size: 11px; margin-right: 6px; }
+/* 字段行：label 固定宽度独占左侧、值在右侧，窄屏也绝不错位换行 */
+/* 字段行：窄屏（手机）用「label 一行 + 值换行」的块式布局，绝不被挤成竖排单字；
+   宽屏仍保持 label 左值右的行内布局。 */
+.char-head-info p.sm-text { display: block; font-size: 13px; line-height: 1.65; margin: 6px 0; }
+.char-info-k {
+  display: inline-block; width: auto; min-width: 78px; color: var(--ch-deep, #888); opacity: .92;
+  font-size: 13px; font-weight: 600; margin-right: 8px; white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .char-head-info p.sm-text { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; margin: 7px 0; }
+  .char-info-k { min-width: 0; margin-right: 0; font-size: 12px; opacity: .8; }
+  .char-head-info p.sm-text > :not(.char-info-k) { font-size: 13.5px; }
+}
 .char-short-line b { color: var(--ch-deep); font-size: 13px; letter-spacing: .5px; }
-.char-short-line, .char-facts-line { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.char-facts-line span { white-space: nowrap; }
+.char-short-line, .char-facts-line { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.char-facts-line span { white-space: nowrap; font-size: 13px; }
+.char-facts-line > span { display: inline-flex; align-items: baseline; gap: 6px; }
 .char-animal-pill, .char-group-pill {
   display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
   animation: traitFlyIn .5s cubic-bezier(.22,1,.36,1) both;
 }
 .char-animal-pill { color: #fff; background: linear-gradient(135deg, var(--ch-primary), var(--ch-glow)); }
 .char-group-pill { color: var(--ch-deep); background: color-mix(in srgb, var(--ch-soft) 92%, #fff); border: 1px solid color-mix(in srgb, var(--ch-primary) 30%, transparent); }
-.char-card-short, .char-card-animal { display: block; font-style: normal; font-size: 9px; color: var(--muted, #888); line-height: 1.3; }
+.char-card-short, .char-card-animal { display: block; font-style: normal; font-size: 11px; color: var(--muted, #888); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .char-card-animal { color: var(--ch-deep); }
 .char-followup {
   margin-top: 10px; padding: 9px 12px; border-radius: 9px; font-size: 12px; line-height: 1.75;

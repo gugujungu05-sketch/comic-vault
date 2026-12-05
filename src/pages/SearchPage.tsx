@@ -40,6 +40,12 @@ const DEFAULT_CATEGORIES = [
   { key: 'classic', label: '中国古典小说', hint: '四大名著 / 志怪 / 世情 / 讽刺' },
 ];
 
+/** 常用标签筛选（对应后端 TAG_TO_GENRE 中文键），像爱奇艺/B站那样点选即筛选同类 */
+const QUICK_FILTER_TAGS = [
+  '热血', '冒险', '奇幻', '恋爱', '搞笑', '剧情', '科幻', '悬疑',
+  '恐怖', '日常', '校园', '运动', '历史', '超自然', '偶像', '穿越', '战斗', '魔法',
+];
+
 function score(s: number | null | undefined) {
   return s == null ? '—' : Number(s).toFixed(1);
 }
@@ -171,6 +177,7 @@ export function SearchPage() {
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [genres, setGenres] = useState<{ key: string; label: string }[]>([]);
   const [genre, setGenre] = useState('');   // 当前题材筛选（AniList genre key，空=不限）
+  const [selectedTags, setSelectedTags] = useState<string[]>([]); // 标签筛选（多选，像爱奇艺/B站点标签筛选同类）
   const [filters, setFilters] = useState<UniFilters>({}); // 详细筛选：排序/状态/地区/格式/年份/评分
   const [filterOpts, setFilterOpts] = useState<{
     sort: { key: string; label: string }[]; status: { key: string; label: string }[];
@@ -279,14 +286,14 @@ export function SearchPage() {
     setShowLang(false);
   }
 
-  const doSearch = useCallback(async (q: string, cat: string, p: number, append = false, g: string = genre, f: UniFilters = filters) => {
+  const doSearch = useCallback(async (q: string, cat: string, p: number, append = false, g: string = genre, f: UniFilters = filters, tags: string[] = selectedTags) => {
     const clean = q.trim();
-    const anyFilter = !!(g || f.sort || f.status || f.country || f.format || f.year || f.minScore);
+    const anyFilter = !!(g || tags.length || f.sort || f.status || f.country || f.format || f.year || f.minScore);
     if (!clean && !anyFilter) return;
     setLoading(true);
     setSearched(true);
     try {
-      const r = await unisearch.search(clean, cat, p, g, f);
+      const r = await unisearch.search(clean, cat, p, g, f, tags);
       if (r.error) throw new Error(r.error);
       const list = applyUnisearchBlocked(r.results || []);
       setResults((prev) => append ? [...prev, ...list] : list);
@@ -304,29 +311,28 @@ export function SearchPage() {
     } finally {
       setLoading(false);
     }
-  }, [errorToast, localizeList, genre, filters]);
+  }, [errorToast, localizeList, genre, filters, selectedTags]);
 
-  /** 点标签 → 以该标签检索同类作品（中文标签映射到 AniList题材，不用它当文字关键词） */
+  /** 点标签 → 加入/移出「标签筛选」（可多选叠加，像爱奇艺/B站点标签筛同类） */
   function searchByTag(tag: string) {
+    const next = selectedTags.some((t) => normalizeTag(t) === normalizeTag(tag))
+      ? selectedTags.filter((t) => normalizeTag(t) !== normalizeTag(tag))
+      : [...selectedTags, tag];
     setDetail(null);
-    setLoading(true);
-    setSearched(true);
-    unisearch.search('', category, 1, '', filters, [tag])
-      .then((r) => {
-        if (r.error) throw new Error(r.error);
-        const list = applyUnisearchBlocked(r.results || []);
-        setResults(list);
-        setHasMore(!!r.hasNextPage);
-        setTotal(r.total || 0);
-        setPage(1);
-        localizeList(list, (map) => setResults((prev) => prev.map((m) => {
-          const zh = map[m.id];
-          if (!zh) return m;
-          return { ...m, chineseTitle: zh.title || m.chineseTitle, titles: m.titles ? { ...m.titles, chinese: zh.title || m.titles.chinese } : m.titles, description: zh.desc || m.description, tags: zh.tags?.length ? zh.tags : m.tags, translated: true };
-        })));
-      })
-      .catch(errorToast)
-      .finally(() => setLoading(false));
+    setSelectedTags(next);
+    doSearch(query, category, 1, false, genre, filters, next);
+  }
+  /** 顶部标签筛选区：切换某个标签 */
+  function toggleTagFilter(tag: string) {
+    const next = selectedTags.some((t) => normalizeTag(t) === normalizeTag(tag))
+      ? selectedTags.filter((t) => normalizeTag(t) !== normalizeTag(tag))
+      : [...selectedTags, tag];
+    setSelectedTags(next);
+    doSearch(query, category, 1, false, genre, filters, next);
+  }
+  function clearTagFilters() {
+    setSelectedTags([]);
+    doSearch(query, category, 1, false, genre, filters, []);
   }
   /** 屏蔽标签（全站检索维度）：带该标签的作品从结果中过滤 */
   function blockTag(tag: string) {
@@ -370,7 +376,7 @@ export function SearchPage() {
   function switchCategory(cat: string) {
     setCategory(cat);
     setDetail(null);
-    const active = !!(query.trim() || genre || filters.sort || filters.status || filters.country || filters.format || filters.year || filters.minScore);
+    const active = !!(query.trim() || genre || selectedTags.length || filters.sort || filters.status || filters.country || filters.format || filters.year || filters.minScore);
     if (active) doSearch(query, cat, 1, false, genre, filters);
     else loadTrending(cat);
   }
@@ -382,7 +388,7 @@ export function SearchPage() {
     for (const k of Object.keys(next) as (keyof UniFilters)[]) if (next[k] === '' || next[k] == null) delete next[k];
     setFilters(next);
     setDetail(null);
-    const active = !!(query.trim() || genre || next.sort || next.status || next.country || next.format || next.year || next.minScore);
+    const active = !!(query.trim() || genre || selectedTags.length || next.sort || next.status || next.country || next.format || next.year || next.minScore);
     if (active) doSearch(query, category, 1, false, genre, next);
     else loadTrending(category);
   }
@@ -390,6 +396,7 @@ export function SearchPage() {
   function resetFilters() {
     setFilters({});
     setGenre('');
+    setSelectedTags([]);
     setDetail(null);
     loadTrending(category);
   }
@@ -400,23 +407,9 @@ export function SearchPage() {
     setGenre(next);
     setDetail(null);
     setSearched(true);
-    setLoading(true);
-    unisearch.search(query.trim(), category, 1, next, filters)
-      .then((r) => {
-        if (r.error) throw new Error(r.error);
-        setResults(applyUnisearchBlocked(r.results || []));
-        setHasMore(!!r.hasNextPage);
-        setTotal(r.total || 0);
-        setPage(1);
-        const list = r.results || [];
-        localizeList(list, (map) => setResults((prev) => prev.map((m) => {
-          const zh = map[m.id];
-          if (!zh) return m;
-          return { ...m, chineseTitle: zh.title || m.chineseTitle, titles: m.titles ? { ...m.titles, chinese: zh.title || m.titles.chinese } : m.titles, description: zh.desc || m.description, tags: zh.tags?.length ? zh.tags : m.tags, translated: true };
-        })));
-      })
-      .catch(errorToast)
-      .finally(() => setLoading(false));
+    const active = !!(query.trim() || next || selectedTags.length || filters.sort || filters.status || filters.country || filters.format || filters.year || filters.minScore);
+    if (active) doSearch(query, category, 1, false, next, filters, selectedTags);
+    else loadTrending(category);
   }
 
   async function openDetail(m: UniversalMedia) {
@@ -571,6 +564,28 @@ export function SearchPage() {
         </div>
       )}
 
+      {/* 标签筛选：像爱奇艺/B站那样点选同类，可多选叠加，再点取消 */}
+      <div className="tag-filter-bar">
+        <span className="genre-filter-label">标签筛选</span>
+        <div className="tag-filter-chips">
+          {QUICK_FILTER_TAGS.map((t) => {
+            const active = selectedTags.some((x) => normalizeTag(x) === normalizeTag(t));
+            return (
+              <button key={t} className={`tag-filter-chip${active ? ' active' : ''}`}
+                aria-pressed={active} title={active ? `取消标签「${t}」` : `按「${t}」筛选同类`}
+                onClick={() => toggleTagFilter(t)}>{t}</button>
+            );
+          })}
+          {selectedTags.filter((t) => !QUICK_FILTER_TAGS.includes(t)).map((t) => (
+            <button key={t} className="tag-filter-chip active custom" title={`取消标签「${t}」`}
+              onClick={() => toggleTagFilter(t)}>{t} ×</button>
+          ))}
+        </div>
+        {selectedTags.length > 0 && (
+          <button className="tag-filter-clear" onClick={clearTagFilters}>清除标签（{selectedTags.length}）</button>
+        )}
+      </div>
+
       <div className="detail-filter-bar">
         <button className={`btn sm ${showFilters || Object.keys(filters).length ? 'primary' : 'ghost'}`} onClick={() => setShowFilters((v) => !v)}>
           <Icon name="filter" size={13} /> 详细筛选{Object.keys(filters).length ? ` · ${Object.keys(filters).length}` : ''}
@@ -638,7 +653,7 @@ export function SearchPage() {
       {searched && (
         <section className="search-section">
           <div className="search-result-head">
-            <h2>搜索结果 <span className="muted sm-text">· {categories.find((c) => c.key === category)?.label}{genre ? ` · ${genres.find((g) => g.key === genre)?.label || genre}` : ''}</span></h2>
+            <h2>搜索结果 <span className="muted sm-text">· {categories.find((c) => c.key === category)?.label}{genre ? ` · ${genres.find((g) => g.key === genre)?.label || genre}` : ''}{selectedTags.length ? ` · 标签：${selectedTags.join('、')}` : ''}</span></h2>
             <span className="muted sm-text">{translating ? <span className="translating-hint"><Icon name="globe" size={11} /> 正在补充中文…</span> : (total > 0 ? `共 ${total} 条 · 显示 ${results.length} 条` : '')}</span>
           </div>
           {results.length ? (
@@ -969,7 +984,6 @@ export function SearchPage() {
                 {paras.map((p, i) => <p key={i} style={{ animationDelay: `${180 + i * 90}ms` }}>{p}</p>)}
               </div>
               {charDetail.followUp && <div className="char-followup"><span className="char-followup-mark">↳</span><span className="char-info-k">后续登场</span>{charDetail.followUp}</div>}
-              {detail?.vibe && <div className="char-vibe"><span className="char-vibe-mark">◇</span>{detail.vibe}</div>}
             </div>
           </div>
         </div>

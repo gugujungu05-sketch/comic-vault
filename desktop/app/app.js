@@ -44,6 +44,7 @@
     uniDetailSeq: 0,
     uniLang: localStorage.getItem('cv_unisearch_lang') || 'auto',
     uniGenre: '', uniGenres: [],
+    uniSelectedTags: [], // 标签筛选（多选，像爱奇艺/B站点标签筛同类）
     // 详细筛选：排序 / 格式 / 状态 / 地区 / 年份 / 评分
     uniFilters: {}, uniFilterOpts: null, uniShowFilters: false,
     uniSections: [],
@@ -67,6 +68,8 @@
     return { hue, primary: `hsl(${hue} 82% 64%)`, deep: `hsl(${hue} 78% 42%)`, glow: `hsl(${hue} 95% 60%)`, soft: `hsl(${hue} 70% 94%)` };
   }
   const MOTIFS = ['ghost-office','idol-stage','magical-girl','elf-magic','curse-energy','spy-family','apothecary','blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft','volleyball-court','titan-wall','film-sci','film-fantasy','film-poetry','film-wuxia','game-myth','game-openworld','game-moba','game-space','music-pop','music-rock','music-ballad','music-festival','classic-dream','classic-pilgrim','classic-war','classic-outlaw','classic-ghost','classic-satire'];
+  /* 常用标签筛选（对应后端 TAG_TO_GENRE 中文键），像爱奇艺/B站那样点选即筛选同类 */
+  const QUICK_FILTER_TAGS = ['热血','冒险','奇幻','恋爱','搞笑','剧情','科幻','悬疑','恐怖','日常','校园','运动','历史','超自然','偶像','穿越','战斗','魔法'];
   function motifClass(motif) { return motif && MOTIFS.indexOf(motif) >= 0 ? `motif-${motif}` : ''; }
   function charRoleTag(role) {
     if (!role) return '';
@@ -750,13 +753,15 @@
   async function uniDoSearch(q, page, append) {
     q = (q || '').trim();
     const f = state.uniFilters || {};
-    const anyFilter = !!(q || state.uniGenre || f.sort || f.status || f.country || f.format || f.year || f.minScore);
+    const tags = state.uniSelectedTags || [];
+    const anyFilter = !!(q || state.uniGenre || tags.length || f.sort || f.status || f.country || f.format || f.year || f.minScore);
     if (!anyFilter) return;
     busy(true);
     try {
       const r = await api('GET', '/api/unisearch/search', {
         query: {
           q, type: state.uniType, page, genre: state.uniGenre || undefined,
+          tags: tags.length ? tags.join(',') : undefined,
           sort: f.sort || undefined, status: f.status || undefined, country: f.country || undefined,
           format: f.format || undefined, year: f.year || undefined, minScore: f.minScore || undefined,
         }, noCache: true,
@@ -905,13 +910,23 @@
         ${state.uniGenres.map((g) => `<button class="uni-genre-chip ${state.uniGenre === g.key ? 'active' : ''}" data-action="uni-genre" data-genre="${esc(g.key)}">${esc(g.label)}</button>`).join('')}
       </div>`;
     }
+    // 标签筛选：像爱奇艺/B站那样点选同类，可多选叠加、再点取消
+    const utags = state.uniSelectedTags || [];
+    html += `<div class="uni-tag-filter">
+      <span class="muted sm">标签筛选</span>
+      <div class="uni-tag-chips">${QUICK_FILTER_TAGS.map((t) => {
+        const active = utags.some((x) => normTag(x) === normTag(t));
+        return `<button class="uni-tag-chip${active ? ' active' : ''}" data-action="uni-tag-filter" data-tag="${esc(t)}">${esc(t)}</button>`;
+      }).join('')}${utags.filter((x) => !QUICK_FILTER_TAGS.includes(x)).map((t) => `<button class="uni-tag-chip active custom" data-action="uni-tag-filter" data-tag="${esc(t)}">${esc(t)} ×</button>`).join('')}</div>
+      ${utags.length ? `<button class="uni-tag-clear" data-action="uni-tag-clear">清除标签（${utags.length}）</button>` : ''}
+    </div>`;
     // 详细筛选面板
     const uf = state.uniFilters || {};
     const uo = state.uniFilterOpts;
     const filterCount = Object.keys(uf).length;
     html += `<div class="uni-filter-bar">
       <button class="btn sm ${state.uniShowFilters || filterCount ? 'primary' : 'ghost'}" data-action="uni-toggle-filters">⚙ 详细筛选${filterCount ? ` · ${filterCount}` : ''}</button>
-      ${filterCount ? `<button class="btn sm ghost" data-action="uni-reset-filters">清除筛选</button>` : ''}
+      ${filterCount || utags.length ? `<button class="btn sm ghost" data-action="uni-reset-filters">清除筛选</button>` : ''}
     </div>`;
     if (state.uniShowFilters && uo) {
       const sel = (key, label, opts) => `<label class="uni-filter-row"><span>${label}</span><select data-action="uni-filter" data-key="${key}">
@@ -941,7 +956,8 @@
       }
     } else {
       const genreLabel = state.uniGenre ? ` · ${esc((state.uniGenres.find((g) => g.key === state.uniGenre) || {}).label || state.uniGenre)}` : '';
-      html += `<div class="uni-head"><b>搜索结果 · ${esc((tabs.find((t) => t[0] === state.uniType) || [,''])[1])}${genreLabel}</b><span class="muted">${state.uniTotal ? `共 ${state.uniTotal} 条 · 显示 ${state.uniResults.length} 条` : ''}</span></div>`;
+      const tagLabel = (state.uniSelectedTags || []).length ? ` · 标签：${esc(state.uniSelectedTags.join('、'))}` : '';
+      html += `<div class="uni-head"><b>搜索结果 · ${esc((tabs.find((t) => t[0] === state.uniType) || [,''])[1])}${genreLabel}${tagLabel}</b><span class="muted">${state.uniTotal ? `共 ${state.uniTotal} 条 · 显示 ${state.uniResults.length} 条` : ''}</span></div>`;
       const uniShown = state.uniResults.filter((it) => !isTagBlocked(flatTags(it.tagsOriginal || it.tags), getBlocked('__unisearch__')));
       if (uniShown.length) {
         html += `<div class="uni-grid">${uniShown.map(uniCardHtml).join('')}</div>`;
@@ -3105,7 +3121,7 @@
       if (a === 'nav' || el.classList.contains('nav-item')) { state.view = el.dataset.view; render(); }
       else if (a === 'uni-tab') {
         state.uniType = el.dataset.type; renderUniSearch();
-        if (state.uniSearched && (state.uniQ || state.uniGenre)) uniDoSearch(state.uniQ, 1, false);
+        if (state.uniSearched && (state.uniQ || state.uniGenre || (state.uniSelectedTags || []).length)) uniDoSearch(state.uniQ, 1, false);
         else { render(); await uniLoadTrending(state.uniType); renderUniSearch(); }
       }
       else if (a === 'uni-genre') {
@@ -3124,18 +3140,28 @@
       else if (a === 'uni-more') await uniDoSearch(state.uniQ, state.uniPage + 1, true);
       else if (a === 'uni-toggle-filters') { state.uniShowFilters = !state.uniShowFilters; renderUniSearch(); }
       else if (a === 'uni-reset-filters') {
-        state.uniFilters = {}; state.uniGenre = ''; state.uniDetail = null; state.uniSearched = false;
+        state.uniFilters = {}; state.uniGenre = ''; state.uniSelectedTags = []; state.uniDetail = null; state.uniSearched = false;
         render(); await uniLoadTrending(state.uniType); renderUniSearch();
       }
       else if (a === 'uni-detail') await uniOpenDetail(el.dataset.id);
-      else if (a === 'uni-tag') {
-        // 点标签（列表卡或详情内）→ 以该标签作关键词检索同类作品
-        e.stopPropagation();
+      else if (a === 'uni-tag' || a === 'uni-tag-filter') {
+        // 点标签（列表卡/详情内/顶部标签筛选区）→ 加入/移出标签筛选（可多选叠加）
+        if (a === 'uni-tag') e.stopPropagation();
         const tag = el.dataset.tag || '';
         if (!tag) return;
+        const tags = state.uniSelectedTags || [];
+        state.uniSelectedTags = tags.some((x) => normTag(x) === normTag(tag))
+          ? tags.filter((x) => normTag(x) !== normTag(tag))
+          : [...tags, tag];
         state.uniDetail = null;
         state.view = 'search';
-        await uniDoSearch(tag, 1, false);
+        renderUniSearch();
+        await uniDoSearch(state.uniQ, 1, false);
+      }
+      else if (a === 'uni-tag-clear') {
+        state.uniSelectedTags = [];
+        renderUniSearch();
+        await uniDoSearch(state.uniQ, 1, false);
       }
       else if (a === 'uni-tag-block') {
         // 屏蔽某个标签：全站检索维度，带该标签的作品从结果中过滤
@@ -3192,13 +3218,16 @@
                 ${ch.role ? `<span class="char-role-pill">${esc(charRoleTag(ch.role))}</span>` : ''}
                 ${traits.map((t, ti) => `<span class="char-trait" style="animation-delay:${260 + ti * 110}ms">${esc(t)}</span>`).join('')}
               </div>
-              ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted">原名：${esc(ch.nameOriginal)}</p>` : ''}
-              ${ch.alias ? `<p class="muted">别名：${esc(ch.alias)}</p>` : ''}
-              ${cv ? `<p>CV / 声优：<b class="char-cv">${esc(cv)}</b></p>` : ''}
+              ${ch.short && ch.short !== ch.name ? `<p class="sm-text"><span class="char-info-k">常用简称</span><b>${esc(ch.short)}</b></p>` : ''}
+              ${ch.aliasStd && ch.aliasStd !== ch.name ? `<p class="sm-text"><span class="char-info-k">圈内通用译名</span>${esc(ch.aliasStd)}</p>` : ''}
+              ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted sm-text"><span class="char-info-k">原名</span>${esc(ch.nameOriginal)}</p>` : ''}
+              ${ch.alias ? `<p class="muted sm-text"><span class="char-info-k">别名</span>${esc(ch.alias)}</p>` : ''}
+              ${(ch.birthday || ch.bloodType || ch.age) ? `<p class="sm-text char-facts-line">${ch.birthday ? `<span><span class="char-info-k">生日</span>${esc(ch.birthday)}</span>` : ''}${ch.bloodType ? `<span><span class="char-info-k">血型</span>${esc(ch.bloodType)}</span>` : ''}${ch.age ? `<span><span class="char-info-k">年龄</span>${esc(ch.age)}</span>` : ''}</p>` : ''}
+              ${ch.roleDetail ? `<p class="sm-text"><span class="char-info-k">身份定位</span>${esc(ch.roleDetail)}</p>` : ''}
+              ${cv ? `<p class="sm-text"><span class="char-info-k">声优 / CV</span><b class="char-cv">${esc(cv)}</b></p>` : ''}
             </div>
           </div>
           <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${esc(p)}</p>`).join('')}</div>
-            ${d0.vibe ? `<div class="char-vibe"><span class="char-vibe-mark">◇</span>${esc(d0.vibe)}</div>` : ''}
           </div>
         </div>`, true);
       }
