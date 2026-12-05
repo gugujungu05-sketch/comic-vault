@@ -150,6 +150,22 @@ class CopyManga extends ComicSource {
         },
         logout: () => { this.deleteData("token"); },
         registerWebsite: "https://www.copy4000.com/",
+        // 同步站点书架/收藏：官方 App 通道 /api/v3/users/favorites，headers 已自动带登录 Token。
+        shelf: async () => {
+            const d = await this.api("/api/v3/users/favorites?type=comic&offset=0&limit=100");
+            const list = ((d && d.results && d.results.list) || (d && d.list) || []);
+            return list.map((x) => {
+                const c = x.comic || x;
+                return {
+                    id: c.path_word || c.id || "",
+                    title: c.name || c.title || "",
+                    cover: c.cover || "",
+                    url: this.baseUrl.replace("api.", "www.") + "/comic/" + (c.path_word || c.id || ""),
+                    category: "comic",
+                    updatedAt: Date.now(),
+                };
+            }).filter((x) => x.title);
+        },
     };
 
     /* ------------------------------ 发现页 ------------------------------ */

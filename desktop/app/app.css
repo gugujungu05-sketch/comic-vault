@@ -711,3 +711,26 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 }
 .detail-source-local { cursor:default; opacity:.85; border-style:dashed; }
 .detail-source-local:hover { opacity:.85; }
+
+/* ---------- 图片放大灯箱 & 放大提示（检索详情） ---------- */
+.uni-zoomable { cursor: zoom-in; position: relative; }
+.uni-banner.uni-zoomable::after { content: '⤢ 点击放大'; position: absolute; right: 12px; bottom: 8px; font-size: 11px;
+  color: #fff; background: rgba(0,0,0,.45); padding: 3px 8px; border-radius: 6px; opacity: 0; transition: opacity .15s; }
+.uni-banner.uni-zoomable:hover::after { opacity: 1; }
+.uni-detail-cover.uni-zoomable:hover { filter: brightness(1.06); }
+.rel-cover-zoom { display: block; cursor: zoom-in; position: relative; }
+.rel-cover-zoom:hover::after { content: '⤢'; position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 22px; color: #fff; background: rgba(0,0,0,.38); border-radius: 8px; }
+.img-zoom-hint { position: absolute; right: 4px; top: 4px; z-index: 3; width: 22px; height: 22px; border-radius: 50%;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 13px; display: grid; place-items: center; cursor: zoom-in;
+  opacity: 0; transition: opacity .15s; }
+.char-card-ph:hover .img-zoom-hint { opacity: 1; }
+.lightbox-mask { position: fixed; inset: 0; background: rgba(4,6,12,.93); display: none; place-items: center; z-index: 300;
+  flex-direction: column; gap: 16px; padding: 40px 20px; }
+.lightbox-mask.show { display: flex; }
+.lightbox-img { max-width: min(94vw, 1400px); max-height: 84vh; object-fit: contain; border-radius: 8px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.lightbox-close { position: absolute; top: 20px; right: 24px; width: 42px; height: 42px; border-radius: 50%;
+  border: 0; background: rgba(255,255,255,.16); color: #fff; font-size: 26px; cursor: pointer; line-height: 1; }
+.lightbox-close:hover { background: rgba(255,255,255,.28); }
+.lightbox-cap { color: rgba(255,255,255,.75); font-size: 13px; text-align: center; }

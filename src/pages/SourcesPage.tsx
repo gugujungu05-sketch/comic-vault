@@ -6,11 +6,11 @@ import { ReaderView } from '../components/ReaderView';
 import CoverImage from '../components/CoverImage';
 import { useErrorToast, useToast } from '../components/Toasts';
 import { useSession } from '../lib/session';
-import { online as onlineApi, sources as sourcesApi, mediaUrl } from '../lib/api';
+import { online as onlineApi, sources as sourcesApi, mediaUrl, subscriptions as subsApi, type Subscription } from '../lib/api';
 import { importTaskStore } from '../lib/importTask';
 import { runImportCycle } from '../lib/importRunner';
 import { onlineShelfLocal } from '../lib/onlineShelfLocal';
-import { blockedTags, LOTTERY_SCOPE, allScope, normalizeTag } from '../lib/blockedTags';
+import { blockedTags, LOTTERY_SCOPE, allScope, normalizeTag, genreTags } from '../lib/blockedTags';
 import type {
   OnlineShelfItem,
   SourceChapterItem,
@@ -67,14 +67,16 @@ export default function SourcesPage() {
   const [categories, setCategories] = useState<{ name: string; options: { name: string; param: string }[] }[]>([]);
   const [activeCategory, setActiveCategory] = useState<{ part: string; name: string; param: string } | null>(null);
   const [detail, setDetail] = useState<(SourceComicDetail & { checked: Set<number>; sourceId?: string; sourceName?: string }) | null>(null);
+  /** 详情页标签多选：单击切换选中，可批量「搜同类 / 屏蔽」 */
+  const [detailTagSelected, setDetailTagSelected] = useState<string[]>([]);
   const [importing, setImporting] = useState<{ done: number; total: number; failed: number } | null>(null);
   const [importProgressLabel, setImportProgressLabel] = useState('');
   /** 当前详情页最新发起的导入任务 id：旧任务的残留轮询不得覆盖新任务的标签 */
   const activeImportTaskRef = useRef('');
   const [importedComicId, setImportedComicId] = useState('');
   const [shelf, setShelf] = useState<OnlineShelfItem[]>([]);
-  /** 书架视图：收藏（主动加入） / 历史（在线阅读自动记录），彻底分开显示 */
-  const [shelfView, setShelfView] = useState<'favorite' | 'history'>('favorite');
+  /** 书架视图：收藏（主动加入） / 历史（在线阅读自动记录） / 站点同步（源账号书架），彻底分开显示 */
+  const [shelfView, setShelfView] = useState<'favorite' | 'history' | 'remote'>('favorite');
   const [bookmarked, setBookmarked] = useState(false);
   const [novelImporting, setNovelImporting] = useState(false);
   const [showManage, setShowManage] = useState(false);
@@ -83,6 +85,12 @@ export default function SourcesPage() {
   const [accountInfo, setAccountInfo] = useState<{ website: string; canPasswordLogin: boolean; loggedIn: boolean; cookieCount: number; credentialCount: number }>({ website: '', canPasswordLogin: false, loggedIn: false, cookieCount: 0, credentialCount: 0 });
   const [accountUser, setAccountUser] = useState('');
   const [accountPwd, setAccountPwd] = useState('');
+  // 站点账号书架同步：结果按源隔离存本地（remote_ 前缀），带同步时间，可刷新
+  const [syncing, setSyncing] = useState(false);
+  const [syncResult, setSyncResult] = useState<{ ok: boolean; msg: string; count: number; at: number } | null>(null);
+  // 更新/上新检测：订阅在线书源作品，服务端定时重抓详情，发现新话提示
+  const [subs, setSubs] = useState<Subscription[]>([]);
+  const [subsModal, setSubsModal] = useState(false);
   // 各源登录态：顶栏「站点账号」按钮显示当前源是否已登录（不依赖弹窗打开）
   const [loginStatus, setLoginStatus] = useState<Record<string, { loggedIn: boolean; cookieCount: number; credentialCount: number }>>({});
   const activeLogin = activeId ? loginStatus[activeId] : undefined;
@@ -129,13 +137,15 @@ export default function SourcesPage() {
     }).catch(() => { /* 刷新失败保持占位 */ });
   };
 
-  // 收藏 / 阅读历史分开：收藏=主动加入(favorite!==false)；历史=有阅读进度(progress)
-  const favShelf = useMemo(() => shelf.filter((x) => x.favorite !== false), [shelf]);
+  // 收藏 / 阅读历史 / 站点同步 三视图分开：站点同步项 id 以 remote_ 开头，单独展示
+  const isRemote = (x: OnlineShelfItem) => (x.id || '').startsWith('remote_');
+  const favShelf = useMemo(() => shelf.filter((x) => x.favorite !== false && !isRemote(x)), [shelf]);
   const historyShelf = useMemo(
-    () => shelf.filter((x) => !!x.progress).sort((a, b) => (b.progress!.updatedAt || 0) - (a.progress!.updatedAt || 0)),
+    () => shelf.filter((x) => !!x.progress && !isRemote(x)).sort((a, b) => (b.progress!.updatedAt || 0) - (a.progress!.updatedAt || 0)),
     [shelf],
   );
-  const shownShelf = shelfView === 'favorite' ? favShelf : historyShelf;
+  const remoteShelf = useMemo(() => shelf.filter(isRemote), [shelf]);
+  const shownShelf = shelfView === 'favorite' ? favShelf : shelfView === 'history' ? historyShelf : remoteShelf;
 
   async function load() {
     try {
@@ -350,6 +360,8 @@ export default function SourcesPage() {
       // 未登录时云端 401，仍显示本地兜底书架
       setShelf(mergedShelf([]));
     }
+    // 订阅列表（更新/上新检测）只在登录本站账号时有数据，失败静默
+    try { const r = await subsApi.list(); setSubs(r.subscriptions || []); } catch { setSubs([]); }
   }
 
   async function loadDiscover(sid: string, tab = 0, page = 1) {
@@ -483,6 +495,7 @@ export default function SourcesPage() {
     const sid = item.sourceId || activeId;
     if (!sid) return;
     setSearching(true);
+    setDetailTagSelected([]);
     try {
       const r = await sourcesApi.comic(sid, item.link);
       // 部分源（如我爱漫画网）详情页只给占位封面，但列表卡片里有真实封面；用列表封面兜底
@@ -509,6 +522,7 @@ export default function SourcesPage() {
 
   async function openShelfItem(item: OnlineShelfItem) {
     const sourceId = `js:${item.sourceKey}`;
+    setDetailTagSelected([]);
     try {
       const r = await sourcesApi.comic(sourceId, item.bookId);
       setDetail({
@@ -699,49 +713,107 @@ export default function SourcesPage() {
     pushLayer(2); // 阅读器纳入历史，返回键退回详情/列表
   }
 
-  /** 详情页标签：后端 loadInfo 返回的字符串数组或分组对象，全部摊平，一个不漏 */
-  const detailTagList: string[] = (() => {
-    const raw = detail?.tags as unknown;
-    if (Array.isArray(raw)) return raw.map(String);
-    if (raw && typeof raw === 'object') return Object.values(raw).flat().map(String);
-    return [];
-  })();
+  /** 详情页标签：摊平后只保留题材标签，剔除作者/更新时间/状态/书名等元数据（一个不漏地留题材） */
+  const detailTagList: string[] = genreTags(
+    detail?.tags as unknown,
+    [detail?.title, detail?.author].filter(Boolean) as string[],
+  );
 
-  /** 详情页点标签：在该书所属源内搜同类（不依赖当前选中源，聚合详情也能正确定位） */
-  function searchTagInDetail(tag: string) {
+  /** 详情页标签单击：切换选中态（支持多选） */
+  function toggleDetailTag(tag: string) {
+    setDetailTagSelected((prev) =>
+      prev.some((x) => normalizeTag(x) === normalizeTag(tag))
+        ? prev.filter((x) => normalizeTag(x) !== normalizeTag(tag))
+        : [...prev, tag],
+    );
+  }
+
+  /** 详情页「搜同类」：按选中的标签（可多选）在该书所属源内搜索；未选中则提示 */
+  function searchTagInDetail() {
+    const tags = detailTagSelected.length ? detailTagSelected : (detailTagList.length ? [detailTagList[0]] : []);
+    if (!tags.length) { toast('这本书没有可搜索的题材标签'); return; }
     const src = list.find((s) => s.id === detailSourceId);
-    setKw(tag);
     if (src) {
       setDetail(null);
-      searchTagNowIn([src], tag);
+      setDetailTagSelected([]);
+      searchTagsNowIn([src], tags);
     } else {
-      searchByTag(tag);
+      // 聚合详情找不到具体源：退回每个源都搜（searchByTag 只搜一个标签，这里逐标签合并）
+      setDetail(null);
+      setDetailTagSelected([]);
+      searchTagsNowIn(tabSources, tags);
     }
   }
-  async function searchTagNowIn(targets: SourceInfo[], tag: string) {
+
+  /** 按一组标签搜同类：①当前已加载列表里按真实 tags 本地筛（最快最准，立即可用）
+   *  ②服务端「书名→标签」索引反查 ③源站搜索兜底。全程站内、不跳外链。 */
+  async function searchTagsNowIn(targets: SourceInfo[], tags: string[]) {
+    if (!targets.length || !tags.length) return;
     setSearching(true);
     try {
-      const rs = await Promise.all(targets.map((s) =>
-        sourcesApi.search(s.id, tag, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
-      ));
       const seen = new Set<string>();
       const merged: SourceSearchItem[] = [];
-      for (let i = 0; i < rs.length; i++) {
-        for (const it of rs[i].items || []) {
+      const addItems = (items: SourceSearchItem[], s: SourceInfo) => {
+        for (const it of items || []) {
           const key = `${it.title.trim()}|${it.author || ''}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
+          merged.push({ ...it, sourceId: s.id, sourceName: s.name });
         }
+      };
+      const tagKeys = tags.map(normalizeTag).filter(Boolean);
+      // ① 当前列表里按真实 tags 过滤（发现/搜索结果自带 tags，最可靠）
+      const hit = (itemTags?: string[]) => {
+        if (!itemTags?.length) return false;
+        const set = new Set(itemTags.map(normalizeTag));
+        return tagKeys.some((k) => set.has(k));
+      };
+      for (const it of results) {
+        const s = targets.find((x) => x.id === (it.sourceId || activeId));
+        if (hit(it.tags)) addItems([it], s || targets[0]);
+      }
+      // ② 服务端标签索引反查（覆盖当前页之外的书）
+      await Promise.all(targets.map(async (s) => {
+        try {
+          const r = await sourcesApi.byTags(s.id, tags, blockedTags.get(s.id));
+          addItems(r.items || [], s);
+        } catch { /* 该源无索引，忽略 */ }
+      }));
+      // ③ 结果太少时补源站搜索兜底
+      if (merged.length < 6) {
+        await Promise.all(targets.flatMap((s) => tags.map(async (tag) => {
+          try {
+            const r = await sourcesApi.search(s.id, tag, 1, blockedTags.get(s.id));
+            addItems(r.items || [], s);
+          } catch { /* 忽略单源失败 */ }
+        })));
       }
       setResults(merged);
       setSearchMode('fuzzy');
       setSearched(true);
-      if (!merged.length) toast(`「${tag}」没有找到同类作品`);
+      toast(merged.length ? `找到 ${merged.length} 部含「${tags.join('、')}」的同类作品` : `「${tags.join('、')}」暂时没有找到同类作品`);
     } catch (err) { errorToast(err, '按标签搜索失败'); }
     finally { setSearching(false); }
   }
-  /** 详情页点 ⊘：加入该书所属源的屏蔽清单 */
+
+  /** 详情页「屏蔽所选」：把选中标签批量加入屏蔽清单，关闭详情并刷新当前列表（让命中书立即消失） */
+  function blockTagsInDetail() {
+    const tags = detailTagSelected.length ? detailTagSelected : (detailTagList.length ? [detailTagList[0]] : []);
+    if (!tags.length) { toast('这本书没有可屏蔽的题材标签'); return; }
+    const scope = detailSourceId && detailSourceId !== ALL_SOURCES ? detailSourceId : (isAll ? allScope(tab) : activeId);
+    if (!scope) return;
+    const prev = blockedTags.get(scope);
+    const add = tags.filter((t) => !prev.some((x) => normalizeTag(x) === normalizeTag(t)));
+    if (!add.length) { toast('所选标签都已在屏蔽列表'); return; }
+    blockedTags.set(scope, [...prev, ...add]);
+    setBlockRev((v) => v + 1);
+    setDetail(null);
+    setDetailTagSelected([]);
+    toast(`已屏蔽 ${add.length} 个标签：${add.join('、')}`);
+    // shownResults 会用 viewBlocked 即时过滤，带这些标签的书立即从当前列表消失（无需重新请求网络）
+  }
+
+  /** 详情页单个 ⊘ 快捷屏蔽：把该标签加入屏蔽，关闭详情，命中书立即从列表消失 */
   function blockTagInDetail(tag: string, e: React.MouseEvent) {
     e.stopPropagation();
     const scope = detailSourceId && detailSourceId !== ALL_SOURCES ? detailSourceId : (isAll ? allScope(tab) : activeId);
@@ -750,6 +822,8 @@ export default function SourcesPage() {
     if (prev.some((x) => normalizeTag(x) === normalizeTag(tag))) { toast(`「${tag}」已在屏蔽列表`); return; }
     blockedTags.set(scope, [...prev, tag]);
     setBlockRev((v) => v + 1);
+    setDetailTagSelected((sel) => sel.filter((x) => normalizeTag(x) !== normalizeTag(tag)));
+    setDetail(null);
     toast(`已屏蔽标签「${tag}」`);
   }
 
@@ -793,6 +867,12 @@ export default function SourcesPage() {
         <section className="panel" style={{ marginBottom: 16 }}>
           <div className="row" style={{ gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>我的在线书架</h2>
+            {subs.length > 0 && (
+              <button className="btn sm ghost" onClick={() => setSubsModal(true)} title="查看追更订阅与上新提示">
+                <Icon name="clock" size={13} /> 追更 {subs.length}
+                {subs.some((x) => (x.newCount || 0) > 0) && <span className="sub-badge">{subs.reduce((n, x) => n + (x.newCount || 0), 0)}</span>}
+              </button>
+            )}
             <div className="row" style={{ gap: 6 }}>
               <button className={`chip ${shelfView === 'favorite' ? 'active' : ''}`} onClick={() => setShelfView('favorite')}>
                 <Icon name="star" size={12} /> 我的收藏 <span className="chip-count">{favShelf.length}</span>
@@ -800,9 +880,14 @@ export default function SourcesPage() {
               <button className={`chip ${shelfView === 'history' ? 'active' : ''}`} onClick={() => setShelfView('history')}>
                 <Icon name="clock" size={12} /> 阅读历史 <span className="chip-count">{historyShelf.length}</span>
               </button>
+              {remoteShelf.length > 0 && (
+                <button className={`chip ${shelfView === 'remote' ? 'active' : ''}`} onClick={() => setShelfView('remote')}>
+                  <Icon name="globe" size={12} /> 站点同步 <span className="chip-count">{remoteShelf.length}</span>
+                </button>
+              )}
             </div>
             <span className="muted" style={{ marginLeft: 'auto', fontSize: 12 }}>
-              {shelfView === 'favorite' ? '主动收藏，长期保留' : '读过自动记录，进度随时续读'}
+              {shelfView === 'favorite' ? '主动收藏，长期保留' : shelfView === 'history' ? '读过自动记录，进度随时续读' : '来自源站账号书架，在该源下单独显示'}
             </span>
           </div>
           {shownShelf.length ? (
@@ -812,7 +897,7 @@ export default function SourcesPage() {
                   <div className="cover">
                     <CoverImage src={it.coverProxy} title={it.title} onError={() => refreshShelfCover(it)} />
                     <span className="wide-tag" style={{ position: 'absolute', top: 6, left: 6 }}>
-                      {it.kind === 'novel' ? '小说' : '漫画'}
+                      {isRemote(it) ? '站点同步' : (it.kind === 'novel' ? '小说' : '漫画')}
                     </span>
                   </div>
                   <div className="card-body">
@@ -1072,18 +1157,35 @@ export default function SourcesPage() {
                   {!!detailTagList.length && (
                     <div className="detail-tags">
                       <div className="detail-tags-head">
-                        本作品在原网站的标签（{detailTagList.length}）· 点击搜同类 / ⊘ 屏蔽
+                        本作品在原网站的标签（{detailTagList.length}）· 点选标签可多选，再搜同类或屏蔽
+                      </div>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                        <button className="btn sm ghost" onClick={() => setDetailTagSelected([...detailTagList])}>全选</button>
+                        <button className="btn sm ghost" onClick={() => setDetailTagSelected([])} disabled={!detailTagSelected.length}>取消选择</button>
+                        <span className="muted" style={{ fontSize: 12 }}>已选 {detailTagSelected.length} 个</span>
                       </div>
                       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                        {detailTagList.map((t, ti) => (
-                          <span key={ti} className="detail-tag"
-                            title={`点击按「${t}」搜同类`}
-                            onClick={() => searchTagInDetail(t)}>
-                            {t}
-                            <button className="detail-tag-block" title="屏蔽此标签"
-                              onClick={(e) => blockTagInDetail(t, e)}>⊘</button>
-                          </span>
-                        ))}
+                        {detailTagList.map((t, ti) => {
+                          const on = detailTagSelected.some((x) => normalizeTag(x) === normalizeTag(t));
+                          const blocked = blockedTags.get(detailSourceId && detailSourceId !== ALL_SOURCES ? detailSourceId : (isAll ? allScope(tab) : activeId)).some((x) => normalizeTag(x) === normalizeTag(t));
+                          return (
+                            <span key={ti} className={`detail-tag ${on ? 'selected' : ''} ${blocked ? 'is-blocked' : ''}`}
+                              title={on ? '点击取消选择' : '点击选中（可多选）'}
+                              onClick={() => toggleDetailTag(t)}>
+                              <span className="detail-tag-check">{on ? '✓' : ''}</span>{t}
+                              <button className="detail-tag-block" title={blocked ? '已屏蔽，点击无变化' : '屏蔽此标签'}
+                                onClick={(e) => blockTagInDetail(t, e)}>⊘</button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                      <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                        <button className="btn sm primary" onClick={searchTagInDetail}>
+                          <Icon name="search" size={14} /> 搜同类{detailTagSelected.length ? `（${detailTagSelected.length}）` : ''}
+                        </button>
+                        <button className="btn sm" onClick={blockTagsInDetail} disabled={!detailTagSelected.length}>
+                          🚫 屏蔽所选{detailTagSelected.length ? `（${detailTagSelected.length}）` : ''}
+                        </button>
                       </div>
                     </div>
                   )}
@@ -1092,6 +1194,29 @@ export default function SourcesPage() {
                     <button className={`btn sm ${bookmarked ? 'primary' : ''}`} onClick={() => bookmark(detail)}>
                       <Icon name="star" size={14} /> {bookmarked ? '已在书架' : '收藏到书架'}
                     </button>
+                    {detail.url && detailSourceId && !detailSourceId.startsWith('__') && (() => {
+                      const sub = subs.find((x) => x.url === detail.url && x.sourceId === detailSourceId);
+                      return (
+                        <button className={`btn sm ${sub ? 'primary' : ''}`} title="订阅后服务端定时检测上新，发现新话自动提示" onClick={async () => {
+                          if (sub) {
+                            try { await subsApi.remove(sub.id); setSubs((v) => v.filter((x) => x.id !== sub.id)); toast('已取消追更'); }
+                            catch (err) { errorToast(err, '取消失败'); }
+                          } else {
+                            try {
+                              const r = await subsApi.add({ sourceId: detailSourceId, url: detail.url, title: detail.title, cover: detail.cover });
+                              setSubs((v) => [r.subscription, ...v]);
+                              toast(`已订阅追更${r.subscription.enabled ? '，每 ' + r.subscription.intervalMin + ' 分钟检测上新' : ''}`);
+                            } catch (err) {
+                              const m = (err as Error)?.message || '';
+                              if (/未登录|401|请先登录/.test(m)) toast('请先登录本站账号后再订阅追更', 'err');
+                              else errorToast(err, '订阅失败');
+                            }
+                          }
+                        }}>
+                          <Icon name="clock" size={14} /> {sub ? (sub.newCount ? `追更中 · ${sub.newCount} 话更新` : '追更中') : '追更上新'}
+                        </button>
+                      );
+                    })()}
                     {detail.chapters && detail.kind !== 'novel' && (list.find((s) => s.id === detailSourceId)?.mediaType || 'comic') !== 'novel' && (
                       <>
                         <button className="btn sm" onClick={() => setDetail((d) => (d ? { ...d, checked: new Set(d.chapters!.map((_, i) => i)) } : d))}>全选</button>
@@ -1399,8 +1524,41 @@ export default function SourcesPage() {
                 : '不登录也能正常浏览、搜索、看免费内容，无需任何账号。'}
             </div>
             <div className="muted" style={{ fontSize: 11, marginTop: 8, lineHeight: 1.7, opacity: 0.85 }}>
-              说明：源站登录只影响<b>该站会员/受限章节</b>的可见性，<b>不会</b>把源站账号里的收藏/书架同步到本 App（本 App 的书架存在你的本站账号或本地）。所以登录后看到的列表和免费时一样是正常的。
+              说明：源站登录后，下方「同步站点书架」可把该站账号里的<b>收藏/书架/阅读记录</b>拉到本 App，在该源下单独显示并及时更新。未登录也能正常浏览免费内容；部分站点未开放书架接口时会有对应提示。
             </div>
+            {/* 站点书架同步：登录后在下方一键同步，结果按源隔离显示 */}
+            {activeId && (
+              <div className="panel" style={{ padding: 10, marginTop: 10, background: 'var(--surface-2, rgba(127,127,127,.06))' }}>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button className="btn sm primary" disabled={syncing || !accountInfo.loggedIn} onClick={async () => {
+                    setSyncing(true);
+                    try {
+                      const r = await sourcesApi.syncShelf(activeId);
+                      if (!r.ok) {
+                        if (r.needLogin) throw new Error('请先登录该站点账号');
+                        throw new Error(r.error || '同步失败');
+                      }
+                      const items = r.items || [];
+                      // sourceKey 存去掉 js: 前缀的源 id，与 openShelfItem 的 `js:${sourceKey}` 拼接保持一致
+                      onlineShelfLocal.syncShelf(activeId.replace(/^js:/, ''), r.source || active?.name || '', items, r.syncedAt || Date.now());
+                      setSyncResult({ ok: true, msg: `已同步 ${items.length} 本`, count: items.length, at: r.syncedAt || Date.now() });
+                      toast(`已同步 ${items.length} 本书到「${active?.name || '该源'}」书架`);
+                    } catch (err) {
+                      const m = (err as Error)?.message || '同步失败';
+                      setSyncResult({ ok: false, msg: m, count: 0, at: Date.now() });
+                      errorToast(err, '同步书架失败');
+                    } finally { setSyncing(false); }
+                  }}>
+                    <Icon name="globe" size={14} /> {syncing ? '同步中…' : '同步站点书架'}
+                  </button>
+                  {(() => { const s = onlineShelfLocal.syncedShelf(activeId); return s.syncedAt ? <span className="muted" style={{ fontSize: 11 }}>上次同步 {new Date(s.syncedAt).toLocaleString()} · {s.items.length} 本</span> : null; })()}
+                </div>
+                {syncResult && <div className="muted" style={{ fontSize: 11, marginTop: 6, color: syncResult.ok ? 'var(--accent, #4caf50)' : '#e5484d' }}>{syncResult.ok ? '✓ ' : ''}{syncResult.msg}</div>}
+                <div className="muted" style={{ fontSize: 10, marginTop: 6, opacity: .8 }}>
+                  同步结果只在本源书架区显示，与本站本地收藏分开。需该站点已登录且开放书架接口（拷贝漫画 / 漫蛙等）。
+                </div>
+              </div>
+            )}
             {accountInfo.loggedIn && (
               <button className="btn sm danger" style={{ marginTop: 10 }} onClick={async () => {
                 if (!activeId) return;
@@ -1408,8 +1566,10 @@ export default function SourcesPage() {
                   await sourcesApi.logoutSource(activeId);
                   setAccountInfo((x) => ({ ...x, loggedIn: false, cookieCount: 0, credentialCount: 0 }));
                   setAccountCookie('');
+                  onlineShelfLocal.clearSyncedShelf(activeId);
+                  setSyncResult(null);
                   refreshLoginStatus();
-                  toast('已清除该源登录态');
+                  toast('已清除该源登录态与同步书架');
                 } catch (err) { errorToast(err, '清除失败'); }
               }}>一键清除登录态</button>
             )}
@@ -1488,6 +1648,49 @@ export default function SourcesPage() {
               }}>保存 Cookie</button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {/* 追更 / 更新上新检测：订阅列表 + 立即检查 + 开关 + 删除 */}
+      {subsModal && (
+        <Modal title="追更 · 上新检测" onClose={() => setSubsModal(false)} width={560}>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 12, lineHeight: 1.7 }}>
+            服务端按设定间隔重抓作品详情，比对章节发现新话后显示提示；开启「自动下载」会把新话自动导入书库。
+          </div>
+          {subs.length === 0 ? (
+            <div className="empty"><p>还没有追更订阅。在在线书源的作品详情页点「追更上新」即可订阅。</p></div>
+          ) : (
+            <div className="sub-list">
+              {subs.map((s) => (
+                <div key={s.id} className="sub-item">
+                  <div className="sub-item-main">
+                    <b>{s.title}</b>
+                    <span className="muted" style={{ fontSize: 11 }}>{s.sourceName} · {s.chapterCount} 话 · 每 {s.intervalMin} 分钟</span>
+                    {(s.newCount || 0) > 0 && <span className="sub-new">↑ {s.newCount} 话更新</span>}
+                    {s.lastError && <span className="sub-err" title={s.lastError}>检测失败</span>}
+                    <span className="muted" style={{ fontSize: 11 }}>{s.lastCheckAt ? `上次检测 ${new Date(s.lastCheckAt).toLocaleString()}` : '尚未检测'}</span>
+                  </div>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <button className="btn sm ghost" disabled={s.checking} onClick={async () => {
+                      try {
+                        const r = await subsApi.check(s.id);
+                        setSubs((v) => v.map((x) => x.id === s.id ? r.subscription : x));
+                        toast(r.fresh ? `发现 ${r.fresh} 话更新${r.imported ? `，已导入 ${r.imported} 话` : ''}` : '暂无新章节');
+                      } catch (err) { errorToast(err, '检测失败'); }
+                    }}>{s.checking ? '检测中…' : '立即检测'}</button>
+                    <button className="btn sm ghost" onClick={async () => {
+                      try { await subsApi.update(s.id, { enabled: !s.enabled }); setSubs((v) => v.map((x) => x.id === s.id ? { ...x, enabled: !s.enabled } : x)); }
+                      catch (err) { errorToast(err, '操作失败'); }
+                    }}>{s.enabled ? '暂停' : '启用'}</button>
+                    <button className="btn sm danger" onClick={async () => {
+                      try { await subsApi.remove(s.id); setSubs((v) => v.filter((x) => x.id !== s.id)); toast('已删除订阅'); }
+                      catch (err) { errorToast(err, '删除失败'); }
+                    }}>删除</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </Modal>
       )}
 

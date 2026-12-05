@@ -41,7 +41,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v2';
+const PROMPT_VERSION = 'v3-artstyle';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -327,7 +327,18 @@ async function callOpenAICompatible(conf, buf) {
 
 /** Venera 式解耦第 1 步：视觉模型只识别文字框和原文（不翻译）。
     关键优化：thinking:disabled + detail:low + 图片缩小到 760px → 实测 13s、定位准。 */
-const DETECT_PROMPT = `识别图中所有文字框，输出JSON：{"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false}]}。box坐标0-1000归一化，坐标必须对应文字在图中的真实位置，一只框框住一处文字。竖排文字vertical=true。只输出JSON，不要解释。`;
+const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有文字（含对白气泡、旁白、拟声/音效艺术字），逐处框选并描述原文字体样式，输出JSON：
+{"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false,"color":"#ffffff","stroke":"#000000","bold":true,"italic":false,"glow":false,"effect":"none"}]}
+字段规范（务必严格遵守）：
+- box：0-1000归一化坐标，紧贴文字真实位置；一处文字一只框；拟声艺术字要把变形/特效笔画一起框进去。
+- text：该框内的原文（日文/韩文/英文等），逐字抄录，不要翻译。
+- vertical：竖排文字为true。
+- color：文字主体颜色的十六进制（如 #ffffff）；取不准时给最接近的。
+- stroke：文字描边/轮廓颜色十六进制；无描边给空字符串。
+- bold：粗体为true；italic：倾斜为true。
+- glow：文字带发光/阴影特效为true。
+- effect：特效字类型——"none"/"sound"(拟声词)/"explosion"(爆炸式放射)/"speed"(速度线)/"outline"(重描边)。
+只输出JSON，不要任何解释。`;
 
 async function detectRegions(conf, buf) {
   // 关键：缩小 + 压 JPEG，避免把 1.7MB 无损 PNG 丢给模型
@@ -492,7 +503,18 @@ function parseRegions(raw, width, height) {
       color = `#${h.toLowerCase()}`;
     }
     const bold = !!(it.bold || it.isBold);
-    out.push({ x1: px1, y1: py1, x2: px2, y2: py2, translation, vertical, color, bold });
+    const italic = !!(it.italic || it.isItalic);
+    const glow = !!(it.glow || it.shadow);
+    const effect = ['none', 'sound', 'explosion', 'speed', 'outline'].includes(String(it.effect || '')) ? String(it.effect) : 'none';
+    // 描边颜色：合法 hex 才接受
+    let stroke = '';
+    const rawStroke = it.stroke ?? it.strokeColor ?? it.outline;
+    if (typeof rawStroke === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawStroke.trim())) {
+      let h = rawStroke.trim().slice(1);
+      if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+      stroke = `#${h.toLowerCase()}`;
+    }
+    out.push({ x1: px1, y1: py1, x2: px2, y2: py2, translation, vertical, color, bold, italic, glow, effect, stroke });
   }
   return out;
 }
@@ -501,8 +523,21 @@ function parseRegions(raw, width, height) {
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/** 内容感知填充：用文字框四边外的像素做双线性插值，抹掉原文。对漫画气泡（多为纯色）效果尤其好。 */
-function inpaintRegions(ctx, width, height, regions, pad = 2) {
+/** 稳健的中位色：从边缘采样点里取中位数，抗描边/噪点干扰，避免取到脏像素。 */
+function medianColor(samples) {
+  const out = [];
+  for (let k = 0; k < 3; k++) {
+    const vals = samples.map((s) => s[k]).sort((a, b) => a - b);
+    out.push(vals[Math.floor(vals.length / 2)] || 0);
+  }
+  return out;
+}
+
+/** 内容感知修补：判断文字框所在背景是否为「纯色气泡」。
+    - 纯色/近纯色（绝大多数漫画对白气泡）：用边缘中位色 + 轻微双线性过渡填充，干净无痕。
+    - 有纹理的背景（网点/渐变/风景）：用「镜像复制紧邻纹理条带」而非大范围插值，避免抹成一坨糊。
+    两种都在边缘做 1px 羽化，防止硬边。 */
+function inpaintRegions(ctx, width, height, regions, pad = 3) {
   const img = ctx.getImageData(0, 0, width, height);
   const d = img.data;
   const at = (x, y) => {
@@ -514,27 +549,57 @@ function inpaintRegions(ctx, width, height, regions, pad = 2) {
     const i = (y * width + x) * 4;
     d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2];
   };
+  // 采样文字框外围一圈像素，估计背景色并判断纹理强度
+  function edgeSamples(x1, y1, x2, y2) {
+    const s = [];
+    const stepX = Math.max(1, Math.floor((x2 - x1) / 6));
+    const stepY = Math.max(1, Math.floor((y2 - y1) / 6));
+    for (let x = x1; x <= x2; x += stepX) { s.push(at(x, Math.max(0, y1 - pad))); s.push(at(x, Math.min(height - 1, y2 + pad))); }
+    for (let y = y1; y <= y2; y += stepY) { s.push(at(Math.max(0, x1 - pad), y)); s.push(at(Math.min(width - 1, x2 + pad), y)); }
+    return s;
+  }
+  function isTextured(samples) {
+    // 边缘采样点的色彩方差：气泡纯色方差很小；网点/渐变/风景方差大
+    if (samples.length < 2) return false;
+    const mean = [0, 1, 2].map((k) => samples.reduce((a, s) => a + s[k], 0) / samples.length);
+    let varSum = 0;
+    for (const s of samples) for (let k = 0; k < 3; k++) varSum += (s[k] - mean[k]) ** 2;
+    const variance = varSum / (samples.length * 3);
+    return variance > 900; // 标准差 ~30 以上视为有纹理
+  }
   for (const r of regions) {
     const x1 = clamp(Math.floor(r.x1), 0, width - 1);
     const y1 = clamp(Math.floor(r.y1), 0, height - 1);
     const x2 = clamp(Math.ceil(r.x2), 0, width - 1);
     const y2 = clamp(Math.ceil(r.y2), 0, height - 1);
     const W = Math.max(1, x2 - x1), H = Math.max(1, y2 - y1);
-    // 轻微外扩，连文字描边一起擦掉
     const ox1 = Math.max(0, x1 - pad), oy1 = Math.max(0, y1 - pad);
     const ox2 = Math.min(width - 1, x2 + pad), oy2 = Math.min(height - 1, y2 + pad);
+    const samples = edgeSamples(x1, y1, x2, y2);
+    const base = medianColor(samples);
+    const textured = isTextured(samples);
     for (let y = oy1; y <= oy2; y++) {
       for (let x = ox1; x <= ox2; x++) {
-        const tx = clamp((x - x1) / W, 0, 1);
-        const ty = clamp((y - y1) / H, 0, 1);
-        const top = at(x, y1 - pad), bottom = at(x, y2 + pad);
-        const left = at(x1 - pad, y), right = at(x2 + pad, y);
-        const v = [0, 1, 2].map((k) => {
-          const vert = top[k] * (1 - ty) + bottom[k] * ty;
-          const horiz = left[k] * (1 - tx) + right[k] * tx;
-          return (vert + horiz) / 2;
-        });
-        set(x, y, v);
+        let c;
+        if (textured) {
+          // 纹理背景：镜像复制框外等距的纹理条带（保留网点/渐变走向，不糊）
+          const srcX = x < (x1 + x2) / 2 ? Math.min(width - 1, x2 + pad + (x2 - x)) : Math.max(0, x1 - pad - (x - x1));
+          const srcY = y < (y1 + y2) / 2 ? Math.min(height - 1, y2 + pad + (y2 - y)) : Math.max(0, y1 - pad - (y - y1));
+          c = at(srcX, srcY);
+        } else {
+          // 纯色气泡：边缘中位色 + 轻微双线性过渡
+          const tx = clamp((x - x1) / W, 0, 1);
+          const ty = clamp((y - y1) / H, 0, 1);
+          const top = at(x, y1 - pad), bottom = at(x, y2 + pad);
+          const left = at(x1 - pad, y), right = at(x2 + pad, y);
+          c = [0, 1, 2].map((k) => {
+            const vert = top[k] * (1 - ty) + bottom[k] * ty;
+            const horiz = left[k] * (1 - tx) + right[k] * tx;
+            // 70% 取中位底色（保证干净），30% 取插值（保留自然过渡）
+            return base[k] * 0.7 + ((vert + horiz) / 2) * 0.3;
+          });
+        }
+        set(x, y, c);
       }
     }
   }
@@ -550,17 +615,31 @@ function isLightColor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55;
 }
 
-/** 在修补后的画面上把译文渲染回原位置。字号贴合原文框，颜色默认跟随原文。 */
+/** 在修补后的画面上把译文渲染回原位置。字号贴合原文框，颜色/描边/发光/倾斜跟随原文艺术字特效。 */
 function renderRegions(ctx, regions, conf) {
   ctx.save();
   ctx.textBaseline = 'top';
   for (const r of regions) {
-    // 跟随原文：用模型识别到的原文颜色；关闭或识别不到时用全局设置色
+    // 跟随原文：主体色、描边色都优先用模型识别到的原文字样；关闭或识别不到时回退全局设置
     const ink = conf.autoStyle && r.color ? r.color : conf.inkColor;
-    const family = r.bold && conf.autoStyle ? `bold ${conf.fontFamily}` : conf.fontFamily;
-    const outline = isLightColor(ink) ? '#000000' : '#ffffff';
+    // 描边色：优先识别到的原文描边；否则按主体色明暗自动配对比色（浅字深边、深字浅边）
+    const outline = conf.autoStyle && r.stroke ? r.stroke : (isLightColor(ink) ? '#000000' : '#ffffff');
+    // 字重：原文粗体或拟声/爆炸/速度特效字 → 加粗
+    const heavy = !!((r.bold || ['sound', 'explosion', 'speed'].includes(r.effect)) && conf.autoStyle);
+    const family = `${heavy ? 'bold ' : ''}${conf.fontFamily}`;
+    // 倾斜：原文斜体或速度线特效字
+    const skew = conf.autoStyle && (r.italic || r.effect === 'speed') ? -0.18 : 0;
+    // 发光：原文带发光特效 → 用主体色做阴影辉光
+    const glow = conf.autoStyle && (r.glow || r.effect === 'explosion');
     const W = r.x2 - r.x1, H = r.y2 - r.y1;
     const text = r.translation;
+    const style = { ink, outline, family, skew, glow, effect: r.effect || 'none' };
+    // 倾斜：以文字框中心为原点做水平错切，仿佛原文斜体/速度字
+    ctx.save();
+    if (skew) {
+      const ccx = (r.x1 + r.x2) / 2, ccy = (r.y1 + r.y2) / 2;
+      ctx.translate(ccx, ccy); ctx.transform(1, 0, skew, 1, 0, 0); ctx.translate(-ccx, -ccy);
+    }
     if (r.vertical) {
       // 竖排：从右到左分列，每列从上到下
       const cols = Math.max(1, Math.ceil(text.length / Math.max(1, Math.floor(H / 14))));
@@ -572,7 +651,7 @@ function renderRegions(ctx, regions, conf) {
       for (let c = 0; c < cols && idx < chars.length; c++) {
         const cx = r.x2 - (c + 1) * (fontSize + 1);
         for (let row = 0; row < perCol && idx < chars.length; row++, idx++) {
-          drawChar(ctx, chars[idx], cx, r.y1 + row * (fontSize + 1), ink, outline, conf);
+          drawChar(ctx, chars[idx], cx, r.y1 + row * (fontSize + 1), style, conf, fontSize);
         }
       }
     } else {
@@ -588,7 +667,7 @@ function renderRegions(ctx, regions, conf) {
         ctx.font = `${fontSize}px ${family}`;
       }
       const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
-      let idx = 0, line = 0;
+      let idx = 0;
       const lineH = fontSize + 2;
       const blockH = Math.ceil(chars.length / perLine) * lineH;
       let y = r.y1 + Math.max(0, (H - blockH) / 2);
@@ -596,20 +675,45 @@ function renderRegions(ctx, regions, conf) {
         const seg = chars.slice(idx, idx + perLine).join('');
         const tw = ctx.measureText(seg).width;
         const x = r.x1 + (W - tw) / 2;
-        drawChar(ctx, seg, x, y, ink, outline, conf);
-        idx += perLine; y += lineH; line++;
+        drawChar(ctx, seg, x, y, style, conf, fontSize);
+        idx += perLine; y += lineH;
       }
     }
+    ctx.restore(); // 结束该框的倾斜变换
   }
   ctx.restore();
 }
 
-function drawChar(ctx, text, x, y, ink, outline, conf) {
-  if (conf.useOutline) {
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = outline;
+/** 仿汉化组字迹：描边宽度随字号自适应，发光字加同色辉光，特效字双层描边增强辨识。 */
+function drawChar(ctx, text, x, y, style, conf, fontSize) {
+  const { ink, outline, glow, effect } = style;
+  const strokeW = clamp(Math.round(fontSize * 0.11), 1.5, 5);
+  // 发光/爆炸特效：先铺一层同色柔光
+  if (conf.useOutline && glow) {
+    ctx.save();
+    ctx.shadowColor = ink;
+    ctx.shadowBlur = Math.round(fontSize * 0.6);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = strokeW + 1;
     ctx.lineJoin = 'round';
     ctx.strokeText(text, x, y);
+    ctx.restore();
+  }
+  if (conf.useOutline) {
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = strokeW;
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.strokeText(text, x, y);
+    // 爆炸/拟声特效字：再叠一层更细的深色外描边， mimicking 汉化组重描边
+    if (effect === 'explosion' || effect === 'sound') {
+      ctx.strokeStyle = isLightColor(ink) ? '#ffffff' : '#000000';
+      ctx.lineWidth = strokeW + 1.5;
+      ctx.strokeText(text, x, y);
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = strokeW;
+      ctx.strokeText(text, x, y);
+    }
   }
   ctx.fillStyle = ink;
   ctx.fillText(text, x, y);

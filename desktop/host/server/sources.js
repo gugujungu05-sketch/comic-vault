@@ -27,9 +27,9 @@ import {
   loadJsSources, allJsSources, getJsSource,
   jsSearch, jsComicDetail, jsChapterImages, jsImageHeaders, jsImageDecode,
   jsDiscoverTabs, jsDiscoverLoad, jsLotteryGenreEntries, jsLotteryLoad,
-  jsCollectTags, normalizeTag, isTagBlocked, jsTagsIndexApply,
+  jsCollectTags, normalizeTag, isTagBlocked, jsTagsIndexApply, jsBooksByTags,
   jsSetSourceCookies, jsAccountLogin, jsRegisterWebsite,
-  jsSourceLoginStatus, jsClearSourceLogin,
+  jsSourceLoginStatus, jsClearSourceLogin, jsSyncShelf,
 } from './js-sources.js';
 
 const now = () => Date.now();
@@ -990,6 +990,16 @@ export function registerSources(app) {
     } catch (e) { res.status(400).json({ error: e?.message || '清除登录态失败' }); }
   });
 
+  // 同步该源的站点书架 / 收藏 / 阅读记录（需先登录该站点账号，Cookie 由该源 cookie 罐自动携带）
+  router.get('/:id/sync-shelf', requireUser, async (req, res) => {
+    try {
+      const r = await jsSyncShelf(req.params.id);
+      res.json(r);
+    } catch (e) {
+      res.json({ ok: false, supported: false, error: e?.message || '同步失败' });
+    }
+  });
+
   // 发现 / 浏览：进入书源不搜索也能看到漫画 / 小说列表
   router.get('/:id/discover', async (req, res) => {
     const js = jsOf(req.params.id);
@@ -1074,6 +1084,20 @@ export function registerSources(app) {
       const full = enrich(Array.isArray(list) ? list : []);
       const items = blocked.size ? full.filter((it) => !isTagBlocked(it.tags, blocked)) : full;
       return res.json({ items, maxPage: page + 1, part, param });
+    } catch (err) { return sourceError(res, err); }
+  });
+
+  // 按标签本地反查同类：用已抓取的「书名→标签」索引，找出带这些题材的真实书籍。
+  // 不依赖源站搜索接口（题材词多数源搜不到），不跳外链，返回的结果可直接点开详情。
+  router.get('/:id/by-tags', async (req, res) => {
+    const js = jsOf(req.params.id);
+    if (!js) return res.status(404).json({ error: '书源不存在' });
+    const tags = String(req.query.tags || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (!tags.length) return res.status(400).json({ error: '缺少标签' });
+    const blocked = blockedSetOf(req.query);
+    try {
+      const items = jsBooksByTags(js.key, tags, { blocked });
+      return res.json({ items });
     } catch (err) { return sourceError(res, err); }
   });
 

@@ -26,11 +26,22 @@ const UA_DEFAULT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
    只翻一次（详情打开时按需），后续命中缓存不再消耗 token。参考 VeneraX「识别/翻译解耦 + 预翻译缓存」思路。 */
 
 const I18N_FILE = path.join(DATA_DIR, 'unisearch-i18n-v2.json');
+// v1 缓存同样含已翻译落盘的中文标题/简介/译名对照（70 条），旧版只读 v2 导致这些本地沉淀被浪费、
+// 大量作品反复"现翻译"。合并两份离线缓存，命中率翻倍、零 token、云端立即可用。
+const I18N_FILE_V1 = path.join(DATA_DIR, 'unisearch-i18n.json');
 let i18nCache = null;
 function loadI18n() {
   if (i18nCache) return i18nCache;
-  try { i18nCache = JSON.parse(fs.readFileSync(I18N_FILE, 'utf8')); }
-  catch { i18nCache = {}; }
+  i18nCache = {};
+  // v1 先读、v2 后读：v2 是较新的翻译结果，同 id 时覆盖 v1
+  for (const file of [I18N_FILE_V1, I18N_FILE]) {
+    try {
+      const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const [id, val] of Object.entries(obj || {})) {
+        i18nCache[id] = { ...(i18nCache[id] || {}), ...val };
+      }
+    } catch { /* 单个文件缺失/损坏不影响另一份 */ }
+  }
   return i18nCache;
 }
 function saveI18n() {
@@ -137,7 +148,7 @@ async function glmTranslate(payload) {
   const t = (db?.settings && db.settings.translate) || {};
   const key = String(t.apiKey || '');
   const baseUrl = String(t.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
-  const model = String(t.model || 'glm-5.3-flash');
+  const model = fastTextModel(baseUrl, t.model);
   if (!key) return null;
   const prompt = '你是ACG领域翻译。把下面的内容翻译成简体中文：作品名用通用中文译名（无译名则音译），简介自然流畅，标签用简短中文词。只输出一行合法JSON，不要多余文字，格式：{"title":"...","desc":"...","tags":["...","..."]}\n原文：' + JSON.stringify(payload);
   const ac = new AbortController();
@@ -146,7 +157,7 @@ async function glmTranslate(payload) {
     const r = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 2048 }),
+      body: JSON.stringify(fastTextBody(baseUrl, model, prompt, 2048)),
       signal: ac.signal,
     });
     if (!r.ok) return null;
@@ -170,7 +181,7 @@ async function glmTranslateBatch(items) {
   const t = (db?.settings && db.settings.translate) || {};
   const key = String(t.apiKey || '');
   const baseUrl = String(t.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
-  const model = String(t.model || 'glm-5.3-flash');
+  const model = fastTextModel(baseUrl, t.model);
   if (!key || !items.length) return {};
   const input = items.map((it) => ({ id: it.id, title: it.title || '', desc: (it.desc || '').slice(0, 500), tags: (it.tags || []).slice(0, 8) }));
   const prompt = '你是ACG领域翻译。把数组里每一条翻译成简体中文：作品名用通用中文译名（无译名则音译），简介自然流畅，标签用简短中文词。只输出一个合法JSON数组，元素顺序与输入一致，每个元素格式：{"id":"原id","title":"...","desc":"...","tags":["..."]}，不要多余文字。\n原文数组：' + JSON.stringify(input);
@@ -180,8 +191,8 @@ async function glmTranslateBatch(items) {
     const r = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-      // glm-5.3-flash 思考链无法关闭，预算不足会输出截断/错位（曾把「無職転生」翻成「魔法少女小圆」）
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 16384 }),
+      // 纯文本批量翻译用非思考的 air（关闭 thinking），避免思考链吃掉 token 导致空结果/错位
+      body: JSON.stringify(fastTextBody(baseUrl, model, prompt, 8192)),
       signal: ac.signal,
     });
     if (!r.ok) return {};
@@ -225,6 +236,22 @@ async function glmTranslateBatch(items) {
 function loadDbSafe() {
   try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'db.json'), 'utf8')); }
   catch { return null; }
+}
+
+/* 文本翻译任务专用模型：thinking 模型（glm-5.3-flash 等）思考链会吃掉大量时间，
+   榜单/详情后台翻译 60s 仍返回空 → 用户看到"还要现翻译、一直是英文"。
+   纯文本批量翻译用 glm-4.5-air（实测 1-6s、质量稳定、无思考链），并显式关闭 thinking。
+   仅当 baseUrl 不是智谱（用户自定义 OpenAI 兼容服务）时尊重用户配置的模型。 */
+function fastTextModel(baseUrl, configured) {
+  if (!/bigmodel\.cn/i.test(String(baseUrl || ''))) return String(configured || 'glm-4-flash');
+  // 智谱：thinking 系列一律换成极快的 air；非 thinking 的 flash/air 保留
+  if (/glm-(5\.|4\.5|4\.6|4\.1v-thinking)/i.test(String(configured || ''))) return 'glm-4.5-air';
+  return String(configured || 'glm-4.5-air');
+}
+function fastTextBody(baseUrl, model, prompt, maxTokens) {
+  const body = { model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens || 4096 };
+  if (/bigmodel\.cn/i.test(String(baseUrl || ''))) body.thinking = { type: 'disabled' };
+  return body;
 }
 
 /* 后台预热中文译名：榜单/搜索结果里未翻译的 AniList 条目，自动批量送 GLM 翻译并落盘缓存。
@@ -272,21 +299,21 @@ async function glmTranslateMeta(items) {
   const t = (db?.settings && db.settings.translate) || {};
   const key = String(t.apiKey || '');
   const baseUrl = String(t.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
-  const model = String(t.model || 'glm-5.3-flash');
+  const model = fastTextModel(baseUrl, t.model);
   if (!key || !items.length) return {};
   // 精简 prompt：思考模型对长 prompt + 多条字符串很慢（30 条偶发 >95s 超时）。
   // 优先保留角色/相关作品/制作/榜单，分集标题只取前面几条，总量控制在 24 条内。
   // src 必须原样照抄输入（不翻译、不改写），用它在服务端精确匹配，避免按序号错位的老问题。
   const prompt = '你是ACG翻译。把数组每条字符串翻成简体中文：人名用通用译名(无则音译)，公司名用通行译名，榜单语境翻成简短中文，作品名用通用译名，分集标题翻成自然中文。只输出JSON数组，每个元素为{"src":"原文","zh":"中文"}，src必须逐字照抄输入的原文(不翻译不改写)，顺序可变但要一一对应，不要多余文字。\n' + JSON.stringify(items);
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 95000);
+  const timer = setTimeout(() => ac.abort(), 40000);
   try {
     const r = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       // 独立连接：长驻服务的全局 fetch 连接池常被发现页预热/并发请求占满，
       // 导致这里的 GLM 调用排队 90s+；Connection: close 用短连接绕开。
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}`, 'Connection': 'close' },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 4096 }),
+      body: JSON.stringify(fastTextBody(baseUrl, model, prompt, 4096)),
       signal: ac.signal,
     });
     if (!r.ok) return {};
@@ -435,6 +462,103 @@ const NAME_ZH = {
   'Debut Mot Hamyeon Jungneun Byeong Geollim':'出道死','데뷔 못 하면 죽는 병 걸림':'出道死',
   'Omniscient Reader':'全知读者视角','전지적 독자 시점':'全知读者视角',
   'The Beginning After The End':'没有尽头的开始','나 혼자만 레벨업':'我独自升级',
+  // JoJo 系列（AniList 相关作品标题，避免 GLM 误译成"星尘斗士"）
+  'JoJo no Kimyou na Bouken: Steel Ball Run - 1st STAGE':'JOJO的奇妙冒险 飙马野郎 第1赛段',
+  'JoJo no Kimyou na Bouken: Steel Ball Run - 4th-6th STAGE':'JOJO的奇妙冒险 飙马野郎 第4-6赛段',
+  'JoJo no Kimyou na Bouken: Steel Ball Run':'JOJO的奇妙冒险 飙马野郎',
+  'ジョジョの奇妙な冒険 スティール・ボール・ラン 4th-6th STAGE':'JOJO的奇妙冒险 飙马野郎 第4-6赛段',
+  'Gyro Zeppeli':'杰洛·齐贝林','Johnny Joestar':'乔尼·乔斯达','Funny Valentine':'法尼·瓦伦泰',
+  'Diego Brando':'迪亚哥·布兰度','Hot Pants':'热裤','Lucy Steel':'露西·斯蒂尔',
+  // === i18n 离线缓存固化（已翻译落盘的译名，云端零延迟） ===
+  'Aisha Greyrat':'爱莎·格雷拉特',
+  'Alicia Hynal':'艾丽西亚·海纳尔',
+  'Anna Nagase':'永濑安娜',
+  'Ao no Hako':'蓝箱',
+  'Asta':'阿斯塔',
+  'Aura':'阿乌拉',
+  'Black Clover':'黑色四叶草',
+  'Bonny Clinkenbeard':'邦妮·克林肯比尔德',
+  'Captain Hoover':'胡佛船长',
+  'Charlotte':'夏洛特',
+  'Charlotte Roselei':'夏洛特·罗斯蕾',
+  'Chinatsu no Haha':'千夏的母亲',
+  'Dante Zogratis':'丹特·佐格拉提斯',
+  'Dice':'迪斯',
+  'Eisen':'艾冉',
+  'Elinalise Dragonroad':'艾莉娜丽洁·德拉格罗德',
+  'Episode 1 - your name.':'第1话 - 你的名字。',
+  'Eris Boreas Greyrat':'艾莉丝·伯雷亚斯·格雷拉特',
+  'Ferdinand':'斐迪南',
+  'Flamme':'芙兰梅',
+  'Geomeun Gom':'黑熊',
+  'Haruna Matsuda':'松田春奈',
+  'Haven':'海文',
+  'Heiter':'海塔',
+  'Hildebrand':'希尔德布兰特',
+  'Ito Nishimiya':'西宫糸',
+  'Jack the Ripper':'开膛手杰克',
+  'Jemina':'杰米娜',
+  'Jorge':'豪尔赫',
+  'Josef Vayezid':'约瑟夫·瓦耶齐德',
+  'Judithe':'尤蒂特',
+  'Julius Novachrono':'尤里乌斯·诺瓦克罗诺',
+  'Kana Ichinose':'一之濑香奈',
+  'Kana Yuuki':'悠木碧',
+  'Kimi no Na wa.':'你的名字。',
+  'Kimi no Na wa. Another Side: Earthbound':'你的名字。Another Side: Earthbound',
+  'Koe no Katachi':'声之形',
+  'Koe no Katachi Specials':'声之形 特别篇',
+  'Koigokoro♥Koushinchuu':'恋心♥更新中',
+  'Kotonoha no Niwa':'言叶之庭',
+  'Kraft':'克拉夫特',
+  'Laurenz':'劳伦茨',
+  'Leonore':'蕾欧诺蕾',
+  'Liebe':'利贝',
+  'Lilia':'莉莉雅',
+  'Marcella':'玛塞拉',
+  'Maria Ishida':'石田玛丽亚',
+  'Masaki Terasoma':'寺杣昌纪',
+  'Masami Nagasawa':'长泽雅美',
+  'Matthias':'马提亚斯',
+  'Megumi Han':'潘惠美',
+  'Miki Kawai':'川井未希',
+  'Miki Okudera':'奥寺美纪',
+  'Miyoko Sahara':'佐原美世子',
+  'Muriella':'缪莉艾拉',
+  'Myne':'梅茵',
+  'Nacht Faust':'纳赫特·法乌斯特',
+  'Noelle Silva':'诺艾尔·希尔瓦',
+  'Norn Greyrat':'诺伦·格雷拉特',
+  'Nozel Silva':'诺泽尔·希尔瓦',
+  'Oepari Jack':'乌帕里·杰克',
+  'Paul Greyrat':'保罗·格雷拉特',
+  'Qual':'库瓦尔',
+  'Rihyarda':'莉夏尔达',
+  'Roxy Migurdia':'洛琪希·米格路迪亚',
+  'Rudeus Greyrat':'鲁迪乌斯·格雷拉特',
+  'Ruijerd Superdia':'瑞杰路德·斯佩路德',
+  'Satsuki Yukino':'雪乃五月',
+  'Serie':'赛丽艾',
+  'Suntory Minami Alps no Tennen Mizu':'三得利 南阿尔卑斯天然水',
+  'Sylphiette':'希露菲叶特',
+  'Taisuke Iwasaki':'岩崎太辅',
+  'Tama':'小玉',
+  'Tenki no Ko':'天气之子',
+  'Theodore':'西奥多',
+  'Toshishita no Otokonoko':'年下的男孩子',
+  'Vlad':'弗拉德',
+  'Wilfried':'威尔弗里德',
+  'Yami Sukehiro':'夜见·介宏',
+  'Your Name.':'你的名字。',
+  'Yuno':'由诺',
+  'Yuu Kobayashi':'小林优',
+  'Zayar':'扎亚尔',
+  'Zenith Greyrat':'捷妮丝·格雷拉特',
+  'Zenon Zogratis':'泽农·佐格拉提斯',
+  'highest rated':'评分最高',
+  'highest rated all time':'史上评分最高',
+  'most popular':'最受欢迎',
+  'most popular all time':'史上最受欢迎',
 };
 function zhName(s) {
   const key = String(s || '').trim();
@@ -547,6 +671,27 @@ export const UNI_GENRES = [
   { key: 'Music', label: '音乐' },
 ];
 const GENRE_ZH = Object.fromEntries(UNI_GENRES.map((g) => [g.key, g.label]));
+/* 中文题材标签 → AniList genre 英文枚举。详情标签多为中文，点标签搜同类时用它转成可检索的 genre。 */
+const TAG_TO_GENRE = {
+  '热血': 'Action', '动作': 'Action', '冒险': 'Adventure', '奇幻': 'Fantasy', '魔幻': 'Fantasy',
+  '恋爱': 'Romance', '爱情': 'Romance', '搞笑': 'Comedy', '喜剧': 'Comedy', '剧情': 'Drama',
+  '科幻': 'Sci-Fi', '悬疑': 'Mystery', '推理': 'Mystery', '恐怖': 'Horror', '惊悚': 'Thriller',
+  '日常': 'Slice of Life', '心理': 'Psychological', '超自然': 'Supernatural', '历史': 'Historical',
+  '运动': 'Sports', '体育': 'Sports', '校园': 'School', '机甲': 'Mecha', '音乐': 'Music',
+  '怪谈': 'Supernatural', '灵异': 'Supernatural', '无限流': 'Adventure', '穿越': 'Adventure',
+  '重生': 'Drama', '偶像': 'Music', '娱乐圈': 'Drama', '战斗': 'Action', '魔法': 'Fantasy',
+};
+/** 把用户传入的标签（中文或英文枚举）归一化为 AniList genre 数组 */
+function tagsToGenres(tags) {
+  const out = [];
+  for (const t of tags || []) {
+    const s = String(t || '').trim();
+    if (!s) continue;
+    if (TAG_TO_GENRE[s]) out.push(TAG_TO_GENRE[s]);
+    else if (UNI_GENRES.some((g) => g.key.toLowerCase() === s.toLowerCase())) out.push(UNI_GENRES.find((g) => g.key.toLowerCase() === s.toLowerCase()).key);
+  }
+  return [...new Set(out)];
+}
 
 /* 详细筛选选项：排序 / 状态 / 地区 / 格式。前端从 /filters 拉取渲染筛选面板。 */
 export const UNI_FILTERS = {
@@ -609,9 +754,10 @@ const DETAIL_QUERY = `
     Media(id: $id) {
       ${MEDIA_FIELDS}
       relations { edges { relationType node { id type format title { romaji native english } coverImage { large } siteUrl } } }
-      characters(sort: [ROLE, RELEVANCE], perPage: 12) {
+      characters(sort: [ROLE, RELEVANCE], perPage: 25) {
         edges {
-          node { name { full native } image { large } siteUrl }
+          role
+          node { name { full native } image { large } siteUrl dateOfBirth { year month day } bloodType age gender }
           voiceActors(language: JAPANESE, sort: [RELEVANCE]) { name { full native } image { large } }
         }
       }
@@ -1767,6 +1913,9 @@ function applyZhPack(item, pack) {
       name: c.name,
       nameOriginal: c.original || '',
       alias: c.alias || '',
+      short: c.short || '', aliasStd: c.aliasStd || '', birthday: c.birthday || '',
+      bloodType: c.bloodType || '', age: c.age || '', animal: c.animal || '',
+      group: c.group || '', roleDetail: c.roleDetail || '', followUp: c.followUp || '',
       role: c.role || '',
       cv: c.cv || '',
       description: c.desc || '',
@@ -2022,6 +2171,7 @@ function buildFilterVars(req, base = {}) {
   const yearRaw = get('year');
   const minScoreRaw = get('minScore');
   const genreRaw = get('genre');
+  const tagsRaw = get('tags');
 
   const vars = {
     q: q || undefined,
@@ -2035,7 +2185,13 @@ function buildFilterVars(req, base = {}) {
     vars.format = undefined;
     vars.format_in = formatRaw.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
   }
-  if (genreRaw) vars.genre = genreRaw.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  // 标签筛选（点详情标签搜同类）：中文标签映射到 AniList genre，与已有 genre 合并去重
+  const tagGenres = tagsToGenres(tagsRaw ? tagsRaw.split(/[,，]/).map((x) => x.trim()).filter(Boolean) : []);
+  const genreList = [
+    ...(genreRaw ? genreRaw.split(/[,，]/).map((x) => x.trim()).filter(Boolean) : []),
+    ...tagGenres,
+  ];
+  if (genreList.length) vars.genre = [...new Set(genreList)];
   // 排序：用户选排序时用之；未选且有 q 用 SEARCH_MATCH（相关度），无 q 用 POPULARITY_DESC
   vars.sort = sortRaw ? [sortRaw] : (q ? ['SEARCH_MATCH'] : ['POPULARITY_DESC']);
   if (statusRaw) vars.status = statusRaw;
@@ -2051,6 +2207,8 @@ function buildFilterVars(req, base = {}) {
     const s = Number(minScoreRaw);
     if (!Number.isNaN(s)) vars.minScore = Math.round(s * 10); // 前端 0-10 → AniList 0-100
   }
+  // 注意：tags 不进 active——纯标签浏览应走 genreList+browsing 的多路查询，
+  // 有关键词+标签时 baseVars.genre 已生效；否则会错误地把标签浏览挤进单路 FILTER_QUERY。
   return { vars, active: !!(sortRaw || statusRaw || countryRaw || formatRaw || yearRaw || minScoreRaw) };
 }
 
@@ -2118,7 +2276,12 @@ export function registerUniversalSearch(app) {
       const page = Math.max(1, parseInt(req.query.page, 10) || 1);
       const cat = String(req.query.type || 'all').toLowerCase();
       const genreRaw = String(req.query.genre || '').trim();
-      const genreList = genreRaw ? genreRaw.split(/[,，]/).map((g) => g.trim()).filter(Boolean) : [];
+      const tagsRaw = String(req.query.tags || '').trim();
+      const tagGenres = tagsToGenres(tagsRaw ? tagsRaw.split(/[,，]/).map((g) => g.trim()).filter(Boolean) : []);
+      const genreList = [...new Set([
+        ...(genreRaw ? genreRaw.split(/[,，]/).map((g) => g.trim()).filter(Boolean) : []),
+        ...tagGenres,
+      ])];
       const filter = buildFilterVars(req, { q, page, perPage: 20 });
       const customFilter = filter.active || !!filter.vars.format_in; // 用户启用详细筛选
       if (!q && !genreList.length && !customFilter) return res.json({ results: [], page: 1, hasNextPage: false, query: q });
@@ -2395,8 +2558,10 @@ export function registerUniversalSearch(app) {
               kind: 'manga', category: r.kind === 'novel' ? 'novel' : 'manga',
               subCategory: r.kind === 'novel' ? 'webnovel' : '',
               formatZh: r.kind === 'novel' ? '网络小说' : '漫画', statusZh: packHit.status || '',
-              yearTextZh: packHit.year || '', authorZh: packHit.author || '',
-              tags: packHit.tags || [], links: [], cover: r.cover || packHit.cover || '', score: null,
+              // 关联作品没有自己的题材标签，绝不能继承主作标签——否则底部所有卡片标签完全相同。
+              // 只在 r 显式提供 tags 时才用；否则留空，前端卡片不渲染标签行。
+              yearTextZh: r.year || '', authorZh: r.author || '',
+              tags: r.tags || [], links: [], cover: r.cover || packHit.cover || '', score: null,
               zhPack: true, fromRelation: true, _dedupeKey: rk, // 内部去重键保留原始全名，避免与同名漫画互相覆盖
             });
           }
@@ -2550,6 +2715,9 @@ export function registerUniversalSearch(app) {
         };
         base.characters = (pack.characters || []).map((c) => ({
           name: c.name, nameOriginal: c.original || '', alias: c.alias || '', role: c.role || '',
+          short: c.short || '', aliasStd: c.aliasStd || '', birthday: c.birthday || '',
+          bloodType: c.bloodType || '', age: c.age || '', animal: c.animal || '',
+          group: c.group || '', roleDetail: c.roleDetail || '', followUp: c.followUp || '',
           cv: c.cv || '', description: c.desc || '', traits: c.traits || [], image: c.image || '', voiceActors: [],
         }));
         base.relations = (pack.relations || []).map((r) => ({
@@ -2694,11 +2862,17 @@ export function registerUniversalSearch(app) {
       const anilistRelations = ((media.relations?.edges || []).map((e) => {
         const t = e.node?.title || {};
         const p = pickName(t.romaji || t.english, t.native);
+        const rid = `anilist:${e.node?.id}`;
+        // 相关作品中文名三级命中（零延迟、不现翻译）：
+        // ① 该 id 的 i18n 离线缓存标题；② 本地译名词典；③ native 纯汉字。
+        // 三者都没有才保留罗马音，由 metaPending 后台兜底。
+        const cachedTitle = getI18n(rid)?.title || '';
+        const relTitle = cachedTitle || p.display;
         return {
           relation: e.relationType,
-          id: `anilist:${e.node?.id}`,
-          title: p.display,
-          titleOriginal: p.display !== p.original ? p.original : '',
+          id: rid,
+          title: relTitle,
+          titleOriginal: relTitle !== p.original ? p.original : '',
           cover: e.node?.coverImage?.large || '',
           format: e.node?.format || '',
           kind: String(e.node?.type || '').toLowerCase(),
@@ -2725,11 +2899,26 @@ export function registerUniversalSearch(app) {
             image: v.image?.large || '',
           };
         });
+        // AniList 的 Character 类型不提供 description，普通作品角色介绍原本为空 → 点击弹窗只有名字。
+        // 这里基于官方 role（MAIN/SUPPORTING）+ AniList 真实 birthday/bloodType/age/gender 字段
+        // 给出如实的中文定位说明，不编造具体剧情。
+        const roleRaw = String(e.role || '').toUpperCase();
+        const roleZh = roleRaw === 'MAIN' ? '主要角色' : roleRaw === 'SUPPORTING' ? '重要配角' : '登场角色';
+        const dob = c.dateOfBirth || {};
+        const birthday = dob.year ? `${dob.year}年${dob.month || 1}月${dob.day || 1}日` : (dob.month ? `${dob.month}月${dob.day || 1}日` : '');
+        const gender = c.gender === 'Male' ? '男' : c.gender === 'Female' ? '女' : '';
+        const bioBits = [birthday ? `生日 ${birthday}` : '', c.bloodType ? `血型 ${c.bloodType}` : '', c.age ? `年龄 ${c.age}` : '', gender ? `性别 ${gender}` : ''].filter(Boolean);
+        // 介绍里不写死名字（名字会被后续翻译替换，避免介绍与名字语种不一致）
+        const desc = `本作${roleZh}之一。${bioBits.length ? bioBits.join(' · ') + '。' : ''}${vas.length ? `日语配音：${vas[0].name}。` : ''}角色资料来自 AniList 公开信息。`;
         return {
           name: p.display,
           nameOriginal: p.display !== p.original ? p.original : '',
           nativeName: c.name?.native || '',
           image: c.image?.large || '', sourceUrl: c.siteUrl || '',
+          short: '', aliasStd: '', birthday, bloodType: c.bloodType || '', age: c.age || '',
+          animal: '', group: '', roleDetail: roleZh, followUp: '',
+          role: roleZh,
+          description: desc,
           voiceActors: vas,
         };
       });
@@ -2789,6 +2978,8 @@ export function registerUniversalSearch(app) {
         // 内置中文数据包：角色/相关/平台已是本地完整中文，无需后台 GLM 翻译（也不标记 metaPending）
       } else if (metaMap) applyMetaZh(item, metaMap);
       else {
+        // 注意：即使 cachedI18n 存在（标题/简介已翻译），只要没有 metaMap，角色/相关作品仍可能是外文，
+        // 必须继续走下面的翻译分支，不能因为"有缓存"就跳过——否则这些作品永远卡在外文、内容不全。
         // 只把「展示名仍是外文」的条目送 GLM：词典/native 已中文化的不再触发翻译。
         // 这样热门作品（本地词典覆盖）无需 GLM、无 metaPending，云端不会因无法落盘而卡在英文。
         const isCjk = (s) => /[\u4e00-\u9fff\uf900-\ufaff]/.test(String(s || ''));
@@ -2805,18 +2996,25 @@ export function registerUniversalSearch(app) {
         ].filter(Boolean);
         const uniq = [...new Set(rawStrings)].slice(0, 24);
         if (uniq.length) {
-          item.metaPending = true;  // 仅当确有外文条目需翻译时才标记
+          // 详情打开即同步翻译（air 非思考模型实测 3-10s 完成），首次打开直接返回全中文，
+          // 不再"先外文、后台翻译、前端轮询等十几秒"——用户看到的永远是成品。
+          // metaInFlight 保证同一 id 并发只翻一次；并发进来但没抢到的请求短暂让出后读缓存。
+          let map = {};
           if (!metaInFlight.has(id)) {
             metaInFlight.add(id);
-            glmTranslateMeta(uniq).then(async (map) => {
+            try {
+              map = await glmTranslateMeta(uniq);
               // 大批量偶发超时返回空：降级只翻角色名（最重要），保证至少角色是中文。
               if (!Object.keys(map).length && (item.characters || []).length) {
                 const names = [...new Set((item.characters || []).map((c) => pendingOf(c.name, c.nameOriginal)).filter(Boolean))].slice(0, 12);
                 if (names.length) map = await glmTranslateMeta(names);
               }
-              if (Object.keys(map).length) putI18n(id, { metaMap: map });
-            }).catch(() => {}).finally(() => metaInFlight.delete(id));
+              if (Object.keys(map).length) { putI18n(id, { metaMap: map }); applyMetaZh(item, map); }
+            } catch { /* 翻译失败保留原文，不阻断详情 */ }
+            finally { metaInFlight.delete(id); }
           }
+          // 若本次没拿到译文（并发/失败），标记 metaPending 让前端稍后重取；否则不标记
+          if (!Object.keys(map).length) item.metaPending = true;
         }
       }
       // 中文网站入口：用中文名（优先）构造搜索链接，放在外链最前面由前端展示。

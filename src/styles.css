@@ -1131,6 +1131,13 @@ html, body, #root { overscroll-behavior-x: none; }
   text-overflow: ellipsis;
 }
 
+/* AI 翻译：原文 / 译文切换分段控件 */
+.translate-switch { display: inline-flex; align-items: center; border: 1px solid var(--border, rgba(127,127,127,.3)); border-radius: 8px; overflow: hidden; }
+.translate-switch button { border: 0; background: transparent; color: var(--muted, #999); cursor: pointer; padding: 5px 10px; font-size: 12px; font-weight: 600; transition: .15s; }
+.translate-switch button + button { border-left: 1px solid var(--border, rgba(127,127,127,.2)); }
+.translate-switch button:hover { color: var(--text, #333); }
+.translate-switch button.active { background: var(--accent, #7c6cff); color: #fff; }
+
 .kbd {
   display: inline-block;
   padding: 1px 6px;
@@ -2092,6 +2099,15 @@ html, body, #root { overscroll-behavior-x: none; }
 .community-search .search-wrap, .plaza-search .search-wrap { max-width: none; flex: 1; min-width: 220px; }
 .cat-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .chip-count { opacity: 0.72; margin-left: 2px; font-size: 11px; }
+/* 追更 / 上新检测 */
+.sub-badge { display: inline-block; min-width: 16px; margin-left: 6px; padding: 1px 5px; border-radius: 999px;
+  background: #e5484d; color: #fff; font-size: 10px; font-weight: 700; text-align: center; }
+.sub-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
+.sub-item { padding: 10px 12px; border: 1px solid var(--border, rgba(127,127,127,.2)); border-radius: 10px;
+  background: var(--surface-2, rgba(127,127,127,.05)); }
+.sub-item-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; font-size: 13px; }
+.sub-new { padding: 2px 8px; border-radius: 999px; background: #e5484d; color: #fff; font-size: 11px; font-weight: 700; }
+.sub-err { padding: 2px 8px; border-radius: 999px; background: #e8a13a; color: #fff; font-size: 11px; }
 .cat-chip { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .badge.sample { background: color-mix(in srgb, var(--ok) 72%, black); }
 .community-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
@@ -2776,10 +2792,11 @@ html, body, #root { overscroll-behavior-x: none; }
 
 /* ---------- 全站书籍检索 ---------- */
 .search-page { max-width: 1200px; margin: 0 auto; padding: 18px 16px 40px; }
+.search-bar-wrap { position: relative; margin: 16px 0 12px; }
 .search-bar {
   display: flex; align-items: center; gap: 10px;
   background: var(--surface, #fff); border: 1px solid var(--border, rgba(127,127,127,.25));
-  border-radius: 14px; padding: 6px 8px 6px 16px; margin: 16px 0 12px;
+  border-radius: 14px; padding: 6px 8px 6px 16px;
   color: var(--muted, #888);
 }
 .search-bar input {
@@ -2787,6 +2804,33 @@ html, body, #root { overscroll-behavior-x: none; }
   color: var(--text, #222); font-size: 15px; padding: 10px 0;
 }
 .search-bar input::placeholder { color: var(--muted, #999); }
+.search-history-toggle {
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  border: 0; background: transparent; color: var(--muted, #888); cursor: pointer;
+  font-size: 12px; padding: 6px 8px; border-radius: 8px; transition: .18s;
+}
+.search-history-toggle:hover { background: var(--surface-2, rgba(127,127,127,.08)); color: var(--text, #333); }
+.search-history-panel {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 6px);
+  background: var(--surface, #fff); border: 1px solid var(--border, rgba(127,127,127,.25));
+  border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.22); overflow: hidden;
+  animation: charFadeUp .22s ease both;
+}
+.search-history-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 9px 14px; font-size: 12px; color: var(--muted, #888);
+  border-bottom: 1px solid var(--border, rgba(127,127,127,.14));
+}
+.search-history-head span { display: inline-flex; align-items: center; gap: 6px; }
+.search-history-head button { border: 0; background: transparent; color: #e05a5a; cursor: pointer; font-size: 12px; }
+.search-history-list { max-height: 280px; overflow: auto; padding: 6px; }
+.search-history-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  border: 0; background: transparent; color: var(--text, #333); cursor: pointer;
+  padding: 8px 10px; border-radius: 8px; font-size: 13px; transition: .15s;
+}
+.search-history-item:hover { background: var(--surface-2, rgba(127,127,127,.08)); }
+.search-history-item svg { color: var(--muted, #999); flex: 0 0 auto; }
 .search-tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
 .search-tabs .tab {
   border: 1px solid var(--border, rgba(127,127,127,.25)); background: var(--surface-2, rgba(127,127,127,.06));
@@ -2855,8 +2899,17 @@ html, body, #root { overscroll-behavior-x: none; }
 }
 .detail-loading { padding: 10px 18px; font-size: 13px; color: var(--muted, #888); }
 .detail-banner { height: 150px; background-size: cover; background-position: center; border-radius: 16px 16px 0 0; }
+.detail-banner.zoomable { cursor: zoom-in; position: relative; }
+.detail-banner.zoomable::after { content: '⤢ 点击放大'; position: absolute; right: 14px; bottom: 10px; font-size: 11px;
+  color: #fff; background: rgba(0,0,0,.42); padding: 3px 8px; border-radius: 6px; opacity: 0; transition: opacity .15s; }
+.detail-banner.zoomable:hover::after { opacity: 1; }
 .detail-body { display: flex; gap: 20px; padding: 20px; }
 .detail-cover-wrap { flex: 0 0 180px; }
+.detail-cover-zoom { cursor: zoom-in; position: relative; border-radius: 12px; transition: transform .15s, box-shadow .15s; }
+.detail-cover-zoom:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,.28); }
+.detail-cover-zoom::after { content: '⤢'; position: absolute; right: 8px; bottom: 8px; font-size: 16px; color: #fff;
+  background: rgba(0,0,0,.5); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; opacity: 0; transition: opacity .15s; }
+.detail-cover-zoom:hover::after { opacity: 1; }
 .detail-cover-wrap img, .detail-cover-wrap .cover-empty { width: 180px; min-height: 250px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,.2)); display: block; }
 .detail-info { flex: 1; min-width: 0; }
 .detail-info h2 { margin: 0 0 4px; font-size: 22px; }
@@ -2888,6 +2941,11 @@ html, body, #root { overscroll-behavior-x: none; }
 .detail-tags .detail-tag.is-blocked::after { content: '已屏蔽'; font-size: 10px; color: #e5484d; margin-left: 2px; }
 .tag-block-x { border: 0; background: transparent; color: var(--muted, #999); padding: 0 1px; cursor: pointer; font-size: 12px; line-height: 1; }
 .tag-block-x:hover { color: #e5484d; }
+.detail-tags .tag.is-blocked { opacity: .6; text-decoration: line-through; border-color: #e5484d; }
+.tag-block-x.blocked { color: #e5484d; }
+.tag-clear-blocked { border: 1px dashed #e5484d; background: transparent; color: #e5484d; cursor: pointer;
+  font-size: 11px; padding: 3px 10px; border-radius: 999px; margin-top: 4px; transition: .15s; }
+.tag-clear-blocked:hover { background: rgba(229,72,77,.12); }
 .detail-desc { font-size: 13px; line-height: 1.7; color: var(--text, #444); white-space: pre-line; max-height: 160px; overflow: auto; }
 .detail-links, .detail-rel { margin-top: 16px; }
 .detail-links h3, .detail-rel h3 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 5px; }
@@ -3060,103 +3118,188 @@ html, body, #root { overscroll-behavior-x: none; }
 }
 .char-vibe-mark { color: var(--ch-glow); margin-right: 6px; animation: dotPulse 2.4s ease-in-out infinite; }
 
-/* 专属粒子场：14 个微粒随机漂浮，节奏/轨迹由各作品 fx 决定 */
+/* 专属粒子场：微粒漂浮。轨迹不再千篇一律——由 --fx-move 指定关键帧，
+   各作品意象用完全不同的运动方向/形变/节奏，用户能明显看出「动效不一样」。 */
 .char-fx-field { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
 .char-fx-field i {
   position: absolute; left: calc((var(--p) * 37) % 100 * 1%); top: calc((var(--p) * 61) % 100 * 1%);
   width: 5px; height: 5px; border-radius: 50%;
   background: var(--ch-glow); opacity: 0;
-  animation: fxFloat 9s linear infinite;
-  animation-delay: calc(var(--p) * -.7s);
+  animation: var(--fx-move, fxFloat) var(--fx-dur, 9s) var(--fx-ease, linear) infinite;
+  animation-delay: calc(var(--p) * var(--fx-step, -.7s));
 }
+/* 默认：斜向上升（柔光尘） */
 @keyframes fxFloat {
-  0%   { opacity: 0; transform: translate3d(0, 20px, 0) scale(.5); }
+  0%   { opacity: 0; transform: translate3d(0, 20px, 0) scale(.5) rotate(0); }
   25%  { opacity: .55; }
   75%  { opacity: .35; }
-  100% { opacity: 0; transform: translate3d(14px, -160px, 0) scale(1.2); }
+  100% { opacity: 0; transform: translate3d(14px, -160px, 0) scale(1.2) rotate(120deg); }
+}
+/* 诡异职场：横向抖动的扫描噪点（左↔右 + 闪烁），不是单纯上浮 */
+@keyframes fxStatic {
+  0%   { opacity: 0; transform: translate3d(-18px, 0, 0) scaleY(.4); }
+  20%  { opacity: .7; transform: translate3d(12px, -6px, 0) scaleY(1.4); }
+  40%  { opacity: .15; transform: translate3d(-8px, 4px, 0) scaleY(.7); }
+  60%  { opacity: .65; transform: translate3d(16px, -2px, 0) scaleY(1.2); }
+  80%  { opacity: .2; transform: translate3d(-14px, 6px, 0) scaleY(.5); }
+  100% { opacity: 0; transform: translate3d(10px, -8px, 0) scaleY(1.1); }
+}
+/* 聚光灯：从顶部扫向两侧的大幅摆弧（舞台感） */
+@keyframes fxSpotlight {
+  0%   { opacity: 0; transform: translate3d(0, -40px, 0) scale(.4) rotate(0); }
+  15%  { opacity: .7; }
+  50%  { opacity: .35; transform: translate3d(90px, 30px, 0) scale(1.5) rotate(180deg); }
+  85%  { opacity: .6; }
+  100% { opacity: 0; transform: translate3d(-90px, 120px, 0) scale(.6) rotate(360deg); }
+}
+/* 冲刺速度线：水平高速掠过（横向，不是纵向） */
+@keyframes fxSprint {
+  0%   { opacity: 0; transform: translate3d(160px, 0, 0) scaleX(.4); }
+  30%  { opacity: .8; }
+  70%  { opacity: .5; }
+  100% { opacity: 0; transform: translate3d(-220px, 0, 0) scaleX(1.8); }
+}
+/* 花瓣飘落：螺旋下落 + 翻滚（从上方落向下方） */
+@keyframes fxPetal {
+  0%   { opacity: 0; transform: translate3d(0, -30px, 0) rotate(0) scale(.7); }
+  20%  { opacity: .6; }
+  80%  { opacity: .4; }
+  100% { opacity: 0; transform: translate3d(40px, 200px, 0) rotate(420deg) scale(1.1); }
+}
+/* 咒力符文：原地旋转收缩再爆开（脉动环） */
+@keyframes fxRune {
+  0%   { opacity: 0; transform: scale(.2) rotate(0); }
+  30%  { opacity: .75; transform: scale(1.4) rotate(120deg); }
+  55%  { opacity: .3; transform: scale(.9) rotate(220deg); }
+  80%  { opacity: .6; transform: scale(1.2) rotate(320deg); }
+  100% { opacity: 0; transform: scale(.4) rotate(360deg); }
+}
+/* 血色火花：拖尾抛物线（先上抛再下坠） */
+@keyframes fxSpark {
+  0%   { opacity: 0; transform: translate3d(0, 40px, 0) scale(.6); }
+  25%  { opacity: .9; transform: translate3d(30px, -70px, 0) scale(1.4); }
+  55%  { opacity: .5; transform: translate3d(70px, -110px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(120px, 60px, 0) scale(.4); }
+}
+/* 余烬：缓慢摇曳上升（左右摆动 + 明暗闪烁） */
+@keyframes fxEmber {
+  0%   { opacity: 0; transform: translate3d(0, 30px, 0) scale(.6); }
+  25%  { opacity: .7; transform: translate3d(-16px, -30px, 0) scale(1.1); }
+  50%  { opacity: .35; transform: translate3d(12px, -80px, 0) scale(.8); }
+  75%  { opacity: .65; transform: translate3d(-10px, -130px, 0) scale(1.2); }
+  100% { opacity: 0; transform: translate3d(8px, -190px, 0) scale(.5); }
+}
+/* 星光：定点闪烁（缩放脉冲，不位移） */
+@keyframes fxTwinkle {
+  0%, 100% { opacity: 0; transform: scale(.2) rotate(0); }
+  50%      { opacity: .85; transform: scale(1.5) rotate(45deg); }
 }
 
 /* --- 各作品意象：专属背景纹样 + 粒子形态 --- */
-/* 怪谈上班：诡异职场，监控雪花 + 冷青扫描线 */
+/* 怪谈上班：诡异职场，横向抖动的扫描噪点（fxStatic） */
 .motif-ghost-office.char-reveal {
   background:
     repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in srgb, var(--ch-glow) 6%, transparent) 3px 4px),
     radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--ch-glow) 20%, transparent), transparent 60%),
     var(--surface, #0f1418);
 }
-.motif-ghost-office .char-fx-field i { border-radius: 0; width: 2px; height: 11px; animation-duration: 5s; }
+.motif-ghost-office .char-fx-field i { --fx-move: fxStatic; --fx-dur: 4.2s; --fx-step: -.34s; border-radius: 0; width: 2px; height: 11px; }
 
-/* 电锯人：血色火花，锯齿光斑 */
+/* 电锯人：血色火花，抛物线拖尾（fxSpark） */
 .motif-chainsaw-dark.char-reveal {
   background:
     repeating-linear-gradient(45deg, transparent 0 12px, color-mix(in srgb, var(--ch-glow) 5%, transparent) 12px 14px),
     radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--ch-glow) 22%, transparent), transparent 60%),
     var(--surface, #fff);
 }
-.motif-chainsaw-dark .char-fx-field i { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; animation-duration: 3.5s; }
+.motif-chainsaw-dark .char-fx-field i { --fx-move: fxSpark; --fx-dur: 3.1s; --fx-step: -.22s; clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
 
-/* 芙莉莲 / 精灵魔法：空灵光尘，缓慢上浮的柔光点 */
+/* 芙莉莲 / 精灵魔法：空灵光尘，缓慢上浮（默认 fxFloat 拉长） */
 .motif-elf-magic.char-reveal {
   background:
     radial-gradient(80% 60% at 20% 0%, color-mix(in srgb, var(--ch-glow) 24%, transparent), transparent 70%),
     radial-gradient(80% 60% at 90% 100%, color-mix(in srgb, var(--ch-primary) 18%, transparent), transparent 70%),
     var(--surface, #fff);
 }
-.motif-elf-magic .char-fx-field i { width: 3px; height: 3px; box-shadow: 0 0 10px 3px var(--ch-glow); animation-duration: 13s; }
+.motif-elf-magic .char-fx-field i { --fx-dur: 13s; --fx-step: -1.1s; width: 3px; height: 3px; box-shadow: 0 0 10px 3px var(--ch-glow); }
 
-/* 咒术回战：咒力符文，旋转的暗紫环 */
+/* 咒术回战：咒力符文，原地旋转脉动（fxRune） */
 .motif-curse-energy.char-reveal {
   background:
     radial-gradient(circle at 80% 20%, color-mix(in srgb, var(--ch-glow) 20%, transparent), transparent 45%),
     var(--surface, #fff);
 }
+.motif-curse-energy .char-fx-field i { --fx-move: fxRune; --fx-dur: 5.6s; --fx-step: -.4s; border: 1px solid var(--ch-glow); background: transparent; }
 .motif-curse-energy .char-aura span:nth-child(2) { border-width: 2px; border-style: dotted; }
 
-/* 偶像舞台（出道死 / 我推）：聚光灯扫过 */
+/* 偶像舞台（出道死 / 我推）：聚光灯大幅摆弧（fxSpotlight） */
 .motif-idol-stage.char-reveal {
   background:
     conic-gradient(from 200deg at 50% -10%, transparent 0deg, color-mix(in srgb, var(--ch-glow) 16%, transparent) 30deg, transparent 60deg),
     radial-gradient(100% 70% at 50% 0%, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%),
     var(--surface, #fff);
 }
-.motif-idol-stage .char-fx-field i { border-radius: 2px; width: 3px; height: 3px; box-shadow: 0 0 8px var(--ch-glow); }
+.motif-idol-stage .char-fx-field i { --fx-move: fxSpotlight; --fx-dur: 6.4s; --fx-step: -.5s; border-radius: 2px; width: 3px; height: 3px; box-shadow: 0 0 8px var(--ch-glow); }
 
-/* 蓝色监狱 / 排球少年：冲刺速度线 */
+/* 蓝色监狱 / 排球少年：水平冲刺速度线（fxSprint） */
 .motif-blue-prison.char-reveal, .motif-volleyball-court.char-reveal {
   background:
     repeating-linear-gradient(-20deg, transparent 0 18px, color-mix(in srgb, var(--ch-glow) 8%, transparent) 18px 20px),
     var(--surface, #fff);
 }
-.motif-blue-prison .char-fx-field i, .motif-volleyball-court .char-fx-field i { width: 2px; height: 16px; animation-duration: 4s; }
+.motif-blue-prison .char-fx-field i, .motif-volleyball-court .char-fx-field i { --fx-move: fxSprint; --fx-dur: 2.6s; --fx-step: -.18s; width: 2px; height: 16px; }
 
-/* 间谍过家家 / 更衣人偶：温柔星光闪烁 */
+/* 间谍过家家 / 更衣人偶：定点星光闪烁（fxTwinkle） */
 .motif-spy-family.char-reveal, .motif-cosplay-craft.char-reveal {
   background: radial-gradient(110% 80% at 50% 0%, color-mix(in srgb, var(--ch-glow) 18%, transparent), transparent 70%), var(--surface, #fff);
 }
 .motif-spy-family .char-fx-field i, .motif-cosplay-craft .char-fx-field i {
+  --fx-move: fxTwinkle; --fx-dur: 3.4s; --fx-step: -.24s;
   width: 4px; height: 4px;
   clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
-  animation-duration: 6s;
 }
 
-/* 药屋 / 辉夜：花瓣飘落 */
+/* 药屋 / 辉夜：螺旋飘落花瓣（fxPetal） */
 .motif-apothecary.char-reveal, .motif-student-council.char-reveal {
   background: radial-gradient(100% 70% at 0% 100%, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%), var(--surface, #fff);
 }
 .motif-apothecary .char-fx-field i, .motif-student-council .char-fx-field i {
-  border-radius: 50% 0 50% 0; width: 7px; height: 7px; animation-duration: 8s;
+  --fx-move: fxPetal; --fx-dur: 7.4s; --fx-step: -.52s;
+  border-radius: 50% 0 50% 0; width: 7px; height: 7px;
 }
 
-/* 迷宫饭 / 进击的巨人：火光余烬上升 */
+/* 迷宫饭 / 进击的巨人：摇曳余烬（fxEmber） */
 .motif-dungeon-cooking.char-reveal, .motif-titan-wall.char-reveal {
   background: radial-gradient(100% 70% at 50% 100%, color-mix(in srgb, var(--ch-glow) 18%, transparent), transparent 70%), var(--surface, #fff);
 }
 .motif-dungeon-cooking .char-fx-field i, .motif-titan-wall .char-fx-field i {
-  background: radial-gradient(circle, var(--ch-glow), transparent 70%); width: 8px; height: 8px; animation-duration: 7s;
+  --fx-move: fxEmber; --fx-dur: 6.2s; --fx-step: -.44s;
+  background: radial-gradient(circle, var(--ch-glow), transparent 70%); width: 8px; height: 8px;
 }
 
-/* fx 节奏微调：静态噪点显得更诡异 */
+/* fx 节奏微调：静态噪点光环更慢更暗，凸显诡异 */
 .fx-static-noise .char-aura span { animation-duration: 22s; opacity: .55; }
+
+/* 新补充的资料行样式：简称/圈内译名/生日/动物塑/团体/后续登场 */
+.char-info-k { display: inline-block; min-width: 62px; color: var(--ch-deep, #888); opacity: .8; font-size: 11px; margin-right: 6px; }
+.char-short-line b { color: var(--ch-deep); font-size: 13px; letter-spacing: .5px; }
+.char-short-line, .char-facts-line { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.char-facts-line span { white-space: nowrap; }
+.char-animal-pill, .char-group-pill {
+  display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  animation: traitFlyIn .5s cubic-bezier(.22,1,.36,1) both;
+}
+.char-animal-pill { color: #fff; background: linear-gradient(135deg, var(--ch-primary), var(--ch-glow)); }
+.char-group-pill { color: var(--ch-deep); background: color-mix(in srgb, var(--ch-soft) 92%, #fff); border: 1px solid color-mix(in srgb, var(--ch-primary) 30%, transparent); }
+.char-card-short, .char-card-animal { display: block; font-style: normal; font-size: 9px; color: var(--muted, #888); line-height: 1.3; }
+.char-card-animal { color: var(--ch-deep); }
+.char-followup {
+  margin-top: 10px; padding: 9px 12px; border-radius: 9px; font-size: 12px; line-height: 1.75;
+  color: var(--text, #333); background: color-mix(in srgb, var(--ch-primary) 8%, transparent);
+  border-left: 3px solid var(--ch-primary);
+  animation: charFadeUp .6s .42s cubic-bezier(.22,1,.36,1) both;
+}
+.char-followup-mark { color: var(--ch-glow); margin-right: 8px; font-weight: 700; }
 
 /* 无障碍：减少动态效果偏好时关闭所有动画 */
 @media (prefers-reduced-motion: reduce) {
@@ -3322,3 +3465,22 @@ html, body, #root { overscroll-behavior-x: none; }
   #cv-update-banner { font-size: 12px; gap: 8px; padding: 10px 10px 10px 12px; }
   #cv-update-banner .cv-upd-text { white-space: normal; }
 }
+
+/* ---------- 图片放大灯箱 & 放大提示 ---------- */
+.rel-cover-zoom { display: block; cursor: zoom-in; position: relative; border-radius: 8px; }
+.rel-cover-zoom:hover::after { content: '⤢'; position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 22px; color: #fff; background: rgba(0,0,0,.38); border-radius: 8px; }
+.img-zoom-hint { position: absolute; right: 4px; top: 4px; z-index: 3; width: 22px; height: 22px; border-radius: 50%;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 13px; display: grid; place-items: center; cursor: zoom-in;
+  opacity: 0; transition: opacity .15s; }
+.char-card-ph:hover .img-zoom-hint, .char-avatar-wrap:hover .img-zoom-hint { opacity: 1; }
+.char-avatar-wrap { position: relative; }
+.lightbox-backdrop { position: fixed; inset: 0; z-index: 2000; background: rgba(4,6,12,.92); backdrop-filter: blur(10px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px;
+  animation: fadeIn .18s ease both; }
+.lightbox-img { max-width: min(94vw, 1400px); max-height: 86vh; object-fit: contain; border-radius: 8px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.6); cursor: default; animation: scaleIn .22s cubic-bezier(.34,1.4,.64,1) both; }
+.lightbox-close { position: absolute; top: 20px; right: 24px; width: 42px; height: 42px; border-radius: 50%;
+  border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.lightbox-close:hover { background: rgba(255,255,255,.26); }
+.lightbox-caption { color: rgba(255,255,255,.75); font-size: 13px; margin-top: 16px; text-align: center; }

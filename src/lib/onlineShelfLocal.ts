@@ -117,4 +117,42 @@ export const onlineShelfLocal = {
     const onlyLocal = local.filter((x) => !keys.has(x.key));
     return [...remote, ...onlyLocal];
   },
+
+  /* ---------- 站点账号同步书架（按源隔离，remote_ 前缀，不与本站本地/云端书架混淆） ---------- */
+  /** 写入某源同步来的书架；原子替换该源的旧同步数据，带同步时间戳 */
+  syncShelf(sourceKey: string, sourceName: string, items: {
+    id: string; title: string; cover: string; url: string; category: string; progress?: string; updatedAt?: number;
+  }[], syncedAt: number): OnlineShelfItem[] {
+    const local = read().filter((x) => !(x.id || '').startsWith(`remote_${sourceKey}:`));
+    const remote: OnlineShelfItem[] = items.map((it) => ({
+      id: `remote_${sourceKey}:${it.id}`,
+      key: `${sourceKey}:${it.id}`,
+      sourceKey,
+      sourceName: sourceName || it.category,
+      bookId: it.id,
+      title: it.title,
+      cover: it.cover || '',
+      coverProxy: '',
+      author: '',
+      kind: it.category === 'novel' ? 'novel' : 'comic',
+      chaptersTotal: 0,
+      progress: null,
+      favorite: true,
+      addedAt: it.updatedAt || syncedAt,
+    } as OnlineShelfItem));
+    write([...remote, ...local]);
+    return remote;
+  },
+
+  /** 取某源已同步的书架（含同步元数据） */
+  syncedShelf(sourceKey: string): { items: OnlineShelfItem[]; syncedAt: number } {
+    const all = read().filter((x) => (x.id || '').startsWith(`remote_${sourceKey}:`));
+    const syncedAt = all.reduce((m, x) => Math.max(m, x.addedAt || 0), 0);
+    return { items: all, syncedAt };
+  },
+
+  /** 清除某源的同步书架 */
+  clearSyncedShelf(sourceKey: string) {
+    write(read().filter((x) => !(x.id || '').startsWith(`remote_${sourceKey}:`)));
+  },
 };

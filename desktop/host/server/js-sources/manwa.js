@@ -165,4 +165,30 @@ class ManWa extends ComicSource {
         },
         onImageLoad: (url) => new ImageLoadingConfig({ url: url, headers: { "Referer": "https://manwaua.cc/", "User-Agent": "Mozilla/5.0" } }),
     };
+
+    /* 账号：漫蛙走网页登录（Cookie 粘贴），登录后用同一 Cookie 罐请求书架页。
+       书架路径随站点改版可能变化，逐个尝试并在失败时空列表（不编造数据）。 */
+    account = {
+        registerWebsite: "https://manwaua.cc/",
+        shelf: async () => {
+            const base = await this.resolveBase();
+            const out = [];
+            const seen = new Set();
+            for (const path of ["/bookshelf", "/shelf", "/user/bookshelf", "/mybooks"]) {
+                try {
+                    const html = await this.get(base + path);
+                    if (!html || /登录|login/i.test(html.slice(0, 400))) continue;
+                    const cards = this.parseCards(html, base);
+                    for (const c of cards) {
+                        const k = c.id || c.title;
+                        if (!k || seen.has(k)) continue;
+                        seen.add(k);
+                        out.push({ id: k, title: c.title, cover: c.cover || "", url: c.url || `${base}/book/${k}`, category: "comic", updatedAt: Date.now() });
+                    }
+                    if (out.length) break;
+                } catch { /* 换个路径再试 */ }
+            }
+            return out;
+        },
+    };
 }

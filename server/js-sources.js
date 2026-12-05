@@ -42,6 +42,9 @@ const DATA_FILE = path.join(DATA_DIR, 'js-source-data.json');
 /* 书名→标签索引：标签整合时顺带记录，发现/搜索结果缺 tags 时据此回填，
    让「带该标签的书不出现」对不返回 tags 的列表也生效。按源隔离，持久化。 */
 const TAG_INDEX_FILE = path.join(DATA_DIR, 'js-source-tag-index.json');
+/* 书名→书籍入口（link/cover/author）：与标签索引配套，供「按标签搜同类」本地反查，
+   不依赖源站搜索接口（很多源搜索只认书名，用题材词搜不到同类）。 */
+const TAG_BOOK_FILE = path.join(DATA_DIR, 'js-source-tag-books.json');
 const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT = 30000;
@@ -61,6 +64,7 @@ function writeJsonMap(file, map) {
 let cookieMap = readJsonMap(COOKIE_FILE);
 let dataMap = readJsonMap(DATA_FILE);
 let tagIndexMap = readJsonMap(TAG_INDEX_FILE); // { [sourceKey]: { [normalizedTitle]: tags[] } }
+let tagBookMap = readJsonMap(TAG_BOOK_FILE);    // { [sourceKey]: { [normalizedTitle]: { link, cover, author } } }
 const saveSoon = (file, map) => writeJsonMap(file, map); // 写入量小，直接同步落盘
 
 /** 简单书名归一化：去空白/标点、小写（与前端/后端屏蔽归一化一致） */
@@ -68,10 +72,12 @@ function normBookKey(t) {
   return String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
 }
 
-/** 给某个源记录「书名→标签」，供发现/搜索结果缺 tags 时回填 */
+/** 给某个源记录「书名→标签」及「书名→书籍入口」，供列表回填与本地按标签搜同类 */
 function recordTagIndex(sourceKey, items) {
   const bucket = tagIndexMap[sourceKey] || (tagIndexMap[sourceKey] = {});
+  const books = tagBookMap[sourceKey] || (tagBookMap[sourceKey] = {});
   let changed = false;
+  let bookChanged = false;
   for (const it of items) {
     const k = normBookKey(it.title);
     if (!k) continue;
@@ -80,15 +86,58 @@ function recordTagIndex(sourceKey, items) {
       bucket[k] = tags;
       changed = true;
     }
+    // 记录书籍入口（发现/分类/搜索结果自带 link），供按标签反查同类
+    const link = String(it.link || it.url || '').trim();
+    if (link) {
+      const rec = { link, cover: String(it.cover || ''), author: String(it.author || ''), title: String(it.title || '') };
+      if (JSON.stringify(books[k]) !== JSON.stringify(rec)) { books[k] = rec; bookChanged = true; }
+    }
   }
   if (changed) saveSoon(TAG_INDEX_FILE, tagIndexMap);
+  if (bookChanged) saveSoon(TAG_BOOK_FILE, tagBookMap);
 }
 
-/** flattenTags 的安全别名（此函数定义在前文 normalizeTag 区，但 hoist 用函数声明） */
+/**
+ * 本地按标签反查同类：从该源标签索引里找「带指定标签之一」的书，返回其入口 link/cover。
+ * 不依赖源站搜索（题材词搜索多数源搜不到），纯本地、无需跳外链。
+ * tags 为原始标签文本；命中规则：归一化后完全相等（避免子串误伤）。
+ */
+export function jsBooksByTags(sourceKey, tags, opts = {}) {
+  const wanted = new Set((tags || []).map(normalizeTag).filter(Boolean));
+  if (!wanted.size) return [];
+  const idx = tagIndexMap[sourceKey] || {};
+  const books = tagBookMap[sourceKey] || {};
+  const blocked = opts.blocked instanceof Set ? opts.blocked : new Set((opts.blocked || []).map(normalizeTag).filter(Boolean));
+  const limit = Math.max(1, Math.min(120, Number(opts.limit) || 60));
+  const out = [];
+  const seenLink = new Set();
+  for (const [titleKey, bookTags] of Object.entries(idx)) {
+    const tagSet = new Set((bookTags || []).map(normalizeTag));
+    let hit = false;
+    for (const w of wanted) if (tagSet.has(w)) { hit = true; break; }
+    if (!hit) continue;
+    // 屏蔽过滤：任一标签命中屏蔽则跳过
+    let isBlocked = false;
+    for (const b of blocked) if (b && tagSet.has(b)) { isBlocked = true; break; }
+    if (isBlocked) continue;
+    const rec = books[titleKey];
+    if (!rec || !rec.link || seenLink.has(rec.link)) continue;
+    seenLink.add(rec.link);
+    out.push({
+      title: rec.title || titleKey,
+      link: rec.link,
+      cover: rec.cover || '',
+      author: rec.author || '',
+      tags: (bookTags || []).slice(0, 12),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** 标签安全摊平：只保留题材标签，剔除作者/时间/状态等元数据（genreTags 为函数声明，提升可用） */
 function flattenTagsSafe(tags) {
-  if (Array.isArray(tags)) return tags.map(String);
-  if (tags && typeof tags === 'object') return Object.values(tags).flat().map(String);
-  return [];
+  return genreTags(tags);
 }
 
 /** 用已记录的索引给列表项回填 tags（仅当该项自身没有 tags 时） */
@@ -477,22 +526,34 @@ export async function jsComicDetail(source, bookId) {
   const info = await source.comic.loadInfo(bookId);
   const chaptersMap = info.chapters && typeof info.chapters === 'object' ? info.chapters : null;
   const tagsObj = info.tags && !Array.isArray(info.tags) ? info.tags : null;
-  let tags = Array.isArray(info.tags)
-    ? info.tags.map(String)
-    : tagsObj
-      ? Object.entries(tagsObj).flatMap(([g, arr]) => (Array.isArray(arr) ? arr : []).map((t) => (arr.length > 1 ? `${g}:${t}` : t)))
-      : [];
+  const author = info.author || (tagsObj && Array.isArray(tagsObj['作者']) ? tagsObj['作者'][0] : '') || '';
+  const title = info.title || '';
+  // 只保留真正的题材标签：作者/状态/更新时间/书名等元数据不算标签（用户反馈"标签里怎么有时间作者书名"）
+  let tags = genreTags(info.tags);
   // 详情页兜底：多数源的 loadInfo 不给 tags，但发现/搜索页已把该书的真实标签
   // 记进 tag-index（书名归一化→标签）。这里回填，保证点开书能显示原网站全部标签。
   if (!tags.length && source && source.key) {
-    const indexed = (tagIndexMap[source.key] || {})[normBookKey(info.title)];
-    if (indexed && indexed.length) tags = indexed.map(String);
+    const indexed = (tagIndexMap[source.key] || {})[normBookKey(title)];
+    if (indexed && indexed.length) tags = genreTags(indexed.map(String));
+  }
+  // 二次剔除：部分源（爱漫画等）把「作者名 / 状态 / 日期 / 书名」直接平铺进 tags 数组，
+  // 其中作者名/书名无元数据前缀，只能靠与详情里的 author/title 精确比对来排除。
+  // 仅做归一化后「完全相等」的排除，避免误伤恰好同名的真实题材。
+  const authorKey = normalizeTag(author);
+  const titleKey = normalizeTag(title);
+  if (authorKey || titleKey) {
+    tags = tags.filter((t) => {
+      const k = normalizeTag(t);
+      if (authorKey && k === authorKey) return false;
+      if (titleKey && k === titleKey) return false;
+      return true;
+    });
   }
   return {
-    title: info.title || '',
+    title,
     cover: info.cover || '',
     url: info.url || '',
-    author: info.author || (tagsObj?.['作者']?.[0] ?? ''),
+    author,
     description: info.description || '',
     tags,
     kind: info.mediaType === 'novel' || source.mediaType === 'novel' ? 'novel' : 'comic',
@@ -674,7 +735,63 @@ export function normalizeTag(t) {
   return String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
 }
 
-/** 把书上的 tags（数组或 {分组:[...]} 对象）摊平成字符串数组 */
+/**
+ * 从 tags 对象中抽出真正的「题材标签」，剔除作者/状态/更新时间/书名等元数据字段。
+ * 各源 loadInfo 常把这些信息塞进 tags 对象，例如 aimanhua 的
+ *   { 作者:[...], 状态:[...], 更新:[...], 题材:[...] }
+ * 若直接摊平，用户会在标签区看到「时间/作者/书名」——这些不是题材，不能当标签。
+ * 策略：
+ *  1) 用「题材白名单分组键」识别题材分组；命中则整组收下。
+ *  2) 用「元数据黑名单分组键」识别作者/状态/更新等；命中则整组丢弃。
+ *  3) 未知分组：逐条用元数据值特征（日期、数字ID、URL、含"作者/更新/状态"字样）过滤。
+ * 返回摊平后的题材标签数组（已去重、去空）。
+ */
+const GENRE_GROUP_KEYS = ['题材', '主题', '标签', '分类', '分類', '类型', '類型', 'genre', 'genres', 'tags', 'tag', 'category', 'categories', 'subject', '题材标签'];
+const META_GROUP_KEYS = ['作者', '作者名', '原作者', '画师', '插画', '出版社', '状态', '连载状态', '更新', '更新时间', '更新时间', '时间', '日期', '书名', '书名原文', '标题', '阅读线路', '译者', '人气', '点击', '字数', '章节', '年份', '出版', 'author', 'artist', 'status', 'update', 'updatetime', 'time', 'date', 'title', 'publisher', 'translator'];
+/** 元数据「值」特征：命中即判定不是题材标签 */
+function isMetaTagValue(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return true;
+  // 纯日期 / 时间 / 时间戳（如 2024-05-01、2024/5/1、20240501、12:30）
+  if (/^[\d]{1,4}[-/.][\d]{1,2}([-/.][\d]{1,4})?([\sT]\d{1,2}:\d{2}(:\d{2})?)?$/.test(s)) return true;
+  if (/^\d{8,13}$/.test(s)) return true;
+  if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(s)) return true;
+  // URL（书名链接误入标签）
+  if (/^https?:\/\//i.test(s) || /^www\./i.test(s)) return true;
+  // 含明显元数据前缀（如「作者:xxx」「更新:2024」「书名:xxx」）——前缀无空格，连"题材:"等也可能
+  if (/^\s*(作者|作者名|原作者|画师|作画|插画|出版社|状态|连载状态|更新|更新时间|时间|日期|书名|标题|阅读线路|译者|人气|点击|字数|章节|年份|出版|author|artist|status|update|time|date|title)\s*[:：]/i.test(s)) return true;
+  // 连载状态类精确词（独立成标签时是元数据，非题材）
+  if (/^(连载中|连载|完结|已完结|连载中·|完结·|ongoing|completed|連載中|完結)$/i.test(s)) return true;
+  return false;
+}
+/** 去掉「xxx:yyy」分组前缀；仅当前缀属于元数据键时整条丢弃，否则保留冒号后的值 */
+function stripTagPrefix(s) {
+  const m = String(s).match(/^\s*([^:：]{1,8})[:：](.+)$/);
+  if (!m) return s;
+  const key = m[1].trim().toLowerCase();
+  if (META_GROUP_KEYS.includes(key) || /^(作者|画师|作画|状态|更新|时间|日期|书名|标题|译者|人气|点击|字数|章节|年份)/.test(m[1].trim())) return ''; // 元数据分组整条丢弃
+  return m[2].trim(); // 题材/分类等分组：保留纯标签值
+}
+/** 把所有标签摊平并过滤掉元数据，得到纯题材标签 */
+export function genreTags(raw) {
+  const out = [];
+  const push = (v) => {
+    let s = stripTagPrefix(String(v == null ? '' : v).trim());
+    if (!s || isMetaTagValue(s) || out.includes(s)) return;
+    out.push(s);
+  };
+  if (Array.isArray(raw)) { for (const t of raw) push(t); return out; }
+  if (!raw || typeof raw !== 'object') return [];
+  for (const [g, arr] of Object.entries(raw)) {
+    const gk = String(g).trim().toLowerCase();
+    if (META_GROUP_KEYS.includes(gk) || META_GROUP_KEYS.includes(String(g).trim())) continue;
+    if (!Array.isArray(arr)) continue;
+    for (const t of arr) push(t);
+  }
+  return out;
+}
+
+/** 把书上的 tags（数组或 {分组:[...]} 对象）摊平成字符串数组（含元数据，用于屏蔽匹配等兼容场景） */
 export function flattenTags(tags) {
   if (Array.isArray(tags)) return tags.map(String);
   if (tags && typeof tags === 'object') return Object.values(tags).flat().map(String);
@@ -714,10 +831,8 @@ async function jsDetailTagsOnly(source, bookId, timeoutMs = 6000) {
   try {
     const info = await withTimeout(source.comic.loadInfo(bookId));
     const raw = info && info.tags;
-    if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
-    if (raw && typeof raw === 'object') {
-      return Object.values(raw).flat().map(String).filter(Boolean);
-    }
+    // 标签整合同样只要题材标签，剔除作者/时间/状态等元数据
+    if (raw) return genreTags(raw);
   } catch { /* 单本详情失败不影响题材聚合 */ }
   return [];
 }
@@ -737,6 +852,8 @@ export async function jsCollectTags(source, budgetMs = 15000) {
     const s = String(t || '').trim();
     if (!s || s.length > 24) return;
     if (!normalizeTag(s)) return;
+    // 剔除作者/更新时间/状态/书名等元数据字段，只统计题材标签
+    if (isMetaTagValue(s)) return;
     counter.set(s, (counter.get(s) || 0) + 1);
   };
   const sourceKey = source.key;
@@ -908,4 +1025,36 @@ export function jsRegisterWebsite(sourceKey) {
   const s = getJsSource('js:' + key);
   if (!s) return '';
   try { return s.account?.registerWebsite || s.url || s.baseUrl || ''; } catch { return ''; }
+}
+
+/** 同步某源的「站点书架 / 收藏 / 阅读记录」。
+ *  源脚本可选实现 account.shelf()，返回 [{ id, title, cover, url, category, progress?, updatedAt? }]。
+ *  复用该源 cookie 罐的登录态（Network 请求自动带 Cookie），不额外传凭据。
+ *  没有实现 shelf 钩子的源返回 supported:false，前端据此提示「该源暂不支持书架同步」。 */
+export async function jsSyncShelf(sourceKey) {
+  const key = String(sourceKey || '').replace(/^js:/, '');
+  const s = getJsSource('js:' + key);
+  if (!s) return { ok: false, supported: false, error: '来源不存在' };
+  const login = jsSourceLoginStatus(key);
+  if (!login.loggedIn) return { ok: false, supported: true, needLogin: true, error: '请先登录该站点账号' };
+  if (!s.account || typeof s.account.shelf !== 'function') {
+    return { ok: false, supported: false, error: '该来源暂未开放书架同步，可先用 Cookie 登录本站内收藏' };
+  }
+  try {
+    // 以源实例为 this 调用，让 shelf() 内部能用 this.api()/this.get() 等复用已有请求逻辑
+    const items = await s.account.shelf.call(s);
+    if (!Array.isArray(items)) return { ok: false, supported: true, error: '书架数据格式异常' };
+    const normalized = items.filter(Boolean).map((it) => ({
+      id: String(it.id || it.url || it.title || ''),
+      title: String(it.title || ''),
+      cover: String(it.cover || ''),
+      url: String(it.url || ''),
+      category: String(it.category || 'comic'),
+      progress: it.progress != null ? String(it.progress) : '',
+      updatedAt: Number(it.updatedAt || 0) || Date.now(),
+    })).filter((it) => it.title);
+    return { ok: true, supported: true, items: normalized, source: s.name, syncedAt: Date.now() };
+  } catch (e) {
+    return { ok: false, supported: true, error: `同步失败：${String(e?.message || e || '未知错误')}` };
+  }
 }

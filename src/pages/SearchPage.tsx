@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon';
 import CoverImage from '../components/CoverImage';
 import { useErrorToast, useToast } from '../components/Toasts';
 import type { UniversalMedia, UniTrendSection } from '../types';
-import { blockedTags, normalizeTag } from '../lib/blockedTags';
+import { blockedTags, normalizeTag, UNISEARCH_SCOPE } from '../lib/blockedTags';
 
 type LangPref = 'auto' | 'chinese' | 'native' | 'romaji' | 'english';
 const LANG_PREFS: { key: LangPref; label: string; hint: string }[] = [
@@ -15,6 +15,19 @@ const LANG_PREFS: { key: LangPref; label: string; hint: string }[] = [
   { key: 'english', label: '英文', hint: '优先英文名' },
 ];
 const LANG_KEY = 'cv_unisearch_lang';
+const HISTORY_KEY = 'cv_unisearch_history';
+const HISTORY_MAX = 12;
+function loadHistory(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, HISTORY_MAX) : []; }
+  catch { return []; }
+}
+function pushHistory(q: string): string[] {
+  const clean = q.trim();
+  if (!clean) return loadHistory();
+  const next = [clean, ...loadHistory().filter((x) => x !== clean)].slice(0, HISTORY_MAX);
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* 忽略配额 */ }
+  return next;
+}
 
 const DEFAULT_CATEGORIES = [
   { key: 'all', label: '全部', hint: '综合所有品类' },
@@ -61,6 +74,13 @@ function subTitle(m: UniversalMedia, pref: LangPref, main: string): string {
     : ['native', 'chinese', 'romaji', 'english'];
   const candidates = order.map((k) => t[k]).filter((s) => s && s.trim() && s !== main);
   return [...new Set(candidates)].slice(0, 2).join(' · ');
+}
+
+/** 用当前「全站检索」屏蔽清单过滤一批作品（搜索/榜单/切题材统一走这里） */
+function applyUnisearchBlocked<T extends { tags?: string[]; tagsOriginal?: string[] }>(list: T[]): T[] {
+  const blocked = blockedTags.get(UNISEARCH_SCOPE);
+  if (!blocked.length) return list;
+  return list.filter((m) => !blockedTags.isBlocked(m.tagsOriginal || m.tags, blocked));
 }
 
 /** 小说子品类中文名（轻小说 / 网络小说 / 实体小说 / 正版电子书） */
@@ -139,6 +159,8 @@ export function SearchPage() {
   const errorToast = useErrorToast();
   const toast = useToast();
   const [query, setQuery] = useState('');
+  const [history, setHistory] = useState<string[]>(() => loadHistory());
+  const [showHistory, setShowHistory] = useState(false);
   const [category, setCategory] = useState('all');
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [genres, setGenres] = useState<{ key: string; label: string }[]>([]);
@@ -159,6 +181,8 @@ export function SearchPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   // 角色介绍站内弹窗：点击角色卡片直接在本站看中文介绍，不跳外站
   const [charDetail, setCharDetail] = useState<NonNullable<UniversalMedia['characters']>[number] | null>(null);
+  // 图片放大灯箱：点击作品封面/横幅/角色图全屏查看
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
   const [sections, setSections] = useState<UniTrendSection[]>([]);
   const [langPref, setLangPref] = useState<LangPref>(() => {
     const v = localStorage.getItem(LANG_KEY) as LangPref | null;
@@ -173,6 +197,22 @@ export function SearchPage() {
   // （否则会出现「标题是 A、banner/分集/角色却是之前打开的 B」的串台）。
   const detailReqSeqRef = useRef(0);
   useEffect(() => () => { detailRefreshRef.current.forEach((t) => window.clearTimeout(t)); }, []);
+
+  // 详情/角色弹窗打开时锁定底层页面滚动，避免滚轮/触摸穿透到背后的榜单列表
+  useEffect(() => {
+    if (detail || charDetail || lightbox) {
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape') return;
+        if (lightbox) setLightbox(null);
+        else if (charDetail) setCharDetail(null);
+        else if (detail) setDetail(null);
+      };
+      window.addEventListener('keydown', onKey);
+      return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey); };
+    }
+  }, [detail, charDetail, lightbox]);
 
   useEffect(() => {
     unisearch.categories().then((r) => { if (r.categories?.length) setCategories(r.categories); }).catch(() => {});
@@ -212,8 +252,9 @@ export function SearchPage() {
     unisearch.trending(cat)
       .then((r) => {
         const secs = r.sections || (r.results?.length ? [{ key: 'trending', label: '热门', results: r.results }] : []);
-        setSections(secs);
-        const all = secs.flatMap((s) => s.results || []);
+        const filtered = secs.map((s) => ({ ...s, results: applyUnisearchBlocked(s.results || []) }));
+        setSections(filtered);
+        const all = filtered.flatMap((s) => s.results || []);
         localizeList(all, (map) => setSections((prev) => prev.map((s) => ({
           ...s, results: (s.results || []).map((m) => {
             const zh = map[m.id];
@@ -241,8 +282,7 @@ export function SearchPage() {
     try {
       const r = await unisearch.search(clean, cat, p, g, f);
       if (r.error) throw new Error(r.error);
-      const uniBlocked = blockedTags.get('__unisearch__');
-      const list = (r.results || []).filter((m) => !blockedTags.isBlocked(m.tagsOriginal || m.tags, uniBlocked));
+      const list = applyUnisearchBlocked(r.results || []);
       setResults((prev) => append ? [...prev, ...list] : list);
       setHasMore(!!r.hasNextPage);
       setTotal(r.total || 0);
@@ -260,27 +300,65 @@ export function SearchPage() {
     }
   }, [errorToast, localizeList, genre, filters]);
 
-  /** 点标签 → 以该标签作关键词检索同类作品 */
+  /** 点标签 → 以该标签检索同类作品（中文标签映射到 AniList题材，不用它当文字关键词） */
   function searchByTag(tag: string) {
-    setQuery(tag);
     setDetail(null);
-    doSearch(tag, category, 1, false, genre, filters);
+    setLoading(true);
+    setSearched(true);
+    unisearch.search('', category, 1, '', filters, [tag])
+      .then((r) => {
+        if (r.error) throw new Error(r.error);
+        const list = applyUnisearchBlocked(r.results || []);
+        setResults(list);
+        setHasMore(!!r.hasNextPage);
+        setTotal(r.total || 0);
+        setPage(1);
+        localizeList(list, (map) => setResults((prev) => prev.map((m) => {
+          const zh = map[m.id];
+          if (!zh) return m;
+          return { ...m, chineseTitle: zh.title || m.chineseTitle, titles: m.titles ? { ...m.titles, chinese: zh.title || m.titles.chinese } : m.titles, description: zh.desc || m.description, tags: zh.tags?.length ? zh.tags : m.tags, translated: true };
+        })));
+      })
+      .catch(errorToast)
+      .finally(() => setLoading(false));
   }
   /** 屏蔽标签（全站检索维度）：带该标签的作品从结果中过滤 */
   function blockTag(tag: string) {
-    const scope = '__unisearch__';
-    const prev = blockedTags.get(scope);
-    if (prev.some((x) => normalizeTag(x) === normalizeTag(tag))) return;
-    blockedTags.set(scope, [...prev, tag]);
-    toast(`已屏蔽标签「${tag}」`);
+    const prev = blockedTags.get(UNISEARCH_SCOPE);
+    if (prev.some((x) => normalizeTag(x) === normalizeTag(tag))) {
+      // 已屏蔽 → 取消屏蔽
+      blockedTags.set(UNISEARCH_SCOPE, prev.filter((x) => normalizeTag(x) !== normalizeTag(tag)));
+      toast(`已取消屏蔽标签「${tag}」`);
+    } else {
+      blockedTags.set(UNISEARCH_SCOPE, [...prev, tag]);
+      toast(`已屏蔽标签「${tag}」`);
+    }
     setDetail(null);
-    setResults((list) => list.filter((m) => !blockedTags.isBlocked(m.tagsOriginal || m.tags, blockedTags.get(scope))));
+    setResults((list) => applyUnisearchBlocked(list));
+  }
+  /** 判断某标签在当前检索维度是否已被屏蔽（用于回显状态） */
+  function isTagBlocked(tag: string): boolean {
+    return blockedTags.get(UNISEARCH_SCOPE).some((x) => normalizeTag(x) === normalizeTag(tag));
   }
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setDetail(null);
+    if (query.trim()) setHistory(pushHistory(query));
+    setShowHistory(false);
     doSearch(query, category, 1, false, genre);
+  }
+  /** 点搜索记录：回填关键词并立即搜索 */
+  function searchFromHistory(q: string) {
+    setQuery(q);
+    setDetail(null);
+    setShowHistory(false);
+    setHistory(pushHistory(q));
+    doSearch(q, category, 1, false, genre);
+  }
+  function clearHistory() {
+    try { localStorage.removeItem(HISTORY_KEY); } catch { /* 忽略 */ }
+    setHistory([]);
   }
 
   function switchCategory(cat: string) {
@@ -320,7 +398,7 @@ export function SearchPage() {
     unisearch.search(query.trim(), category, 1, next, filters)
       .then((r) => {
         if (r.error) throw new Error(r.error);
-        setResults(r.results || []);
+        setResults(applyUnisearchBlocked(r.results || []));
         setHasMore(!!r.hasNextPage);
         setTotal(r.total || 0);
         setPage(1);
@@ -430,19 +508,42 @@ export function SearchPage() {
         </div>
       </div>
 
-      <form className="search-bar" onSubmit={onSubmit}>
-        <Icon name="search" size={18} />
-        <input
-          ref={inputRef}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="中文名 / 日文名 / 英文名 / 别名 / 罗马音，例如：进击的巨人、Sousou no Frieren、葬送的芙莉莲"
-          autoFocus
-        />
-        <button className="btn primary" type="submit" disabled={loading || !query.trim()}>
-          {loading ? '搜索中…' : '搜索'}
-        </button>
-      </form>
+      <div className="search-bar-wrap">
+        <form className="search-bar" onSubmit={onSubmit}>
+          <Icon name="search" size={18} />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setShowHistory(true)}
+            placeholder="中文名 / 日文名 / 英文名 / 别名 / 罗马音，例如：进击的巨人、Sousou no Frieren、葬送的芙莉莲"
+            autoFocus
+          />
+          {!!history.length && (
+            <button type="button" className="search-history-toggle" onClick={() => setShowHistory((v) => !v)} title="搜索记录">
+              <Icon name="clock" size={15} /> 记录
+            </button>
+          )}
+          <button className="btn primary" type="submit" disabled={loading || !query.trim()}>
+            {loading ? '搜索中…' : '搜索'}
+          </button>
+        </form>
+        {showHistory && history.length > 0 && (
+          <div className="search-history-panel">
+            <div className="search-history-head">
+              <span><Icon name="clock" size={12} /> 搜索记录</span>
+              <button type="button" onClick={clearHistory}>清空</button>
+            </div>
+            <div className="search-history-list">
+              {history.map((h, i) => (
+                <button type="button" key={i} className="search-history-item" onClick={() => searchFromHistory(h)}>
+                  <Icon name="search" size={11} /> {h}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
 
       <div className="search-tabs">
         {categories.map((c) => (
@@ -564,10 +665,12 @@ export function SearchPage() {
           <div className="modal media-detail" onClick={(e) => e.stopPropagation()}>
             <button className="media-detail-close" onClick={() => setDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             {detailLoading && <div className="detail-loading">加载完整信息…</div>}
-            {detail.banner && <div className="detail-banner" style={{ backgroundImage: `url(${detail.banner})` }} />}
+            {detail.banner && <div className="detail-banner zoomable" title="点击放大横幅" onClick={() => setLightbox({ src: detail.banner!, title: displayTitle(detail, langPref) })} style={{ backgroundImage: `url(${detail.banner})` }} />}
             <div className="detail-body">
               <div className="detail-cover-wrap">
-                <CoverImage src={mediaUrl(detail.cover)} title={detail.title} className="detail-cover-img" />
+                <div className="detail-cover-zoom" title="点击放大封面" onClick={() => mediaUrl(detail.cover) && setLightbox({ src: mediaUrl(detail.cover), title: displayTitle(detail, langPref) })}>
+                  <CoverImage src={mediaUrl(detail.cover)} title={detail.title} className="detail-cover-img" />
+                </div>
               </div>
               <div className="detail-info">
                 <h2>{displayTitle(detail, langPref)}</h2>
@@ -632,17 +735,24 @@ export function SearchPage() {
                   </div>
                 )}
 
-                {!!detail.tags?.length && (
+                {!!detail.tags?.length && (() => {
+                  const blocked = blockedTags.get(UNISEARCH_SCOPE);
+                  return (
                   <div className="detail-tags">
-                    <div className="detail-tags-head">本作品标签（{detail.tags.length}）· 点击筛选同类 / ⊘ 屏蔽</div>
-                    {detail.tags.map((t, i) => (
-                      <span key={i} className="tag tag-clickable" title={`点击按「${t}」筛选同类`} onClick={() => searchByTag(t)}>
+                    <div className="detail-tags-head">本作品标签（{detail.tags.length}）· 点击筛选同类 / ⊘ 屏蔽 · 已屏蔽 {blocked.length} 个</div>
+                    {detail.tags.map((t, i) => {
+                      const isBlocked = isTagBlocked(t);
+                      return (
+                      <span key={i} className={`tag tag-clickable${isBlocked ? ' is-blocked' : ''}`} title={`点击按「${t}」筛选同类`} onClick={() => searchByTag(t)}>
                         {t}
-                        <button className="tag-block-x" title="屏蔽此标签" onClick={(e) => { e.stopPropagation(); blockTag(t); }}>⊘</button>
+                        <button className={`tag-block-x${isBlocked ? ' blocked' : ''}`} title={isBlocked ? '取消屏蔽此标签' : '屏蔽此标签'} onClick={(e) => { e.stopPropagation(); blockTag(t); }}>{isBlocked ? '⊗' : '⊘'}</button>
                       </span>
-                    ))}
+                      );
+                    })}
+                    {blocked.length > 0 && <button className="tag-clear-blocked" onClick={() => { blockedTags.set(UNISEARCH_SCOPE, []); setResults((list) => applyUnisearchBlocked(list)); toast('已清除全部屏蔽标签'); }}>清除屏蔽</button>}
                   </div>
-                )}
+                  );
+                })()}
 
                 {!!detail.synonyms?.length && (
                   <details className="detail-names">
@@ -734,7 +844,9 @@ export function SearchPage() {
                         <button key={r.id} type="button" className="rel-item rel-item-btn"
                           onClick={() => { if (!openRelated(r.id, r.title, r.cover)) doSearch(r.title, category, 1, false); }}
                           title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内查看）` : `${r.title}（点击站内查看）`}>
-                          <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
+                          <span className="rel-cover-zoom" onClick={(e) => { if (mediaUrl(r.cover)) { e.stopPropagation(); setLightbox({ src: mediaUrl(r.cover), title: r.title }); } }} title="点击放大封面">
+                            <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
+                          </span>
                           <span>{r.title}</span>
                         </button>
                       ))}
@@ -759,8 +871,11 @@ export function SearchPage() {
                               <CoverImage src={c.image} title={c.name} className="char-card-img" />
                               <span className="char-card-shine" />
                               {c.role && <em className="char-card-badge">{charRoleTag(c.role)}</em>}
+                              {c.image && <span className="img-zoom-hint" onClick={(e) => { e.stopPropagation(); setLightbox({ src: c.image!, title: c.name }); }} title="点击放大角色图">⤢</span>}
                             </span>
-                            <span className="char-card-name">{c.name}</span>
+                            <span className="char-card-name">{c.short || c.name}</span>
+                            {c.short && c.short !== c.name && <em className="char-card-short">全称 {c.name}</em>}
+                            {c.animal && <em className="char-card-animal">🐾 {c.animal}</em>}
                             {cv && <em className="rel-cv">CV {cv}</em>}
                           </button>
                         );
@@ -795,16 +910,33 @@ export function SearchPage() {
               <div className="char-avatar-wrap">
                 <CoverImage src={charDetail.image} title={charDetail.name} className="char-avatar" />
                 <span className="char-avatar-ring" aria-hidden="true" />
+                {charDetail.image && <span className="img-zoom-hint" onClick={(e) => { e.stopPropagation(); setLightbox({ src: charDetail.image!, title: charDetail.name }); }} title="点击放大角色图">⤢</span>}
               </div>
               <div className="char-head-info">
                 <h2>{charDetail.name}</h2>
                 <div className="char-head-tags">
                   {charDetail.role && <span className="char-role-pill">{charRoleTag(charDetail.role)}</span>}
+                  {charDetail.animal && <span className="char-animal-pill">🐾 {charDetail.animal}</span>}
+                  {charDetail.group && <span className="char-group-pill">{charDetail.group}</span>}
                   {traits.map((t, ti) => <span key={ti} className="char-trait" style={{ animationDelay: `${260 + ti * 110}ms` }}>{t}</span>)}
                 </div>
-                {charDetail.nameOriginal && <p className="muted sm-text">原名：{charDetail.nameOriginal}</p>}
-                {charDetail.alias && <p className="muted sm-text">别名：{charDetail.alias}</p>}
-                {cv && <p className="sm-text">声优 / CV：<b className="char-cv">{cv}</b></p>}
+                {charDetail.short && charDetail.short !== charDetail.name && (
+                  <p className="sm-text char-short-line"><span className="char-info-k">常用简称</span><b>{charDetail.short}</b></p>
+                )}
+                {charDetail.aliasStd && charDetail.aliasStd !== charDetail.name && (
+                  <p className="sm-text"><span className="char-info-k">圈内通用译名</span>{charDetail.aliasStd}</p>
+                )}
+                {charDetail.nameOriginal && <p className="muted sm-text"><span className="char-info-k">原名</span>{charDetail.nameOriginal}</p>}
+                {charDetail.alias && <p className="muted sm-text"><span className="char-info-k">别名</span>{charDetail.alias}</p>}
+                {(charDetail.birthday || charDetail.bloodType || charDetail.age) && (
+                  <p className="sm-text char-facts-line">
+                    {charDetail.birthday && <span><span className="char-info-k">生日</span>{charDetail.birthday}</span>}
+                    {charDetail.bloodType && <span><span className="char-info-k">血型</span>{charDetail.bloodType}</span>}
+                    {charDetail.age && <span><span className="char-info-k">年龄</span>{charDetail.age}</span>}
+                  </p>
+                )}
+                {charDetail.roleDetail && <p className="sm-text"><span className="char-info-k">身份定位</span>{charDetail.roleDetail}</p>}
+                {cv && <p className="sm-text"><span className="char-info-k">声优 / CV</span><b className="char-cv">{cv}</b></p>}
               </div>
             </div>
             <div className="char-body">
@@ -812,12 +944,22 @@ export function SearchPage() {
               <div className="char-desc-lines">
                 {paras.map((p, i) => <p key={i} style={{ animationDelay: `${180 + i * 90}ms` }}>{p}</p>)}
               </div>
+              {charDetail.followUp && <div className="char-followup"><span className="char-followup-mark">↳</span><span className="char-info-k">后续登场</span>{charDetail.followUp}</div>}
               {detail?.vibe && <div className="char-vibe"><span className="char-vibe-mark">◇</span>{detail.vibe}</div>}
             </div>
           </div>
         </div>
         );
       })()}
+
+      {/* 图片放大灯箱：封面/横幅/角色图全屏查看，滚轮缩放、Esc 关闭 */}
+      {lightbox && (
+        <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+          <button className="lightbox-close" onClick={() => setLightbox(null)} aria-label="关闭"><Icon name="close" size={22} /></button>
+          <img className="lightbox-img" src={lightbox.src} alt={lightbox.title} onClick={(e) => e.stopPropagation()} />
+          <div className="lightbox-caption">{lightbox.title} · 点击空白处 / Esc 关闭</div>
+        </div>
+      )}
     </div>
   );
 }

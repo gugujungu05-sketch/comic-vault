@@ -184,8 +184,39 @@
     $('#modal').innerHTML = html;
     $('#modal').classList.toggle('wide', wide);
     $('#modalMask').classList.add('show');
+    // 弹窗打开时锁定底层页面滚动，避免滚轮/触摸穿透到背后的列表
+    document.body.style.overflow = 'hidden';
   }
-  function closeModal() { $('#modalMask').classList.remove('show'); }
+  function closeModal() {
+    $('#modalMask').classList.remove('show');
+    // 灯箱关闭后不要误解锁：仅当没有灯箱时恢复页面滚动
+    if (!$('#lightboxMask') || !$('#lightboxMask').classList.contains('show')) document.body.style.overflow = '';
+  }
+  /* 图片放大灯箱：作品封面/横幅/角色图/相关作品封面全屏查看 */
+  function openLightbox(src, title) {
+    if (!src) return;
+    let mask = $('#lightboxMask');
+    if (!mask) {
+      mask = document.createElement('div');
+      mask.id = 'lightboxMask';
+      mask.className = 'lightbox-mask';
+      mask.innerHTML = '<button class="lightbox-close" data-action="lightbox-close" aria-label="关闭">×</button><img class="lightbox-img" alt=""><div class="lightbox-cap"></div>';
+      document.body.appendChild(mask);
+      mask.addEventListener('click', (ev) => { if (ev.target === mask) closeLightbox(); });
+    }
+    const img = mask.querySelector('.lightbox-img');
+    img.src = asset(src);
+    img.alt = title || '';
+    mask.querySelector('.lightbox-cap').textContent = (title || '') + ' · 点击空白处 / Esc 关闭';
+    mask.classList.add('show');
+    document.body.style.overflow = 'hidden';
+  }
+  function closeLightbox() {
+    const mask = $('#lightboxMask');
+    if (mask) mask.classList.remove('show');
+    if ($('#modalMask') && $('#modalMask').classList.contains('show')) return; // 详情弹窗仍开着，保持锁定
+    document.body.style.overflow = '';
+  }
   function busy(on, text) {
     state.busy = on;
     const el = $('#busyLabel');
@@ -911,9 +942,9 @@
     </div>` : '';
     openModal(`<div class="uni-detail-modal">
       <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
-      ${d.banner ? `<div class="uni-banner" style="background-image:url('${esc(d.banner)}')"></div>` : ''}
+      ${d.banner ? `<div class="uni-banner uni-zoomable" data-action="uni-lightbox" data-src="${esc(d.banner)}" data-title="${esc(main)}" title="点击放大横幅" style="background-image:url('${esc(d.banner)}')"></div>` : ''}
       <div class="uni-detail-body">
-        <div class="uni-detail-cover">${d.cover ? `<img src="${esc(asset(d.cover))}" />` : '<div class="uni-ph">📖</div>'}</div>
+        <div class="uni-detail-cover uni-zoomable" data-action="uni-lightbox" data-src="${esc(d.cover)}" data-title="${esc(main)}" title="点击放大封面">${d.cover ? `<img src="${esc(asset(d.cover))}" />` : '<div class="uni-ph">📖</div>'}</div>
         <div class="uni-detail-info">
           <h2>${esc(main)}</h2>
           ${uniSub(d, main) ? `<p class="muted uni-alias">${esc(uniSub(d, main))}</p>` : ''}
@@ -930,8 +961,8 @@
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${d.zhPack ? `<span class="btn sm ghost detail-source-local" title="内容已完整收录在本地中文资料包，无需跳转外部网站">🌐 资料来源：${esc(d.zhPackSource || '本地中文资料库')}（站内已完整收录）</span>` : `<a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>`}
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role, d.palette); return `<button type="button" class="rel-item rel-item-btn char-card ${motifClass(d.motif)}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<span class="rel-cover-zoom" data-action="uni-lightbox" data-src="${esc(r.cover)}" data-title="${esc(r.title)}"><img src="${esc(asset(r.cover))}" /></span>` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role, d.palette); return `<button type="button" class="rel-item rel-item-btn char-card ${motifClass(d.motif)}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}${ch.image ? `<span class="img-zoom-hint" data-action="uni-lightbox" data-src="${esc(ch.image)}" data-title="${esc(ch.name)}" title="点击放大角色图">⤢</span>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
@@ -3052,6 +3083,12 @@
         state.uniDetail = null;
         render();
       }
+      else if (a === 'uni-lightbox') {
+        // 图片放大：封面/横幅/角色图/相关作品封面
+        e.preventDefault(); e.stopPropagation();
+        openLightbox(el.dataset.src || '', el.dataset.title || '');
+      }
+      else if (a === 'lightbox-close') { closeLightbox(); }
       else if (a === 'uni-related') {
         // 相关作品站内打开：用列表项做 hint 兜底，避免跳英文 AniList
         e.preventDefault();
@@ -3398,7 +3435,10 @@
     if (e.key === 'Enter' && $('#uniSearchInput') === document.activeElement) {
       const q = $('#uniSearchInput').value.trim(); if (q) { state.uniDetail = null; uniDoSearch(q, 1, false); }
     }
-    if (e.key === 'Escape') closeModal();
+    if (e.key === 'Escape') {
+      if ($('#lightboxMask') && $('#lightboxMask').classList.contains('show')) closeLightbox();
+      else closeModal();
+    }
   });
 
   /* 拖拽：Electron 用 webUtils 拿真实路径；手机端忽略 */

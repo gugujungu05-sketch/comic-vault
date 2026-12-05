@@ -231,10 +231,24 @@ export function ReaderView({
   const [scrollCols, setScrollCols] = useState(scrollColsOf(initialPrefs));
   const [splitWide, setSplitWide] = useState(!!initialPrefs.splitWide);
   const [linkChapters, setLinkChapters] = useState(!!initialPrefs.linkChapters);
-  /* AI 翻译：origIdx → 译文图 URL（服务端缓存），以及正在翻译的原页集合 */
-  const [translated, setTranslated] = useState<Record<number, string>>({});
-  const [translating, setTranslating] = useState<Set<number>>(new Set());
-  const [translateOn, setTranslateOn] = useState(false);
+  /* AI 翻译：译文按「章::原页」隔离存储（避免跨章同号页串台），持久化到 localStorage。
+     translating 用同一复合 key；translateView 控制显示原文/译文（可逐页切换）。 */
+  const TRANS_KEY = `cv-translate:${comicKeyOf(comicId, title)}`;
+  const tkey = useCallback((ci: number, idx: number) => `${chapters[ci]?.id || ci}::${idx}`, [chapters]);
+  const [translated, setTranslated] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem(TRANS_KEY) || '{}'); } catch { return {}; }
+  });
+  const [translating, setTranslating] = useState<Set<string>>(new Set());
+  // 显示模式：original=始终原文 / translated=始终译文 / auto=有译文则显示译文
+  const [translateView, setTranslateView] = useState<'original' | 'translated' | 'auto'>('auto');
+  const [translateOn, setTranslateOn] = useState(false); // 兼容：是否进入翻译态（有译文即为 true）
+  useEffect(() => { try { localStorage.setItem(TRANS_KEY, JSON.stringify(translated)); } catch { /* 配额忽略 */ } }, [TRANS_KEY, translated]);
+  /** 当前显示是否用译文：受显示模式控制 */
+  const showTranslated = (ci: number, idx: number) => {
+    if (translateView === 'original') return false;
+    const url = translated[tkey(ci, idx)];
+    return !!url && (translateView === 'translated' || translateView === 'auto');
+  };
   /* 连续跨章：链式渲染的章节窗口。初始只含当前章，滚动到边界时向前/向后扩展。 */
   const [chainStart, setChainStart] = useState(chapterIndex);
   const [chainEnd, setChainEnd] = useState(chapterIndex);
@@ -550,30 +564,85 @@ export function ReaderView({
     }
   }, [viewPages, pageIndex]);
 
-  /** AI 翻译当前屏：对每个原页调用服务端翻译（看图翻译+原位渲染），结果按 origIdx 缓存。
-      只有非中文生肉才需要；译文图是服务端生成的 PNG，直接替换 img 源，不改原始数据。 */
-  async function translateCurrent() {
-    const pages = uniqueSourcePages().filter((x) => x.p.url);
-    if (!pages.length) { toast('这一页还没有图片', 'err'); return; }
-    setTranslateOn(true);
-    const todo = pages.filter((x) => !translated[x.idx]);
-    if (!todo.length) { toast('本页已翻译'); return; }
-    setTranslating(new Set(todo.map((x) => x.idx)));
-    let ok = 0;
-    for (const { p, idx } of todo) {
-      try {
-        const r = await translation.page(p.url!);
-        setTranslated((m) => ({ ...m, [idx]: r.url.startsWith('/') ? new URL(r.url, location.origin).href : r.url }));
-        ok += 1;
-      } catch (err) {
-        toast(`第 ${idx + 1} 页翻译失败：${(err as Error)?.message || '请检查翻译设置'}`, 'err');
+  /** 视口当前可见的原页（滚动/链式模式下 currentPages 恒为首页，必须按 DOM 视口定位）。
+      返回 { ci, idx, p }：ci 为章索引，idx 为章内原页索引。 */
+  function visibleSourcePages(): { ci: number; idx: number; p: Page }[] {
+    const stage = stageRef.current;
+    if (isScroll && stage) {
+      const stageTop = stage.getBoundingClientRect().top;
+      const anchorY = stageTop + stage.clientHeight * 0.5; // 视口中央
+      const rows = stage.querySelectorAll<HTMLElement>('.cont-row[data-ci][data-pi]');
+      let best: { ci: number; idx: number; p: Page } | null = null;
+      let bestDist = Infinity;
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom < stageTop || rect.top > stageTop + stage.clientHeight) continue;
+        const ci = Number(row.dataset.ci) || chapterIndex;
+        const idx = Number(row.dataset.pi) || 0;
+        const ch = chapters[ci];
+        const p = ch?.pages?.[idx];
+        if (!p?.url) continue;
+        const dist = Math.abs((rect.top + rect.height / 2) - anchorY);
+        if (dist < bestDist) { bestDist = dist; best = { ci, idx, p }; }
       }
+      if (best) return [best];
     }
-    setTranslating(new Set());
-    if (ok) toast(`已翻译 ${ok} 页（译文在原位显示）`);
+    // 非滚动模式（单页/双页）：用当前屏涉及的页
+    const seen = new Set<number>();
+    const out: { ci: number; idx: number; p: Page }[] = [];
+    for (const m of currentPages) {
+      if (seen.has(m.origIdx)) continue;
+      seen.add(m.origIdx);
+      if (m.p.url) out.push({ ci: chapterIndex, idx: m.origIdx, p: m.p });
+    }
+    if (!out.length && chapter?.pages[pageIndex]?.url) out.push({ ci: chapterIndex, idx: pageIndex, p: chapter.pages[pageIndex] });
+    return out;
   }
 
-  /** 当前屏涉及的"原页"去重列表（拆分后的左右半指向同一原页，只算一次） */
+  /** 调用服务端翻译一页并把译文 URL 写入按章隔离的缓存（服务端已按图片 SHA+配置缓存，重复调用秒回）。 */
+  async function translateOne(ci: number, idx: number, p: Page): Promise<boolean> {
+    const key = tkey(ci, idx);
+    try {
+      const r = await translation.page(p.url!);
+      const url = r.url.startsWith('/') ? new URL(r.url, location.origin).href : r.url;
+      setTranslated((m) => ({ ...m, [key]: url }));
+      return true;
+    } catch (err) {
+      toast(`第 ${idx + 1} 页翻译失败：${(err as Error)?.message || '请检查翻译设置'}`, 'err');
+      return false;
+    }
+  }
+
+  /** AI 翻译「当前正在看的这一页」——按视口定位，链式滚动也能翻到哪译到哪。 */
+  async function translateCurrent() {
+    const pages = visibleSourcePages();
+    if (!pages.length) { toast('这一页还没有图片', 'err'); return; }
+    const todo = pages.filter((x) => !translated[tkey(x.ci, x.idx)]);
+    if (!todo.length) { setTranslateOn(true); setTranslateView('auto'); toast('本页已翻译（已切到译文）'); return; }
+    setTranslateOn(true);
+    setTranslateView('auto');
+    setTranslating(new Set(todo.map((x) => tkey(x.ci, x.idx))));
+    let ok = 0;
+    for (const { ci, idx, p } of todo) if (await translateOne(ci, idx, p)) ok += 1;
+    setTranslating(new Set());
+    if (ok) toast(`已翻译当前页 ${ok} 张（译文在原位显示，可切换原文/译文）`);
+  }
+
+  /** 预翻译：提前把整章所有页翻译好，之后阅读直接命中本地译文，无需逐页等待。 */
+  async function pretranslateChapter() {
+    const pages = (chapter?.pages || []).filter((p) => p.url);
+    if (!pages.length) { toast('本章还没有图片', 'err'); return; }
+    const todo = pages.filter((_, idx) => !translated[tkey(chapterIndex, idx)]);
+    if (!todo.length) { toast('本章已全部预翻译'); return; }
+    setTranslating(new Set(todo.map((p) => tkey(chapterIndex, chapter.pages.indexOf(p)))));
+    toast(`开始预翻译本章 ${todo.length} 页，可继续阅读…`);
+    let ok = 0;
+    for (const p of todo) if (await translateOne(chapterIndex, chapter.pages.indexOf(p), p)) ok += 1;
+    setTranslating(new Set());
+    toast(`预翻译完成 ${ok}/${todo.length} 页`);
+  }
+
+  /** 当前屏涉及的"原页"去重列表（拆分后的左右半指向同一原页，只算一次）——存图仍用 */
   function uniqueSourcePages(): { p: Page; idx: number }[] {
     const seen = new Set<number>();
     const out: { p: Page; idx: number }[] = [];
@@ -959,14 +1028,23 @@ export function ReaderView({
             className={`btn sm ${translateOn ? 'primary' : 'ghost'}`}
             onClick={translateCurrent}
             disabled={translating.size > 0}
-            title="AI 翻译当前页（生肉→中文，译文排回原位）"
+            title="AI 翻译正在看的这一页（生肉→中文，译文排回原位）"
           >
-            <Icon name="globe" size={15} /> {translating.size > 0 ? '翻译中…' : translateOn ? '重新翻译' : 'AI 翻译'}
+            <Icon name="globe" size={15} /> {translating.size > 0 ? `翻译中 ${translating.size}` : '翻本页'}
           </button>
-          {translateOn && (
-            <button className="btn sm ghost" onClick={() => setTranslateOn(false)} title="还原为原图">
-              <Icon name="refresh" size={15} /> 还原
-            </button>
+          <button
+            className="btn sm ghost"
+            onClick={pretranslateChapter}
+            disabled={translating.size > 0}
+            title="提前翻译整章，之后阅读直接看译文，无需逐页等待"
+          >
+            <Icon name="download" size={14} /> 预翻译本章
+          </button>
+          {Object.keys(translated).length > 0 && (
+            <span className="translate-switch" title="切换原文 / 译文">
+              <button className={translateView === 'original' ? 'active' : ''} onClick={() => setTranslateView('original')}>原文</button>
+              <button className={translateView === 'translated' || translateView === 'auto' ? 'active' : ''} onClick={() => { setTranslateView('translated'); setTranslateOn(true); }}>译文</button>
+            </span>
           )}
           <button
             className={`btn sm ${panel === 'settings' ? 'primary' : 'ghost'}`}
@@ -1017,7 +1095,7 @@ export function ReaderView({
                       key={m.key}
                       m={m}
                       className={mode === 'webtoon' ? 'webtoon-page' : 'cont-page'}
-                      overrideUrl={translateOn ? translated[m.origIdx] : undefined}
+                      overrideUrl={showTranslated(srow.ci, m.origIdx) ? translated[tkey(srow.ci, m.origIdx)] : undefined}
                       alt={mediaIsWide(m) ? '跨页大图' : `${chapters[srow.ci]?.title || ''} 第 ${srow.pi + 1} 页${m.half === 'l' ? '（左）' : m.half === 'r' ? '（右）' : ''}`}
                       loading={ri < 3 ? 'eager' : 'lazy'}
                       style={{ maxWidth: fit === 'original' ? `${zoom * 100}%` : undefined }}
@@ -1048,11 +1126,11 @@ export function ReaderView({
               key={m.key}
               m={m}
               className=""
-              overrideUrl={translateOn ? translated[m.origIdx] : undefined}
+              overrideUrl={showTranslated(chapterIndex, m.origIdx) ? translated[tkey(chapterIndex, m.origIdx)] : undefined}
               alt={`第 ${pageIndex + i + 1} 页${m.half === 'l' ? '（左）' : m.half === 'r' ? '（右）' : ''}`}
               draggable={false}
               onLoad={() => setLoaded(true)}
-              style={{ opacity: translating.has(m.origIdx) ? 0.5 : loaded ? 1 : 0.6, width: fit === 'original' ? `${zoom * 100}%` : undefined }}
+              style={{ opacity: translating.has(tkey(chapterIndex, m.origIdx)) ? 0.5 : loaded ? 1 : 0.6, width: fit === 'original' ? `${zoom * 100}%` : undefined }}
             />
           )) : (
             <div className="reader-empty" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', color: 'var(--text-2, #8899aa)' }}>

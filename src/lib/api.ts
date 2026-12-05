@@ -1069,12 +1069,27 @@ export const sources = {
     request<{ ok: boolean; message?: string; error?: string }>(`/api/sources/${id}/account-login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, password }),
     }),
+  /** 同步该源站点书架/收藏/阅读记录（需先登录，返回 remote 条目） */
+  syncShelf: (id: string) => request<{
+    ok: boolean; supported?: boolean; needLogin?: boolean; error?: string;
+    items?: { id: string; title: string; cover: string; url: string; category: string; progress?: string; updatedAt?: number }[];
+    source?: string; syncedAt?: number;
+  }>(`/api/sources/${id}/sync-shelf`),
 
   search: (id: string, kw: string, page = 1, blocked?: string[]) => {
     const q = new URLSearchParams({ kw, page: String(page) });
     if (blocked?.length) q.set('blocked', blocked.join(','));
     return request<{ items: SourceSearchItem[]; url: string }>(
       `/api/sources/${id}/search?${q.toString()}`,
+    );
+  },
+
+  /** 按题材标签本地反查同类（用已抓取的书名→标签索引，不依赖源站搜索） */
+  byTags: (id: string, tags: string[], blocked?: string[]) => {
+    const q = new URLSearchParams({ tags: tags.join(',') });
+    if (blocked?.length) q.set('blocked', blocked.join(','));
+    return request<{ items: SourceSearchItem[] }>(
+      `/api/sources/${id}/by-tags?${q.toString()}`,
     );
   },
 
@@ -1127,6 +1142,27 @@ export const sources = {
   }>(`/api/sources/import/progress${taskId ? '?taskId=' + encodeURIComponent(taskId) : ''}`),
 };
 
+/** 更新/上新检测：订阅在线书源作品，服务端定时重抓详情比对章节，发现新话自动提示/导入 */
+export interface Subscription {
+  id: string; sourceId: string; sourceName: string; url: string; title: string; cover?: string | null;
+  comicId?: string | null; enabled: boolean; autoDownload: boolean; intervalMin: number;
+  chapterCount: number; latestChapterTitle?: string; newCount?: number;
+  lastCheckAt?: number; lastError?: string; checking?: boolean; createdAt: number;
+}
+export const subscriptions = {
+  list: () => request<{ subscriptions: Subscription[] }>('/api/subscriptions'),
+  add: (b: { sourceId: string; url: string; title?: string; cover?: string; intervalMin?: number; autoDownload?: boolean }) =>
+    request<{ ok: boolean; subscription: Subscription }>('/api/subscriptions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b),
+    }),
+  update: (id: string, b: Partial<Pick<Subscription, 'enabled' | 'autoDownload' | 'intervalMin'>>) =>
+    request<{ ok: boolean }>(`/api/subscriptions/${id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b),
+    }),
+  remove: (id: string) => request<{ ok: boolean }>(`/api/subscriptions/${id}`, { method: 'DELETE' }),
+  check: (id: string) => request<{ ok: boolean; fresh: number; imported: number; subscription: Subscription }>(`/api/subscriptions/${id}/check`, { method: 'POST' }),
+};
+
 /** AI 翻译（生肉漫画 → 中文）：多模态模型看图翻译 + 服务端底图修补/原位渲染 */
 export const translation = {
   config: () => request<TranslateConfig>('/api/translate/config'),
@@ -1160,12 +1196,13 @@ export const unisearch = {
       sort: { key: string; label: string }[]; status: { key: string; label: string }[];
       country: { key: string; label: string }[]; format: { key: string; label: string }[]; years: number[]; source: string;
     }>('/api/unisearch/filters'),
-  search: (q: string, type: string = 'all', page: number = 1, genre: string = '', filters: UniFilters = {}) => {
+  search: (q: string, type: string = 'all', page: number = 1, genre: string = '', filters: UniFilters = {}, tags: string[] = []) => {
     const p = new URLSearchParams();
     if (q) p.set('q', q);
     p.set('type', type);
     p.set('page', String(page));
     if (genre) p.set('genre', genre);
+    if (tags.length) p.set('tags', tags.join(','));
     if (filters.sort) p.set('sort', filters.sort);
     if (filters.status) p.set('status', filters.status);
     if (filters.country) p.set('country', filters.country);
