@@ -905,6 +905,36 @@ export function SearchPage() {
             <div className="char-fx-field" aria-hidden="true">
               {Array.from({ length: 14 }, (_, i) => <i key={i} style={{ ['--p' as string]: i } as React.CSSProperties} />)}
             </div>
+            {/* 主题场景层：按作品切换完全不同的视觉语言（档案袋 / 舞台 / 魔法结界） */}
+            {motif === 'motif-ghost-office' && (
+              <div className="char-scene scene-dossier" aria-hidden="true">
+                <span className="dossier-rules" />
+                <span className="dossier-tab">CASE FILE / 案件档案</span>
+                <span className="dossier-stamp">机密</span>
+                <span className="dossier-no">NO.{(detail?.characters?.findIndex((c) => c.name === charDetail.name) ?? 0) + 1} · 探员记录</span>
+                <span className="dossier-clip" />
+                <span className="dossier-barcode" />
+              </div>
+            )}
+            {motif === 'motif-idol-stage' && (
+              <div className="char-scene scene-stage" aria-hidden="true">
+                <span className="stage-beam stage-beam-1" />
+                <span className="stage-beam stage-beam-2" />
+                <span className="stage-beam stage-beam-3" />
+                <span className="stage-glowsticks" />
+                <span className="stage-floor" />
+                <span className="stage-neon">● LIVE</span>
+              </div>
+            )}
+            {motif === 'motif-magical-girl' && (
+              <div className="char-scene scene-magic" aria-hidden="true">
+                <span className="magic-circle" />
+                <span className="magic-ribbon" />
+                <span className="magic-star star-a">✦</span>
+                <span className="magic-star star-b">✧</span>
+                <span className="magic-star star-c">✦</span>
+              </div>
+            )}
             <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
               <div className="char-avatar-wrap">
@@ -913,7 +943,7 @@ export function SearchPage() {
                 {charDetail.image && <span className="img-zoom-hint" onClick={(e) => { e.stopPropagation(); setLightbox({ src: charDetail.image!, title: charDetail.name }); }} title="点击放大角色图">⤢</span>}
               </div>
               <div className="char-head-info">
-                <h2>{charDetail.name}</h2>
+                <h2 data-mami={/巴麻美|Mami|マミ/.test(charDetail.name) ? '1' : undefined}>{charDetail.name}</h2>
                 <div className="char-head-tags">
                   {charDetail.role && <span className="char-role-pill">{charRoleTag(charDetail.role)}</span>}
                   {charDetail.animal && <span className="char-animal-pill">🐾 {charDetail.animal}</span>}
@@ -991,7 +1021,7 @@ function charTheme(name: string, role?: string, palette?: { primary: string; dee
 function motifClass(motif?: string): string {
   const ok = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary',
     'blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft',
-    'volleyball-court','titan-wall'];
+    'volleyball-court','titan-wall','magical-girl'];
   return motif && ok.includes(motif) ? `motif-${motif}` : '';
 }
 /** 角色定位徽章文案（中文优先） */

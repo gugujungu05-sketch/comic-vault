@@ -66,7 +66,7 @@
     if (palette && palette.primary) return { hue, ...palette };
     return { hue, primary: `hsl(${hue} 82% 64%)`, deep: `hsl(${hue} 78% 42%)`, glow: `hsl(${hue} 95% 60%)`, soft: `hsl(${hue} 70% 94%)` };
   }
-  const MOTIFS = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary','blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft','volleyball-court','titan-wall'];
+  const MOTIFS = ['ghost-office','idol-stage','elf-magic','curse-energy','spy-family','apothecary','blue-prison','chainsaw-dark','student-council','dungeon-cooking','cosplay-craft','volleyball-court','titan-wall','magical-girl'];
   function motifClass(motif) { return motif && MOTIFS.indexOf(motif) >= 0 ? `motif-${motif}` : ''; }
   function charRoleTag(role) {
     if (!role) return '';
@@ -3111,6 +3111,9 @@
         openModal(`<div class="char-detail-modal char-reveal ${motifCls} fx-${d0.fx || 'default'}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
           <div class="char-aura" aria-hidden="true"><span></span><span></span><span></span></div>
           <div class="char-fx-field" aria-hidden="true">${Array.from({length:14},(_,i)=>`<i style="--p:${i}"></i>`).join('')}</div>
+          ${d0.motif === 'ghost-office' ? `<div class="char-scene scene-dossier" aria-hidden="true"><span class="dossier-rules"></span><span class="dossier-tab">CASE FILE / 案件档案</span><span class="dossier-stamp">机密</span><span class="dossier-no">NO.${(state.uniDetail && state.uniDetail.characters ? state.uniDetail.characters.findIndex(x=>x.name===ch.name)+1 : 1)} · 探员记录</span><span class="dossier-clip"></span><span class="dossier-barcode"></span></div>` : ''}
+          ${d0.motif === 'idol-stage' ? `<div class="char-scene scene-stage" aria-hidden="true"><span class="stage-beam stage-beam-1"></span><span class="stage-beam stage-beam-2"></span><span class="stage-beam stage-beam-3"></span><span class="stage-glowsticks"></span><span class="stage-floor"></span><span class="stage-neon">● LIVE</span></div>` : ''}
+          ${d0.motif === 'magical-girl' ? `<div class="char-scene scene-magic" aria-hidden="true"><span class="magic-circle"></span><span class="magic-ribbon"></span><span class="magic-star star-a">✦</span><span class="magic-star star-b">✧</span><span class="magic-star star-c">✦</span></div>` : ''}
           <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
           <div class="char-head">
             <div class="char-avatar-wrap">
@@ -3118,7 +3121,7 @@
               <span class="char-avatar-ring" aria-hidden="true"></span>
             </div>
             <div class="char-head-info">
-              <h2>${esc(ch.name)}</h2>
+              <h2${/巴麻美|Mami|マミ/.test(ch.name) ? ' data-mami="1"' : ''}>${esc(ch.name)}</h2>
               <div class="char-head-tags">
                 ${ch.role ? `<span class="char-role-pill">${esc(charRoleTag(ch.role))}</span>` : ''}
                 ${traits.map((t, ti) => `<span class="char-trait" style="animation-delay:${260 + ti * 110}ms">${esc(t)}</span>`).join('')}
