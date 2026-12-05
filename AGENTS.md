@@ -254,3 +254,11 @@
 - 桌面/移动原生端本无搜索记录功能，源码未改；仅同步版本号重打包保持三端一致。
 - 版本 web 2.7.0.83.0 / desktop 3.4.0.74.0 / android 3.4.0.75.0(code89) / build87，SW v103。
 - 浏览器实测（Chromium）：初始 `panelVisible=false,inputFocused=false`；点按钮 `panelVisible=true,toggleActive=true`；Esc / 点外部 / 聚焦输入框均 `panelVisible=false`，RESULT=PASS。
+
+## 手机端详情弹窗空白竖线 + 角色字段挤成一坨（v104 / SW v104 / 2026-12-05）
+- 用户反馈（手机截图）：「详情弹窗 banner 下面一大片空白和竖线，标题被挤到很下面；角色弹窗生日/血型/年龄后面空很多、和前面挤一起」。
+- 详情弹窗根因：手机端 `.detail-body` 改 column 后，`.detail-cover-wrap{flex:none;align-self:center}` 使封面宽塌成 0，但内图 `min-height:250px` 撑出 250px 空白，封面图被压成 2px 竖线 → 就是截图的大白块+竖线。
+  - 修复 `src/styles.css`（及 desktop/app/app.css 的 uni-detail-cover）：手机端封面给明确 `width:120px`、图 `height:160px;min-height:0;object-fit:cover`，align-self 改 flex-start。实测封面 120×160 正常显示，info top 从 500→398，竖线空白消失。
+- 角色字段根因：手机端两处 @media 互相覆盖——`.char-head-info p.sm-text{display:block}` 覆盖了 `.char-facts-line{display:flex}`，加上 char-info-k 的 `::after ' · '`，导致「生日6月7日血型A」挤成一坨。
+  - 修复 `src/styles.css`（及 desktop/app/app.css）：手机端 `.char-facts-line` 显式 `display:flex;flex-direction:column`，每个字段 span 独占一行，`.char-info-k` 固定 min-width:56px 左对齐，去掉 ::before/::after 分隔符。实测三字段 top 329/353/376 各占一行，与原名/身份定位格式统一。
+- 版本 web 2.7.0.84.0 / desktop 3.4.0.75.0 / android 3.4.0.76.0(code90)，SW v104；三端同步，APK/AppImage 已重打包。

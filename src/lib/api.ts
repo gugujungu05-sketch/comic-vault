@@ -1069,8 +1069,10 @@ export const sources = {
     request<{ ok: boolean; message?: string; error?: string }>(`/api/sources/${id}/account-login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, password, captcha }),
     }),
-  /** 站内显示站点登录验证码（后端代理，保持同一 cookie 会话） */
-  captchaUrl: (id: string, nonce: number | string = Date.now()) => `/api/sources/${encodeURIComponent(id)}/captcha?t=${nonce}`,
+  /** 站内显示站点登录验证码（后端代理，保持同一 cookie 会话）。
+   *  必须走 absoluteUrl 补 apiBase 域名与 sharecode，否则在 GitHub Pages 等跨域部署下
+   *  <img src> 会打到静态站返回 404 HTML，表现为验证码破图。 */
+  captchaUrl: (id: string, nonce: number | string = Date.now()) => absoluteUrl(`/api/sources/${encodeURIComponent(id)}/captcha?t=${nonce}`),
   /** 同步该源站点书架/收藏/阅读记录（需先登录，返回 remote 条目） */
   syncShelf: (id: string) => request<{
     ok: boolean; supported?: boolean; needLogin?: boolean; error?: string;

@@ -1645,6 +1645,9 @@
     const website = info?.website || '';
     const canPwd = !!info?.canPasswordLogin;
     const hasCaptcha = !!info?.hasCaptcha;
+    // 验证码图片 URL 必须走 asset() 补全后端域名与 sharecode（同源部署原样返回），
+    // 否则跨域/托管环境下 <img src> 裸相对路径会 404 破图。不要经过 esc()，避免 & 被转义。
+    const captchaSrc = asset(`/api/sources/${encodeURIComponent(sid)}/captcha?t=${Date.now()}`);
     openModal(`<h3>站点账号（可选） · ${esc(src?.name || '书源')}</h3>
       <p class="muted" style="font-size:12px;margin:6px 0 10px;line-height:1.7">
         登录<b>不是必须</b>的，不登录也能浏览、搜索、看免费内容。登录只用于<b>同步书架 / 收藏</b>或<b>解锁会员/受限内容</b>（和 kira / ciallo reader 一样）。
@@ -1658,7 +1661,7 @@
         <div class="row" style="gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
           <input class="input" id="srcAcctUser" placeholder="用户名 / 邮箱" style="flex:1;min-width:120px" />
           <input class="input" id="srcAcctPwd" type="password" placeholder="密码" style="flex:1;min-width:120px" />
-          ${hasCaptcha ? `<img src="/api/sources/${encodeURIComponent(sid)}/captcha?t=${Date.now()}" alt="验证码" title="点击刷新" data-action="src-account-captcha-refresh" style="height:34px;min-width:88px;background:#fff;border-radius:4px;cursor:pointer" />
+          ${hasCaptcha ? `<img src="${captchaSrc}" alt="验证码" title="点击刷新" data-action="src-account-captcha-refresh" style="height:34px;min-width:88px;background:#fff;border-radius:4px;cursor:pointer" />
           <input class="input" id="srcAcctCaptcha" placeholder="图形验证码" style="width:110px" />` : ''}
           <button class="btn primary" data-action="src-account-pwd">直接登录</button></div></div>` : ''}
       <div class="card" style="padding:12px">
