@@ -60,6 +60,16 @@
   后端 `jsSyncShelf()` + `GET /api/sources/:id/sync-shelf`；前端书架新增「站点同步」视图（remote_ 前缀隔离）。
   追更走已有 `/api/subscriptions` 后端（`server/updates.js`），React 详情页加「追更上新」按钮 + 订阅管理弹窗。
   客观限制：仅部分源开放书架接口，需真实第三方账号，cookie 失效/站点改版会失败。
+- **角色动效主题化（2026-12-05）**：角色弹窗按作品 motif 切换完全不同的视觉语言与入场动画，不再是通用缩放：
+  `ghost-office`=档案袋（撕封入场/横线纸/机密印章/CASE FILE/条形码）、`idol-stage`=舞台（幕布升起/聚光灯/荧光棒海/霓虹LIVE）、
+  `magical-girl`=魔法结界（魔法阵/黄丝带/星光，巴麻美 `data-mami` 触发符号化"断"闪白，无血腥）。
+  场景层 `.char-scene` 在 React 的 `SearchPage.tsx` 与桌面/移动 `app.js` 三端一致，CSS 在 `styles.css` 与 `app.css` 同步。
+  关键坑：`.char-detail > *` 的 z-index/position 规则必须用 `:not(.char-scene)` 排除场景层，否则场景被压到内容下/定位错乱；
+  档案纸是浅色，需强制 `.motif-ghost-office .char-desc-lines p` 等正文 `color:#23282c !important`，否则跟随浅色主题变量看不清。
+  `motifClass()` 白名单需含 `magical-girl` 才会生效。
+- **本地中文包（2026-12-05）**：新增《魔法少女小圆》（`scripts/add_madoka.py`，8 角色含巴麻美，AniList 真实图片 base64，
+  motif=magical-girl）；`scripts/enrich_birthdays_from_anilist.py` 批量补真实生日/血型/年龄（补中 128 人，清理 13 条模糊误匹配）。
+  译名纠偏：宣雅炫是圈内通用译名（manhwaindex 官方），主名必须是宣雅炫，孙雅贤只是又译；出道死角色补至 14 人（含车尤金/柳清佑/申在贤）。
 
 - 所有 `/api/` 响应强制 `no-store, no-cache, must-revalidate` + `Pragma: no-cache` + `Expires: 0`，移除 ETag（`server/index.js` 全局中间件）。
   根因：详情接口曾只返回 ETag 无 Cache-Control，浏览器缓存了修复前《怪谈上班》串台海贼王的旧响应，后端改好后用户仍一直命中旧缓存。
