@@ -3079,7 +3079,7 @@
   }
   /** AI 翻译配置面板：多模态大模型看图翻译生肉漫画，服务端原位渲染（与网站设置页一致） */
   const TR_PRESETS = {
-    glm46v: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6v', label: '智谱 GLM · 识别+翻译分离（国内直连 · 已配好 · 推荐）' },
+    glm45v: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5v', label: '智谱 GLM · 识别+翻译分离（推荐 · glm-4.5v 定位准）' },
     gemini: { provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', label: 'Google Gemini（识图最准 · 需访问谷歌）' },
     siliconflow: { provider: 'custom', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-VL-32B-Instruct', label: '硅基流动 Qwen-VL（国内直连）' },
     openai: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', label: 'OpenAI GPT-4o（付费）' },
@@ -3125,7 +3125,7 @@
             ${[['auto','自动检测（按日文）'],['ja','日语生肉'],['ko','韩语生肉'],['en','英语生肉'],['zh','中文']].map(([v,l]) => `<option value="${v}" ${(t.sourceLang||'auto')===v?'selected':''}>${l}</option>`).join('')}
           </select></label>
         <label class="field" style="flex:1 1 160px"><span>文本翻译模型（极快）</span>
-          <input class="input" id="trTextModel" value="${esc(t.textModel || 'glm-4.5-air')}" placeholder="glm-4.5-air" /></label>
+          <input class="input" id="trTextModel" value="${esc(t.textModel || 'glm-4-flash')}" placeholder="glm-4-flash" /></label>
       </div>
       <label class="field" style="margin-top:8px"><span>AI 训练词 · 术语表（分号分隔，专有名词全篇一致）</span>
         <input class="input" id="trTerms" value="${esc(t.terms || '')}" placeholder="例：神=神明; モノ=东西; 遺物神=遗物神" /></label>
@@ -3615,7 +3615,7 @@
           model: $('#trModel')?.value.trim() || '',
           decoupled: $('#trDecoupled') ? $('#trDecoupled').checked : true,
           sourceLang: $('#trSource')?.value || 'auto',
-          textModel: $('#trTextModel')?.value.trim() || 'glm-4.5-air',
+          textModel: $('#trTextModel')?.value.trim() || 'glm-4-flash',
           terms: $('#trTerms')?.value.trim() || '',
           targetLang: $('#trLang')?.value.trim() || '简体中文',
           fontSizeOffset: Number($('#trSize')?.value) || 0,

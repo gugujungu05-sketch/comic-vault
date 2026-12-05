@@ -30,7 +30,20 @@ async function getCanvas() {
   if (_canvas) return _canvas;
   if (_canvasTried) return null;
   _canvasTried = true;
-  try { _canvas = await import('@napi-rs/canvas'); } catch { _canvas = null; }
+  try {
+    _canvas = await import('@napi-rs/canvas');
+    // 关键：@napi-rs/canvas 默认只自动注册 Noto Sans CJK JP，简体专用字会渲染成方框□。
+    // 显式注册系统的 Noto Sans CJK SC/TC（.ttc 用字体名注册），确保简体译文不缺字。
+    try {
+      const { GlobalFonts } = _canvas;
+      if (/linux/i.test(process.platform)) {
+        for (const f of ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+                         '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc']) {
+          try { GlobalFonts.registerFromPath(f, 'Noto Sans CJK SC'); } catch { /* 文件不存在则忽略 */ }
+        }
+      }
+    } catch { /* 字体注册失败不影响主流程 */ }
+  } catch { _canvas = null; }
   return _canvas;
 }
 import { DATA_DIR, STORE_DIR, loadDb, saveDbSoon } from './store.js';
@@ -97,6 +110,7 @@ async function googleFreeTranslate(texts, from, to) {
    {LANG} = 目标语言；{TERMS} = 术语表；{TEXTS} = 待译台词 JSON 数组。 */
 const DEFAULT_TRANSLATE_PROMPT = `你是专业漫画翻译，把下列{SOURCE}台词翻译成{LANG}。
 要求：口语化、简洁、符合角色语气；专有名词保持一致；只翻译不解释。
+【语言纯净】译文必须是纯{LANG}：不要保留日文假名/韩文/英文原字，不要输出□□或占位符；若原文是拟声词，用{LANG}的拟声表达。
 术语表（必须遵守）：{TERMS}
 严格只输出 JSON 数组 ["译1","译2",...]，数量与输入一致：
 {TEXTS}`;
@@ -115,21 +129,23 @@ function cfg() {
   const def = PROVIDER_DEFAULTS[provider];
   let model = String(t.model || def.model || '');
   const isBigmodel = /bigmodel\.cn/i.test(String(t.baseUrl || ''));
-  // 历史坏配置自动修复（实测 2026-12-04）：
-  //  - glm-5.3-flash / glm-4.1v-thinking-flash 是 thinking 模型：真实漫画页思考链吃掉全部 max_tokens，
-  //    content 为空 且 耗时 70~150s（远超 120s 超时）→ "翻译没用/转圈失败"。
-  //  - glm-4v-flash / glm-4v-plus 是非 thinking 但文字框坐标是编造的（全挤角落/均匀网格）→ 定位失败。
-  //  - glm-4.6v + thinking:disabled + detail:low 实测 13s、定位准、竖排识别正确 → 视觉识别最佳。
-  // 解耦模式下 model 用于视觉识别，强制修到 glm-4.6v。
-  if (isBigmodel && /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-4v-plus|glm-5\.3-flash|glm-5\.4|glm-5)$/i.test(model)) {
-    model = 'glm-4.6v';
-  }
-  // 文本翻译模型（解耦模式专用）：纯文本极快（1~6s）。默认 glm-4.5-air；坏模型自动修复。
-  let textModel = String(t.textModel || 'glm-4.5-air');
-  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-5\.3-flash)$/i.test(textModel)) textModel = 'glm-4.5-air';
+  // 视觉识别模型选择（实测 2026-12-05 真实漫画页）：
+  //  - glm-4.6v：真实页 120s 超时无响应（"翻译本章只翻一两页"的真凶）——不再作为默认。
+  //  - glm-5.3-flash / glm-5.4 / glm-5：是纯文本模型，看图直接 400 Bad Request——不可用。
+  //  - glm-4v-flash/plus：坐标编造（挤角落/均匀网格）——不可用。
+  //  - glm-4.1v-thinking-flash：thinking 吃掉 token 且慢——不可用。
+  //  - glm-4.5v：真实页 9s 返回、坐标准、能框住整段正文——当前 BigModel 最佳视觉模型。
+  // 解耦模式下 model 用于视觉识别；只把「已知不可用」的模型修到 glm-4.5v，保留用户自定义的有效模型。
+  const BAD_VISION = /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-4v-plus|glm-5\.3-flash|glm-5\.4|glm-5)$/i;
+  if (isBigmodel && BAD_VISION.test(model)) model = 'glm-4.5v';
+  // 文本翻译模型（解耦模式专用）：实测 2026-12-05 真实台词：
+  //  - glm-4.5-air：返回空内容（模型已下线/异常）→ 译文大面积缺失，"翻了等于没翻"。
+  //  - glm-4-flash：6/6 句全部正确翻译成中文，快且稳——当前默认。
+  let textModel = String(t.textModel || 'glm-4-flash');
+  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-5\.3-flash|glm-4\.5v|glm-4\.5-air)$/i.test(textModel)) textModel = 'glm-4-flash';
   // 谷歌免费后端需要一个视觉模型来识别文字框（参考 Venera：本机 OCR，这里用视觉模型代替本机 OCR）。
-  let detectorModel = String(t.detectorModel || 'glm-4.6v');
-  if (isBigmodel && /^(glm-5\.3-flash|glm-5\.4)$/i.test(detectorModel)) detectorModel = 'glm-4.6v';
+  let detectorModel = String(t.detectorModel || 'glm-4.5v');
+  if (isBigmodel && BAD_VISION.test(detectorModel)) detectorModel = 'glm-4.5v';
   const sourceLang = String(t.sourceLang || 'auto');
   return {
     provider,
@@ -308,7 +324,7 @@ async function chatCompletion(conf, { model, messages, maxTokens, thinking, time
     const msg = j?.choices?.[0]?.message || {};
     // 部分模型把正文写在 reasoning_content（思考链）里，content 空时兜底取它
     const content = msg.content || msg.reasoning_content;
-    if (!content) throw new Error('模型未返回内容');
+    if (!content || !String(content).trim()) throw new Error('模型未返回内容');
     return typeof content === 'string' ? content : JSON.stringify(content);
   } finally { clearTimeout(timer); }
 }
@@ -341,7 +357,8 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 每一只框必须【紧贴一处文字段落】，宽高都不要超过整幅画面的 30%；一个气泡内有多行时框住整个气泡文字块即可，但绝不要把人物/背景一起框进去。
 
 字段规范（务必严格遵守）：
-- box：[x1,y1,x2,y2] 0-1000归一化坐标，紧贴文字真实位置，误差不超过文字边缘几个像素。
+- box：[x1,y1,x2,y2] 【必须是 0-1000 之间的整数】的归一化坐标（左上角=0,0，右下角=1000,1000），
+  绝不是图片的像素坐标！例如文字在图片正中，box 约是 [400,400,600,600]；紧贴文字真实位置。
 - text：该框内的原文（日文/韩文/英文等），逐字抄录，不要翻译。
 - vertical：竖排文字（自上而下书写）为true，横排为false。日文漫画家竖排极多，请仔细判断。
 - color：文字主体颜色的十六进制（如 #ffffff）；取不准时给最接近的。
@@ -351,28 +368,77 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 - effect：特效字类型——"none"/"sound"(拟声词)/"explosion"(爆炸式放射)/"speed"(速度线)/"outline"(重描边)。
 只输出JSON，不要任何解释。`;
 
-async function detectRegions(conf, buf) {
-  // 关键：缩小 + 压 JPEG，避免把 1.7MB 无损 PNG 丢给模型
+/**
+ * 视觉识别：把页面交给多模态模型，返回文字框 JSON。
+ * 实测教训（2026-12-05 真实漫画页）：
+ *  - 之前「缩到 760px + detail:low + glm-4.6v」→ 真实页 120s 超时，只有极少数页侥幸返回 = "只翻一两页"。
+ *  - 改为「宽 1100px + detail:auto + glm-4.5v」→ 真实页 9s 返回、坐标准、能框住整段正文。
+ *  - 超长拼接图（高/宽 > 2.5，实测有 1140x19500）整张送模型必糊：按宽度切成多段分别识别，再拼回纵坐标。
+ *  - 视觉模型候选降级：首选模型超时/报错时依次尝试后备，保证"能出图"优先。
+ */
+async function detectRegions(conf, buf, overridePrompt = null) {
   const { default: sharp } = await import('sharp').catch(() => ({ default: null }));
-  let sendBuf = buf;
-  if (sharp) {
-    try { sendBuf = await sharp(buf).resize({ width: 760, withoutEnlargement: true }).jpeg({ quality: 76 }).toBuffer(); }
-    catch { sendBuf = buf; }
-  }
-  const model = conf.provider === 'google' ? conf.detectorModel : conf.model;
   const isBigmodel = /bigmodel\.cn/i.test(conf.baseUrl);
   const thinking = isBigmodel ? { type: 'disabled' } : null;
-  const raw = await chatCompletion(conf, {
-    model,
-    messages: [{ role: 'user', content: [
-      { type: 'text', text: DETECT_PROMPT },
-      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${sendBuf.toString('base64')}`, detail: 'low' } },
-    ] }],
-    maxTokens: 4096,
-    thinking,
-    timeoutMs: 90000,
-  });
-  return raw;
+  const primary = conf.provider === 'google' ? conf.detectorModel : conf.model;
+
+  // 构造待发送图片：限制宽 1100；超长图按「整页高度不超过 2600」切成多段
+  const segments = [];
+  if (sharp) {
+    try {
+      const meta = await sharp(buf).metadata();
+      const W = meta.width || 1000, H = meta.height || 1400;
+      const scaleW = Math.min(W, 1100);
+      const scaledH = Math.round(H * scaleW / W);
+      const segH = Math.round(2600 * scaleW / 1100);
+      const segs = Math.max(1, Math.ceil(scaledH / segH));
+      for (let s = 0; s < segs; s++) {
+        const top = Math.floor(s * H / segs);
+        const height = Math.min(H - top, Math.ceil(H / segs) + 1);
+        const segBuf = await sharp(buf).extract({ left: 0, top, width: W, height }).resize({ width: scaleW }).jpeg({ quality: 82 }).toBuffer();
+        segments.push({ buf: segBuf, yOffset: top / H, ySpan: height / H });
+      }
+    } catch { segments.length = 0; }
+  }
+  if (!segments.length) segments.push({ buf, yOffset: 0, ySpan: 1 });
+
+  // 视觉模型候选：首选用户配置（cfg 已把坏模型修成 glm-4.5v），再依次降级
+  const candidates = [primary, 'glm-4.5v', 'glm-4.1v-thinking-flash', 'glm-4v-plus'].filter(Boolean);
+  let lastErr;
+  for (const model of [...new Set(candidates)]) {
+    try {
+      const all = [];
+      for (const seg of segments) {
+        const raw = await chatCompletion(conf, {
+          model,
+          messages: [{ role: 'user', content: [
+            { type: 'text', text: overridePrompt || DETECT_PROMPT },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${seg.buf.toString('base64')}`, detail: 'auto' } },
+          ] }],
+          maxTokens: 4096,
+          thinking,
+          timeoutMs: 35000, // 单段超时缩短：卡住的模型快速失败降级，不让整章卡死
+        });
+        all.push({ raw, seg });
+      }
+      // 多段结果合并：模型对每段返回 0-1000 的段内纵坐标，换算回整页比例
+      if (all.length === 1) return all[0].raw;
+      return JSON.stringify(all.map(({ raw, seg }) => {
+        let j; try { j = JSON.parse(raw); } catch { j = null; }
+        const regions = j?.regions || (Array.isArray(j) ? j : []) || [];
+        return { regions: regions.map((r) => {
+          const box = r.box || r.bbox || r.rect || r.coords;
+          if (Array.isArray(box) && box.length === 4) {
+            // y 从段内 0-1000 → 整页 0-1000
+            box[1] = seg.yOffset * 1000 + (box[1] / 1000) * seg.ySpan * 1000;
+            box[3] = seg.yOffset * 1000 + (box[3] / 1000) * seg.ySpan * 1000;
+          }
+          return { ...r, box };
+        }) };
+      }).reduce((acc, x) => { acc.regions.push(...x.regions); return acc; }, { regions: [] }));
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('视觉识别失败');
 }
 
 /** Venera 式解耦第 2 步：纯文本模型批量翻译原文（极快，1~6s），带术语表。 */
@@ -383,8 +449,9 @@ async function translateTexts(conf, texts, sourceName) {
     .replaceAll('{SOURCE}', sourceName)
     .replaceAll('{TERMS}', conf.terms || '无')
     .replaceAll('{TEXTS}', JSON.stringify(texts));
-  // 文本模型候选：用户配置优先，失败时依次降级（都是纯文本、极快）
-  const candidates = [conf.textModel, 'glm-4.5-air', 'glm-4-flash'].filter(Boolean);
+  // 文本模型候选：用户配置优先，失败时依次降级（都是纯文本、极快）。
+  // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
+  const candidates = [conf.textModel, 'glm-4-flash', 'glm-4'].filter(Boolean);
   let lastErr;
   for (const m of [...new Set(candidates)]) {
     try {
@@ -405,6 +472,14 @@ async function translateTexts(conf, texts, sourceName) {
 }
 
 function slice(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
+
+/** 清洗译文：去掉模型输出的占位方块□、控制字符；去首尾空白。避免渲染成黑框。 */
+function cleanTranslation(s) {
+  return String(s || '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')      // 控制字符
+    .replace(/[□■□]/g, '')                       // 占位方块（模型吐不出的字）
+    .replace(/^\s+|\s+$/g, '');
+}
 
 /** 目标语言名 → 谷歌翻译语言代码 */
 function zhCode(lang) {
@@ -471,8 +546,25 @@ function parseRegions(raw, width, height) {
       const vals = Object.values(j).filter((v) => v && typeof v === 'object' && (v.box || v.bbox || v.rect));
       if (vals.length) arr = vals;
     }
-    if (!Array.isArray(arr)) throw new Error('译文里没有找到 regions 数组');
+    if (!Array.isArray(arr)) throw new Error('译文里没有 found regions 数组');
   }
+  // 坐标系判定（关键修复）：模型多数返回 0-1000 归一化，偶尔整页返回像素坐标。
+  // 实测教训：不能「逐框用 max<=1000 猜」——同一页会一半缩放一半不缩放、坐标全乱成□。
+  // 用「整页一致性」：取所有坐标的最大值，若 >1000 且有相当比例坐标落在图片尺寸量级 → 整页像素坐标；否则归一化。
+  const allNums = [];
+  for (const it of arr) {
+    const b = it.box || it.bbox || it.rect || it.coords;
+    if (!b) continue;
+    const flat = Array.isArray(b) && b.length === 4 && typeof b[0] === 'number' ? b
+      : Array.isArray(b) && b.length === 2 && Array.isArray(b[0]) ? [b[0][0], b[0][1], b[1][0], b[1][1]]
+      : Array.isArray(b) ? b.flatMap((p) => (Array.isArray(p) ? p : [p])) : [];
+    for (const v of flat) if (Number.isFinite(+v)) allNums.push(+v);
+  }
+  const maxC = allNums.length ? Math.max(...allNums) : 0;
+  // 有坐标超过 1000，且最大值接近图片宽或高（说明是像素）→ 整页像素；否则按归一化
+  const pixelCoords = maxC > 1000 && maxC >= Math.min(width, height) * 0.7;
+  const sx = pixelCoords ? 1 : width / 1000;
+  const sy = pixelCoords ? 1 : height / 1000;
   const out = [];
   for (const it of arr) {
     let box = it.box || it.bbox || it.rect || it.coords;
@@ -491,10 +583,7 @@ function parseRegions(raw, width, height) {
       else { x1 = box.left ?? box.x1 ?? box.xmin; y1 = box.top ?? box.y1 ?? box.ymin; x2 = box.right ?? box.x2 ?? box.xmax; y2 = box.bottom ?? box.y2 ?? box.ymax; }
     }
     if ([x1, y1, x2, y2].some((v) => !Number.isFinite(v))) continue;
-    // 归一化坐标（0-1000）→ 像素；模型若直接返回像素（都 <= 图片尺寸且 >1000 少见）也能兼容
-    const norm = Math.max(x1, y1, x2, y2) <= 1000;
-    const sx = norm ? width / 1000 : 1;
-    const sy = norm ? height / 1000 : 1;
+    // 统一坐标系换算（见上方 parseRegions 开头的判定）
     let px1 = Math.max(0, Math.min(width, x1 * sx));
     let py1 = Math.max(0, Math.min(height, y1 * sy));
     let px2 = Math.max(0, Math.min(width, x2 * sx));
@@ -502,7 +591,7 @@ function parseRegions(raw, width, height) {
     if (px2 < px1) [px1, px2] = [px2, px1];
     if (py2 < py1) [py1, py2] = [py2, py1];
     if (px2 - px1 < 2 || py2 - py1 < 2) continue;
-    const translation = String(it.translation ?? it.text ?? it.result ?? '').trim();
+    const translation = cleanTranslation(it.translation ?? it.text ?? it.result ?? '');
     if (!translation) continue;
     const vertical = !!(it.vertical || it.isVertical || it.direction === 'vertical');
     // 原文颜色：只接受合法 hex，供译文跟随原文配色
@@ -836,12 +925,22 @@ async function translateBuffer(buf, conf) {
   if (conf.decoupled && !isGoogle && conf.provider !== 'gemini') {
     /* ===== Venera 式解耦（默认）：视觉识别原文 → 文本模型翻译 → 原位渲染 =====
        实测 13s 识别 + 2s 翻译，彻底规避 thinking 模型 70~150s 超时/content 空。 */
-    const rawDetect = await detectRegions(conf, buf);
+    let rawDetect = await detectRegions(conf, buf);
     regions = parseRegions(rawDetect, width, height);
+    // 兜底重试：同一模型对密集多格页输出不稳定，偶尔只框 1~2 处（用户反馈「只翻一两页」）。
+    // 框数 < 3 时用「列出每一处文字」的强化提示词重试一次，取框数更多的结果。
+    if (regions.length < 3) {
+      try {
+        const retryPrompt = DETECT_PROMPT + '\n\n再仔细看一遍整幅图：逐格逐气泡列出所有文字，不要漏掉任何一处小字或竖排文字。每处文字都要一个框。';
+        const raw2 = await detectRegions(conf, buf, retryPrompt);
+        const regions2 = parseRegions(raw2, width, height);
+        if (regions2.length > regions.length) regions = regions2;
+      } catch { /* 重试失败保留首次结果 */ }
+    }
     // 识别阶段 parseRegions 把 text 当作 translation，取出来作为原文
     const originals = regions.map((r) => r.translation || '');
     const translated = await translateTexts(conf, originals, conf.sourceName);
-    regions = regions.map((r, i) => ({ ...r, original: originals[i] || '', translation: translated[i] || originals[i] || '' }));
+    regions = regions.map((r, i) => ({ ...r, original: originals[i] || '', translation: cleanTranslation(translated[i]) || originals[i] || '' }));
   } else {
     /* ===== 旧模式：端到端看图翻译（gemini / google / 手动关闭解耦） ===== */
     const visionConf = isGoogle ? { ...conf, model: conf.detectorModel } : conf;
@@ -868,6 +967,14 @@ async function translateBuffer(buf, conf) {
     }
   }
   if (!regions.length) throw new Error('没有识别到可翻译的文字（这一页可能是纯画面/无对白，或文字太淡）');
+  if (process.env.CV_TRANSLATE_DEBUG) {
+    console.log('[translate] regions:', regions.map((r) => ({
+      box: [Math.round(r.x1), Math.round(r.y1), Math.round(r.x2), Math.round(r.y2)],
+      vertical: r.vertical,
+      tr: r.translation,
+      codes: [...r.translation].slice(0, 12).map((c) => c.codePointAt(0).toString(16)).join(' '),
+    })));
+  }
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');

@@ -174,3 +174,22 @@
 - 用户问「能否搬 VeneraX 内置模型」：VeneraX 本机 PP-OCR 是 ONNX + 日文识别模型约 460MB + Dart/ONNX Runtime，
   本项目纯 JS 服务端（网页/桌面/安卓共用）搬不动；已把它的「解耦识别+翻译、术语表、紧框消字」思路内化。
 - 版本 web 2.7.0.78.0 / desktop 3.4.0.69.0 / android 3.4.0.70.0，SW v98。
+
+## 翻译「只翻一两页/定位乱」真凶（v5 / SW v99 / 2026-12-05）——用真实漫画页测出来的，别再用模拟图骗自己
+- 用户用真实彩页（滑滑蛋）反馈「翻译本章只翻一两页还糟糕」。本地 data/store 有 1 万张真实漫画页可测，
+  用 odaroku 真实日文页 + 本地真 API Key 跑 /api/translate/page 才定位到以下真凶：
+  1. **视觉模型 glm-4.6v 对真实页 120s 超时**（之前"13s定位准"是白底模拟图测的，假象！）→ 大部分页识别失败=只翻少数。
+     glm-5.3-flash/glm-5.4 是纯文本模型，看图 400；glm-4v-flash/plus 坐标编造。
+     **glm-4.5v 真实页 9s 返回、坐标准 → 定为 BigModel 默认视觉模型**，候选降级 glm-4.5v→glm-4.1v-thinking→glm-4v-plus。
+  2. **文本模型 glm-4.5-air 返回空内容**（真实台词测试 0/6）→ 译文大面积缺失、翻了等于没翻。
+     **glm-4-flash 6/6 正确翻译 → 定为默认文本模型**，候选去掉 4.5-air 只留 4-flash/glm-4。
+  3. **坐标系判断 bug**：parseRegions 原来逐框用 `max<=1000` 猜归一化/像素，同一模型混用两种坐标 →
+     同一页一半框缩放一半不缩放、坐标全乱成□。改为整页一致性判断（max>1000 且接近图片尺寸才当像素）。
+     DETECT_PROMPT 强约束「必须 0-1000 整数归一化」。
+  4. **canvas 字体缺 SC**：@napi-rs/canvas 默认只注册 Noto Sans CJK JP，简体专用字渲染成□。
+     getCanvas() 里显式 registerFromPath NotoSansCJK-Regular/Bold.ttc 为 'Noto Sans CJK SC'。
+  5. 图片从 760px/detail:low 改 **1100px/detail:auto**；超长拼接图（1140x19500）按高度切段识别再拼回纵坐标。
+  6. 框数<3 自动换强化 prompt 重试一次；cleanTranslation 清洗译文里的□/控制字符；chatCompletion 空内容 trim 判定。
+- 实测：真实日文页 count 从 1~2 → 峰值 34~36 处，译文可读、无巨字乱盖、位置在气泡内。
+  仍有模型偶发不稳定（同页 count 在 2~36 波动）与个别假名残留——纯视觉模型方案的天花板，不是代码 bug。
+- 版本 web 2.7.0.79.0 / desktop 3.4.0.70.0 / android 3.4.0.71.0，SW v99。
