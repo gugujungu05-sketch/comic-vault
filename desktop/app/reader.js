@@ -22,6 +22,24 @@
   const translated = new Map();
   let translateOn = false;
   let translating = false;
+  /* 译文持久化：与主窗口/网站预翻译共用 localStorage，预翻译好的页打开即命中。
+     key = cv-translate-local:<comicId> → { "<chapterId>/<file>": <译文图 URL> } */
+  const TRANS_KEY = (id) => `cv-translate-local:${id}`;
+  function transLoad(id) {
+    try { const m = JSON.parse(localStorage.getItem(TRANS_KEY(id)) || '{}'); return m && typeof m === 'object' ? m : {}; }
+    catch { return {}; }
+  }
+  function transSaveOne(id, chapterId, file, url) {
+    try {
+      const m = transLoad(id);
+      m[`${chapterId}/${file}`] = url;
+      localStorage.setItem(TRANS_KEY(id), JSON.stringify(m));
+    } catch {}
+  }
+  function loadTranslatedCache() {
+    const m = transLoad(comicId);
+    for (const [k, v] of Object.entries(m)) if (v) translated.set(k, v);
+  }
   let novelSegs = [];          // 小说连续阅读：已拼接的章节 [{ idx, text }]
   let novelLoadingMore = false;
   /* 漫画连续跨章：链式渲染的章节索引窗口 + 图片项 [{ p, ci, chapId }] */
@@ -205,7 +223,9 @@
         }
         const r = await api('POST', '/api/translate/page', { body: { url: dataUrl } });
         const u = String(r.url || '');
-        translated.set(key, u.startsWith('/') ? asset(u) : u);
+        const finalUrl = u.startsWith('/') ? asset(u) : u;
+        translated.set(key, finalUrl);
+        transSaveOne(comicId, chapterId, p.file, finalUrl);  // 与主窗口预翻译共用缓存
         ok += 1;
       } catch (err) {
         toastR(`第 ${idx + 1} 页翻译失败：${(err && err.message) || '请检查翻译设置与网络'}`);
@@ -317,6 +337,7 @@
       comicId = i.comicId || ''; chapterId = i.chapterId || '';
     }
     if (!comicId) { $('#stage').innerHTML = '<div class="r-empty">缺少漫画参数</div>'; return; }
+    loadTranslatedCache();  // 预翻译缓存：命中后点「AI 翻译」可秒开译文
     try { comic = await api('GET', `/api/comics/${comicId}`); }
     catch (err) { $('#stage').innerHTML = `<div class="r-empty">${esc(err.message)}</div>`; return; }
     const chapters = comic.chapters || [];
@@ -345,11 +366,15 @@
   async function loadChapter(id) {
     chapterId = id;
     translateOn = false;   // 切话回到原图（译文缓存按章节 key 保留，再点翻译可即时恢复）
-    syncTranslateUI();
     /* 仅本话范围：切到别的话时按那一话的记忆重新应用 */
     if (prefScope === 'chapter') applyPrefs(loadPrefs());
     const ch = (comic.chapters || []).find((c) => c.id === id);
     pages = ch?.pages || [];
+    /* 预翻译命中：本章所有页都已有译文缓存则默认显示译文，进入即看中文，无需再点翻译 */
+    if (!isNovel && pages.length > 0 && pages.every((p) => p && p.file && translated.has(pageKey(p, id)))) {
+      translateOn = true;
+    }
+    syncTranslateUI();
     // 连续跨章：链式窗口重置到当前章
     const ci0 = Math.max(0, (comic.chapters || []).findIndex((c) => c.id === id));
     chainStart = ci0; chainEnd = ci0; chainComp = null; buildChainImgs();

@@ -100,6 +100,35 @@
   当前四份均 33 条 / version=3 / MD5 一致。另一个坑：旧的 `host/data` 包不走字段补全脚本，含 KakaoPage/Bangumi 等外文，
   必须用 `data/` 最新包直接覆盖，不能只跑增量脚本。
 
+- **角色弹窗遮挡/排版重修（2026-12-05，用户截图实测反馈）**：
+  - 根因：头像占位首字用 `40cqw`，但 `.char-avatar` 没有 `container-type`，cqw 回退到视口宽度，
+    首字被放大到铺满弹窗、把角色名/介绍完全盖住（截图里巨大的「彩」「柳」字）。
+    修复：`.char-avatar-wrap { container-type: inline-size }` + 首字 `clamp(28px,34cqw,44px)`。
+  - 场景层 `.char-detail > .char-scene` 曾设 `z-index:3` 盖住正文，改为 `z-index:0` 只做背景氛围；
+    题材感靠弹窗本体背景（`.motif-*.char-reveal`）表达，不再让印章/光束压文字。
+  - 字段错位：`.char-info-k` 改 flex 定宽、手机（≤560px）用「label 一行 + 值一行」块式布局，
+    杜绝窄屏被挤成竖排单字。正文 13→15px、角色卡名 10.5→13px。
+  - 删除角色弹窗底部的 `char-vibe`（作品氛围小字，用户明确说没必要），三端同步删。
+  - 桌面 app.js 补齐 short/aliasStd/birthday 等字段渲染，与网页端一致。
+
+- **VITC 团真实头像（2026-12-05）**：用户批评「只从一个网站搬、人物头像难找吗」。
+  从 Debut or Die Fandom Wiki 找到清丽/彩律/信旿/朱丹/车尤金/柳清佑的漫画官方角色图，
+  用 `scripts/inject_vtic_images.py` 缩放压缩后 base64 内嵌四份中文包（避免外链失效）。
+  비한 已退团、Fandom 无单人图，保持无图首字占位（诚实，不编造）。
+- **怪谈上班角色补全（2026-12-05）**：从漫画正文（第16/40话）+ 角色维基（en.namu.wiki）补入
+  李子贤（蜥蜴科长）/银河代理/白赦贤/柳在官/李星海/姜以学/崔耀元/扈裕源 共 8 人（8→16 人），
+  `scripts/add_ghost_office_chars.py`。无可靠来源的生日/血型/CV 一律留空，不编造。
+  两脚本都写四份包（data/server/desktop host server/desktop host data）。
+
+- **检索标签筛选（2026-12-05，SW v96）**：用户要「像爱奇艺/B站/小说软件那样点标签筛选」，不只是屏蔽。
+  新增 `selectedTags`（网页）/ `state.uniSelectedTags`（桌面移动）多选状态；顶部「标签筛选」区用
+  `QUICK_FILTER_TAGS`（后端 TAG_TO_GENRE 中文键：热血/冒险/奇幻…共18个）渲染 chips，
+  点选 toggle 叠加、再点取消、可「清除标签（N）」；所有检索入口（关键词/切分类/切题材/详细筛选/加载更多）
+  都经统一 doSearch / uniDoSearch 把 tags 传给 `unisearch.search` 第 6 参 → 后端 `tags` 参数 → `tagsToGenres()`。
+  详情标签点击、列表卡标签点击也改为 toggle 加入筛选（不再是一次性覆盖搜索）。
+  新增 action：`uni-tag-filter` / `uni-tag-clear`；`uni-reset-filters` 同时清标签。
+  题材筛选（genre，单选）与标签筛选（tags，多选）并存、互不冲突。三端同步。
+
 ## 用户核心诉求
 
 - 全站中文优先、真实数据、不实时翻译、不跳外链、不破图
@@ -109,3 +138,20 @@
 - 角色介绍界面按作品题材+角色身份做差异化主题动效，所有作品所有角色都要覆盖，不只三套示例
 - 漫蛙等站点支持站内账密直接登录（含验证码代理），登录后同步书架/收藏/阅读记录
 - 每本书详情页显示原网站真实题材标签（剔除作者/时间/状态/书名等元数据），可多选、可屏蔽、可搜同类
+- 预翻译入口前移 + 进度可见：进阅读器之前在详情页就能「预翻译全书/本章」，后台跑、左下角进度浮窗实时显示 已完成/总数/百分比/当前页、可取消
+
+## 预翻译前移与进度（2026-12-05，SW v97，web 2.7.0.77.0 / desktop 3.4.0.68.0 / android 3.4.0.69.0）
+用户反馈两点：「预翻译看不到进度」「预翻译不该只在阅读器里按键，应该在更前面」。修复：
+- 新增 `src/lib/translateStore.ts`：统一译文 localStorage，key `cv-translate:<comicKey>` + `<chapterId>::<idx>`，
+  与旧阅读器完全一致（否则预翻译结果读不到）。提供 readTranslations/writeTranslation/jobsFromComic/subscribeTranslations。
+- 新增 `src/lib/pretranslate.ts`：单例管理器，队列串行翻译，逐页写缓存，进度发布订阅，支持取消/清除。
+- 新增 `src/components/PretranslateProgress.tsx` 全局进度浮窗（左下角，避开右下角 toast），App.tsx 挂载；
+  任何页面（详情/阅读/书架）都能看进度，离开页面任务继续跑。
+- 网页 `ComicPage.tsx`：工具栏「预翻译全书」+ 每章地球按钮「预翻译本章」+「已译 x/y」徽标；
+  `ReaderView.tsx`：译文改读统一 store（订阅同步），预翻译本章交给管理器，按钮显示「预翻译中 x/y」。
+- 桌面/移动原生端：`state.ptTask` + `ptQueue/ptRun/ptRender` 复用 import-taskbar 样式（`#ptTaskbar`，上移避免重叠）；
+  详情页「🌐 预翻译全书 / 预翻译」按钮；译文用 `cv-translate-local:<comicId>` → `<chapterId>/<file>`，
+  reader.js 启动时 `loadTranslatedCache()` 命中即默认显示译文，翻译完 `transSaveOne()` 写回，双向共用。
+  三端 JS/CSS/HTML 同步（build-apk.sh 会从 desktop/app 覆盖 mobile/build/assets/app，改后重打包 APK 即可）。
+- 实测（Playwright mock 翻译接口）：详情页按钮存在，点「预翻译全书」后浮窗从 2/5→4/5 实时更新，
+  翻译接口调用次数=页数，无报错；APK/AppImage 解压确认含预翻译代码。

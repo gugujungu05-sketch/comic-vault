@@ -4,6 +4,10 @@ import { Icon } from './Icon';
 import { PageEditor } from './PageEditor';
 import { saveImageToDevice } from '../lib/util';
 import { translation } from '../lib/api';
+import {
+  comicKeyOf, pageKey, readTranslations, subscribeTranslations, writeTranslation, jobsFromComic,
+} from '../lib/translateStore';
+import { pretranslate, type PretranslateState } from '../lib/pretranslate';
 import { THEMES, normalizeTheme } from '../lib/themes';
 import { useToast } from './Toasts';
 
@@ -137,10 +141,6 @@ function readPart(key: string): Partial<ReaderPrefs> {
   }
 }
 
-function comicKeyOf(comicId?: string, title?: string) {
-  return comicId || `share:${title || ''}`;
-}
-
 function prefKey(scope: Scope, comicKey: string, chapterId: string) {
   if (scope === 'chapter') return `${PREFS_KEY}:chapter:${chapterId}`;
   if (scope === 'comic') return `${PREFS_KEY}:comic:${comicKey}`;
@@ -231,18 +231,20 @@ export function ReaderView({
   const [scrollCols, setScrollCols] = useState(scrollColsOf(initialPrefs));
   const [splitWide, setSplitWide] = useState(!!initialPrefs.splitWide);
   const [linkChapters, setLinkChapters] = useState(!!initialPrefs.linkChapters);
-  /* AI 翻译：译文按「章::原页」隔离存储（避免跨章同号页串台），持久化到 localStorage。
-     translating 用同一复合 key；translateView 控制显示原文/译文（可逐页切换）。 */
-  const TRANS_KEY = `cv-translate:${comicKeyOf(comicId, title)}`;
-  const tkey = useCallback((ci: number, idx: number) => `${chapters[ci]?.id || ci}::${idx}`, [chapters]);
-  const [translated, setTranslated] = useState<Record<string, string>>(() => {
-    try { return JSON.parse(localStorage.getItem(TRANS_KEY) || '{}'); } catch { return {}; }
-  });
+  /* AI 翻译：译文统一走 translateStore（与详情页预翻译共用同一份 localStorage），
+     按「章::原页」隔离避免跨章串台；translateView 控制显示原文/译文。 */
+  const tkey = useCallback((ci: number, idx: number) => pageKey(chapters[ci]?.id || String(ci), idx), [chapters]);
+  const [translated, setTranslated] = useState<Record<string, string>>(() => readTranslations(comicId, title));
+  // 后台/其他标签页预翻译完成时同步刷新本阅读器
+  useEffect(() => subscribeTranslations((k) => {
+    if (k === comicKey) setTranslated(readTranslations(comicId, title));
+  }), [comicKey, comicId, title]);
   const [translating, setTranslating] = useState<Set<string>>(new Set());
   // 显示模式：original=始终原文 / translated=始终译文 / auto=有译文则显示译文
   const [translateView, setTranslateView] = useState<'original' | 'translated' | 'auto'>('auto');
   const [translateOn, setTranslateOn] = useState(false); // 兼容：是否进入翻译态（有译文即为 true）
-  useEffect(() => { try { localStorage.setItem(TRANS_KEY, JSON.stringify(translated)); } catch { /* 配额忽略 */ } }, [TRANS_KEY, translated]);
+  const [ptState, setPtState] = useState<PretranslateState>(() => pretranslate.getState());
+  useEffect(() => pretranslate.subscribe(setPtState), []);
   /** 当前显示是否用译文：受显示模式控制 */
   const showTranslated = (ci: number, idx: number) => {
     if (translateView === 'original') return false;
@@ -599,13 +601,12 @@ export function ReaderView({
     return out;
   }
 
-  /** 调用服务端翻译一页并把译文 URL 写入按章隔离的缓存（服务端已按图片 SHA+配置缓存，重复调用秒回）。 */
+  /** 调用服务端翻译一页并把译文 URL 写入统一缓存（服务端已按图片 SHA+配置缓存，重复调用秒回）。 */
   async function translateOne(ci: number, idx: number, p: Page): Promise<boolean> {
-    const key = tkey(ci, idx);
     try {
       const r = await translation.page(p.url!);
       const url = r.url.startsWith('/') ? new URL(r.url, location.origin).href : r.url;
-      setTranslated((m) => ({ ...m, [key]: url }));
+      writeTranslation(comicId, title, chapters[ci]?.id || String(ci), idx, url);
       return true;
     } catch (err) {
       toast(`第 ${idx + 1} 页翻译失败：${(err as Error)?.message || '请检查翻译设置'}`, 'err');
@@ -628,18 +629,15 @@ export function ReaderView({
     if (ok) toast(`已翻译当前页 ${ok} 张（译文在原位显示，可切换原文/译文）`);
   }
 
-  /** 预翻译：提前把整章所有页翻译好，之后阅读直接命中本地译文，无需逐页等待。 */
-  async function pretranslateChapter() {
-    const pages = (chapter?.pages || []).filter((p) => p.url);
-    if (!pages.length) { toast('本章还没有图片', 'err'); return; }
-    const todo = pages.filter((_, idx) => !translated[tkey(chapterIndex, idx)]);
-    if (!todo.length) { toast('本章已全部预翻译'); return; }
-    setTranslating(new Set(todo.map((p) => tkey(chapterIndex, chapter.pages.indexOf(p)))));
-    toast(`开始预翻译本章 ${todo.length} 页，可继续阅读…`);
-    let ok = 0;
-    for (const p of todo) if (await translateOne(chapterIndex, chapter.pages.indexOf(p), p)) ok += 1;
-    setTranslating(new Set());
-    toast(`预翻译完成 ${ok}/${todo.length} 页`);
+  /** 预翻译本章：交给全局管理器后台翻译，进度在全局浮窗实时显示，可继续阅读、可取消。 */
+  function pretranslateChapter() {
+    if (!chapter) return;
+    // 用当前 chapters 构造一个临时 Comic 结构，复用 jobsFromComic 跳过已缓存页
+    const fake = { id: comicKey, title, chapters } as Parameters<typeof jobsFromComic>[0];
+    const jobs = jobsFromComic(fake, [chapter.id]);
+    if (!jobs.length) { toast('本章已全部预翻译'); return; }
+    const added = pretranslate.enqueue(jobs);
+    if (added) toast(`已加入预翻译队列：本章 ${added} 页（进度见右下角）`);
   }
 
   /** 当前屏涉及的"原页"去重列表（拆分后的左右半指向同一原页，只算一次）——存图仍用 */
@@ -1036,9 +1034,10 @@ export function ReaderView({
             className="btn sm ghost"
             onClick={pretranslateChapter}
             disabled={translating.size > 0}
-            title="提前翻译整章，之后阅读直接看译文，无需逐页等待"
+            title="后台翻译整章，进度见右下角，翻译完可直接看译文；也可在漫画详情页提前预翻译整本"
           >
-            <Icon name="download" size={14} /> 预翻译本章
+            <Icon name="download" size={14} />
+            {ptState.running ? `预翻译中 ${ptState.done}/${ptState.total}` : '预翻译本章'}
           </button>
           {Object.keys(translated).length > 0 && (
             <span className="translate-switch" title="切换原文 / 译文">

@@ -50,7 +50,26 @@
     uniSections: [],
     // 全局导入任务：{active, done, total, failed, label, comicId, finished}
     importTask: { active: false, done: 0, total: 0, failed: 0, label: '', comicId: '', finished: false },
+    // 全局预翻译任务：{active, done, total, failed, label, comicTitle, finished}
+    ptTask: { active: false, done: 0, total: 0, failed: 0, label: '', comicTitle: '', finished: false },
   };
+
+  /* ------------------------------ AI 译文缓存（与阅读器共用同一份 localStorage） ------------------------------
+     key = cv-translate-local:<comicId>  →  { "<chapterId>/<file>": <译文图 URL> }
+     阅读器 reader.js 的 pageKey 规则完全一致，主窗口预翻译后打开阅读器直接命中，不必再翻。 */
+  const TRANS_KEY = (comicId) => `cv-translate-local:${comicId}`;
+  function transRead(comicId) { try { return JSON.parse(localStorage.getItem(TRANS_KEY(comicId)) || '{}'); } catch { return {}; } }
+  function transWrite(comicId, chapterId, file, url) {
+    const m = transRead(comicId);
+    m[`${chapterId}/${file}`] = url;
+    try { localStorage.setItem(TRANS_KEY(comicId), JSON.stringify(m)); } catch {}
+  }
+  function transCount(comicId, chapterId) {
+    const m = transRead(comicId);
+    const prefix = chapterId ? `${chapterId}/` : '';
+    return Object.keys(m).filter((k) => !prefix || k.startsWith(prefix)).length;
+  }
+  function transKeyOf(comicId, chapterId, file) { return `${comicId}/${chapterId}/${file}`; }
 
   /* ------------------------------ 在线来源标签屏蔽（本地持久化，与网页版同 key） ------------------------------ */
   const BLOCK_KEY = 'cv-blocked-tags';
@@ -231,6 +250,94 @@
       <button class="itb-close" data-action="itb-close" aria-label="关闭">×</button>`;
   }
   loadImportTask();
+
+  /* ------------------------------ 全局预翻译（详情页发起，后台逐页翻译，进度浮窗可见） ------------------------------
+     与网页端 pretranslate.ts 逻辑一致：把待翻译页排队，逐页转 dataUrl 交后端翻译，
+     译文 URL 写 localStorage（reader.js 读取同一份）。离开详情页 / 打开别的页面任务继续跑。 */
+  const ptQueue = [];
+  let ptRunning = false, ptCancel = false;
+  function ptRender() {
+    const box = $('#ptTaskbar');
+    if (!box) return;
+    const t = state.ptTask;
+    if (!t || (!t.active && !t.finished)) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = '';
+    const pct = t.total ? Math.min(100, Math.round((t.done + t.failed) / t.total * 100)) : 0;
+    const status = t.finished
+      ? `<b>${t.failed ? `预翻译完成 · 失败 ${t.failed} 页` : '预翻译完成'}</b>`
+      : `<b>${esc(t.label || 'AI 预翻译进行中…')}</b><span>${t.done + t.failed}/${t.total || '?'} 页 · ${pct}%${t.failed ? ` · 失败 ${t.failed}` : ''}</span>`;
+    box.innerHTML = `<div class="itb-icon">${t.active ? '🌐' : '✓'}</div>
+      <div class="itb-body">${status}
+        ${t.active ? `<div class="itb-track"><i style="width:${pct}%"></i></div>` : ''}
+        ${t.comicTitle ? `<span class="pt-comic">${esc(t.comicTitle)}</span>` : ''}</div>
+      ${t.active ? `<button class="itb-btn" data-action="pt-cancel" title="取消剩余任务">取消</button>` : `<button class="itb-btn" data-action="pt-close">关闭</button>`}`;
+  }
+  function ptStart(jobs, comicTitle) {
+    if (!jobs || !jobs.length) return 0;
+    state.ptTask = { active: true, done: 0, failed: 0, total: jobs.length, label: '', comicTitle, finished: false };
+    ptCancel = false;
+    ptQueue.push(...jobs);
+    ptRender();
+    void ptRun();
+    return jobs.length;
+  }
+  function ptCancelAll() {
+    ptCancel = true;
+    ptQueue.length = 0;
+    state.ptTask.active = false; state.ptTask.finished = true; state.ptTask.label = '已取消剩余任务';
+    ptRender();
+  }
+  async function ptRun() {
+    if (ptRunning) return;
+    ptRunning = true;
+    while (ptQueue.length && !ptCancel) {
+      const job = ptQueue.shift();
+      state.ptTask.label = `${job.chapterTitle} · 第 ${job.pageIdx + 1} 页`;
+      ptRender();
+      try {
+        let dataUrl = '';
+        try { if (Host.imageToDataUrl) dataUrl = await Host.imageToDataUrl(job.src); } catch {}
+        if (!dataUrl) {
+          const res = await fetch(job.src); const blob = await res.blob();
+          dataUrl = await new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result || '')); fr.onerror = reject; fr.readAsDataURL(blob); });
+        }
+        const r = await api('POST', '/api/translate/page', { body: { url: dataUrl } });
+        const u = String(r.url || '');
+        transWrite(job.comicId, job.chapterId, job.file, u.startsWith('/') ? asset(u) : u);
+        state.ptTask.done += 1;
+      } catch (e) { state.ptTask.failed += 1; }
+      ptRender();
+    }
+    ptRunning = false;
+    state.ptTask.active = false;
+    state.ptTask.finished = true;
+    state.ptTask.label = '';
+    ptRender();
+    if (state.view === 'comic') renderComic();
+  }
+  function ptJobsFor(comic, chapterIds) {
+    const cache = transRead(comic.id);
+    const chapters = (comic.chapters || []).filter((c) => !chapterIds || !chapterIds.length || chapterIds.includes(c.id));
+    const jobs = [];
+    for (const ch of chapters) {
+      (ch.pages || []).forEach((p, idx) => {
+        if (p && p.file && !cache[`${ch.id}/${p.file}`]) {
+          jobs.push({ comicId: comic.id, chapterId: ch.id, chapterTitle: ch.title, pageIdx: idx, file: p.file, src: asset(`/api/files/${comic.id}/${ch.id}/${p.file}`) });
+        }
+      });
+    }
+    return jobs;
+  }
+  function ptPretranslate(chapterId) {
+    const c = state.comicData;
+    if (!c) return;
+    if (c.kind === 'novel') return toast('小说是文字，无需翻译');
+    const jobs = ptJobsFor(c, chapterId ? [chapterId] : null);
+    if (!jobs.length) return toast(chapterId ? '本章已全部预翻译' : '全书已全部预翻译');
+    const n = ptStart(jobs, c.title);
+    if (n) toast(`已加入预翻译队列：${chapterId ? '本章' : '全书'} ${n} 页（进度见任务条）`);
+  }
+  ptRender();
 
   /* ------------------------------ 基础 ------------------------------ */
   function toast(msg, err = false) {
@@ -1715,6 +1822,7 @@
         <span class="muted">${chapters.length} 话 · ${totalPages} 页</span></div>
       ${progressHtml}
       <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px">
+        ${c.kind !== 'novel' ? `<button class="btn" data-action="pt-all" title="后台把全书生肉页翻译成中文，进度见任务条，翻译完进阅读器直接看译文">🌐 预翻译全书</button>` : ''}
         <button class="btn primary" data-action="import-into-current">＋ 导入页面到本书（可多选 / 排序）</button>
         <button class="btn" data-action="edit-comic">✎ 编辑漫画信息</button>
         <button class="btn" data-action="add-chapter">＋ 新建一话</button>
@@ -1730,8 +1838,9 @@
         ${chapters.map((ch, i) => `<tr class="${pg && pg.chapterId === ch.id ? 'reading' : ''}">
           <td>${pg && pg.chapterId === ch.id ? '<span class="badge">读</span>' : i + 1}</td>
           <td>${esc(ch.title)}${pg && pg.chapterId === ch.id ? ` <span class="muted" style="font-size:11px">· 第 ${(pg.pageIndex || 0) + 1} 页</span>` : ''}</td>
-          <td>${(ch.pages || []).length}</td>
+          <td>${(ch.pages || []).length}${c.kind !== 'novel' && transCount(c.id, ch.id) ? `<div class="pt-done">已译 ${transCount(c.id, ch.id)}</div>` : ''}</td>
           <td class="ch-ops">
+            ${c.kind !== 'novel' ? `<button class="btn sm" data-action="pt-chapter" data-id="${esc(ch.id)}" title="后台预翻译本章（生肉→中文），进度见任务条">🌐 预翻译</button>` : ''}
             <button class="btn sm" data-action="read-chapter" data-id="${esc(ch.id)}">阅读</button>
             <button class="btn sm" data-action="rename-chapter" data-id="${esc(ch.id)}">重命名</button>
             <button class="btn sm" data-action="manage-pages" data-id="${esc(ch.id)}" title="查看 / 排序 / 删除这一话的页面">页面</button>
@@ -3264,6 +3373,10 @@
       else if (a === 'open-comic') { state.comic = id; state.view = 'comic'; render(); }
       else if (a === 'back-library') { state.view = 'library'; state.comic = null; render(); }
       else if (a === 'add-chapter') await addChapter();
+      else if (a === 'pt-all') ptPretranslate(null);
+      else if (a === 'pt-chapter') ptPretranslate(id);
+      else if (a === 'pt-cancel') ptCancelAll();
+      else if (a === 'pt-close') { state.ptTask.finished = false; state.ptTask.active = false; ptRender(); }
       else if (a === 'add-pages') await addPages(id);
       else if (a === 'share-comic') await openShare();
       else if (a === 'import-into-current') {

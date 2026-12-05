@@ -746,6 +746,53 @@ textarea {
 .toast.ok { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); }
 .toast.err { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
 
+/* ---------- 全局预翻译进度浮窗 ---------- */
+.pretranslate-float {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  z-index: 190;
+  width: 268px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  animation: scaleIn 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.pretranslate-float.running { border-color: color-mix(in srgb, var(--accent, #6c8cff) 60%, var(--border)); }
+.pt-head { display: flex; align-items: center; gap: 8px; }
+.pt-title { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+.pt-title svg { color: var(--accent, #6c8cff); }
+.pt-close {
+  margin-left: auto; background: none; border: 0; cursor: pointer;
+  color: var(--muted); padding: 2px; display: flex; align-items: center;
+}
+.pt-close:hover { color: var(--text); }
+.pt-comic {
+  font-size: 11px; color: var(--muted); margin-top: 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pt-bar {
+  height: 6px; border-radius: 4px; margin: 9px 0 6px;
+  background: color-mix(in srgb, var(--border) 70%, transparent); overflow: hidden;
+}
+.pt-bar > span {
+  display: block; height: 100%; border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent, #6c8cff), color-mix(in srgb, var(--accent, #6c8cff) 55%, #42d392));
+  transition: width 0.3s ease;
+}
+.pt-meta { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.pt-fail { color: var(--danger, #ff6b6b); }
+.pt-current {
+  font-size: 11px; color: var(--muted); margin-top: 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pt-actions { margin-top: 8px; display: flex; justify-content: flex-end; }
+@media (max-width: 560px) {
+  .pretranslate-float { left: 10px; bottom: 74px; width: calc(100vw - 20px); max-width: 320px; }
+}
+
 /* ---------- 阅读器 ---------- */
 /* 横向滑动不要被浏览器当成「侧滑返回 / 前进」导航手势（阅读器全屏时尤其明显） */
 html, body, #root { overscroll-behavior-x: none; }

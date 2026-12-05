@@ -11,6 +11,10 @@ import { PageEditor } from '../components/PageEditor';
 import { useErrorToast, useToast } from '../components/Toasts';
 import { copyText, formatDate } from '../lib/util';
 import { useSession } from '../lib/session';
+import {
+  jobsFromComic, chapterTranslatedCount, subscribeTranslations,
+} from '../lib/translateStore';
+import { pretranslate } from '../lib/pretranslate';
 
 export function ComicPage() {
   const { id } = useParams();
@@ -31,6 +35,9 @@ export function ComicPage() {
   const [fixing, setFixing] = useState(false);
   const [undoInfo, setUndoInfo] = useState<Record<string, number>>({});
   const [addingToChapter, setAddingToChapter] = useState<string | null>(null);
+  // 译文缓存变化计数：详情页显示每章「已译 x/y」，预翻译完成时自动刷新
+  const [, setTransRev] = useState(0);
+  useEffect(() => subscribeTranslations(() => setTransRev((n) => n + 1)), []);
   // 章节多选合并模式 + 漫画级「撤销合并」剩余步数
   const [selChMode, setSelChMode] = useState(false);
   const [selCh, setSelCh] = useState<Record<string, boolean>>({});
@@ -94,6 +101,26 @@ export function ComicPage() {
   }
 
   const progressChapter = comic.progress ? chapterMap.get(comic.progress.chapterId) : null;
+
+  /** 在详情页发起「预翻译本章」——后台翻译，进度见全局浮窗，不必进阅读器 */
+  function pretranslateOne(ch: Chapter) {
+    if (!comic) return;
+    if (comic.kind === 'novel') { toast('小说是文字，无需翻译'); return; }
+    const jobs = jobsFromComic(comic, [ch.id]);
+    if (!jobs.length) { toast('本章已全部预翻译'); return; }
+    const added = pretranslate.enqueue(jobs);
+    if (added) toast(`已加入预翻译队列：${ch.title} ${added} 页（进度见右下角）`);
+  }
+
+  /** 预翻译全书：把所有未翻译页排队，离开页面也继续跑 */
+  function pretranslateAll() {
+    if (!comic) return;
+    if (comic.kind === 'novel') { toast('小说是文字，无需翻译'); return; }
+    const jobs = jobsFromComic(comic);
+    if (!jobs.length) { toast('全书已全部预翻译'); return; }
+    const added = pretranslate.enqueue(jobs);
+    if (added) toast(`已加入预翻译队列：全书 ${added} 页（进度见右下角）`);
+  }
 
   async function moveChapter(index: number, delta: number) {
     if (!comic) return;
@@ -438,6 +465,12 @@ export function ComicPage() {
             <button className="btn primary" onClick={() => navigate(`/read/${comic.id}`)}>
               <Icon name="play" size={16} /> {progressChapter ? '继续阅读' : '开始阅读'}
             </button>
+            {comic.kind !== 'novel' && (
+              <button className="btn" onClick={pretranslateAll}
+                title="后台把全书生肉页翻译成中文，进度见右下角，翻译完进阅读器直接看译文">
+                <Icon name="globe" size={16} /> 预翻译全书
+              </button>
+            )}
             {canWrite && (
               <>
                 <button className="btn" onClick={() => setImporting(true)}>
@@ -562,10 +595,19 @@ export function ComicPage() {
                   </div>
                   <div className="chapter-sub">
                     {comic.kind === 'novel' ? '文字章节' : `${ch.pages.length} 页`}{ch.uploadedByName ? ` · 由 ${ch.uploadedByName} 上传` : ''}
+                    {comic.kind !== 'novel' && (() => {
+                      const done = chapterTranslatedCount(comic.id, comic.title, ch);
+                      return done > 0 ? <span className="badge accent" style={{ marginLeft: 8 }}>已译 {done}/{ch.pages.length}</span> : null;
+                    })()}
                   </div>
                 </div>
                 {!selChMode && (
                 <div className="row">
+                  {comic.kind !== 'novel' && (
+                    <button className="btn sm ghost" onClick={() => pretranslateOne(ch)} title="后台预翻译本章（生肉→中文），进度见右下角">
+                      <Icon name="globe" size={14} />
+                    </button>
+                  )}
                   <button className="btn sm" onClick={() => navigate(`/read/${comic.id}?chapter=${ch.id}`)}>
                     <Icon name="play" size={14} />
                   </button>

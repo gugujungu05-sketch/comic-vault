@@ -20,6 +20,7 @@ import { rememberShareCode, withShareCode } from './lib/util';
 import { normalizeTheme } from './lib/themes';
 import { Avatar } from './components/Avatar';
 import { DownloadButton } from './components/DownloadButton';
+import { PretranslateProgress } from './components/PretranslateProgress';
 
 function useTheme() {
   const [theme, setTheme] = useState<string>(() => normalizeTheme(localStorage.getItem('cv-theme')));
@@ -335,6 +336,7 @@ function Shell() {
         <Route path="*" element={<LibraryPage />} />
       </Routes>
       {!immersive && <MobileTabs />}
+      <PretranslateProgress />
     </div>
   );
 }

@@ -291,6 +291,15 @@ label.field > span { display: block; margin-bottom: 5px; font-weight: 600; }
   line-height: 1; cursor: pointer; padding: 0 2px;
 }
 @media (min-width: 900px) { .import-taskbar { bottom: 20px; } }
+
+/* 全局预翻译任务条：与导入任务条同款，位置上移避免重叠；详情页/任何页面常驻 */
+.pt-taskbar { bottom: 128px; border-color: #4aa3ff; }
+@media (min-width: 900px) { .pt-taskbar { bottom: 72px; } }
+.pt-taskbar .itb-icon { background: rgba(74,163,255,.14); color: #4aa3ff; }
+.pt-taskbar .itb-btn { border-color: #4aa3ff; background: #4aa3ff; }
+.pt-taskbar .pt-comic { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt-done { font-size: 10px; color: #4aa3ff; margin-top: 2px; }
+
 .drop-overlay { position: fixed; inset: 0; background: rgba(6,14,12,.86); display: none; place-items: center; z-index: 70; pointer-events: none; }
 .drop-overlay.show { display: grid; }
 .drop-card { border: 2px dashed var(--accent); border-radius: 16px; padding: 42px 70px; text-align: center; }
