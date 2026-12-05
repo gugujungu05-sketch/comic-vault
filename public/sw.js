@@ -7,13 +7,20 @@
  *
  * 重要：/api/ 数据请求永不缓存，保证软件与网站看到的始终是同一份实时数据。
  */
-const CACHE = 'cv-shell-v90';
+const CACHE = 'cv-shell-v91';
+const VERSION = 'v91';
 let CODE = null;
 
 self.addEventListener('message', (event) => {
   const data = event.data;
   if (data && data.type === 'cv-sharecode' && typeof data.code === 'string') {
     CODE = data.code;
+  }
+  // 页面主动询问当前 SW 版本：用于识别「页面代码已落后」并提示刷新。
+  if (data && data.type === 'cv-version-query') {
+    const port = event.ports && event.ports[0];
+    if (port) port.postMessage({ type: 'cv-version', version: VERSION });
+    else event.source?.postMessage({ type: 'cv-version', version: VERSION });
   }
 });
 
@@ -40,11 +47,13 @@ self.addEventListener('activate', (event) => {
       })
       .then(() => self.clients.claim())
       .then(async () => {
-        // 升级完成（删除过旧缓存）后通知所有页面：发现新版本，可提示用户刷新。
-        // 仅真正升级时通知，首次安装（无旧缓存）不打扰用户。
-        if (!hadOldCache) return;
+        // 激活后始终向所有页面广播当前版本：即使升级发生在用户离开页面期间，
+        // 下次打开旧页面也能通过版本对比得知需要刷新（见 util.ts 的 cv-version 处理）。
         const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        for (const c of clients) c.postMessage({ type: 'cv-new-version' });
+        for (const c of clients) {
+          c.postMessage({ type: 'cv-version', version: VERSION });
+          if (hadOldCache) c.postMessage({ type: 'cv-new-version' });
+        }
       })
       .catch(() => self.clients.claim()),
   );

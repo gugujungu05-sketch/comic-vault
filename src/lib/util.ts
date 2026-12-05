@@ -277,14 +277,41 @@ export function installNetworkCredential(): void {
       // 主动检查 SW 更新：注册后立刻查一次，之后页面重新可见时再查。
       // 浏览器默认可能缓存 sw.js 最多 24h，导致发版后旧页面一直看不到新功能；
       // update() 会绕过 HTTP 缓存重新拉取 sw.js，从而尽快触发升级与 cv-new-version 通知。
-      const checkUpdate = () => { reg.update().catch(() => {}); };
+      const VERSION_KEY = 'cv-sw-version';
+      const noteVersion = (version: string) => {
+        if (!version) return;
+        try {
+          const prev = localStorage.getItem(VERSION_KEY);
+          // 之前见过别的版本 → 说明当前页面代码已落后，提示刷新；首次记录不打扰。
+          if (prev && prev !== version) showUpdateBanner();
+          localStorage.setItem(VERSION_KEY, version);
+        } catch { /* 忽略隐私模式 */ }
+      };
+      // 主动向 SW 查询当前版本：仅靠 reg.update() 不足以让「一直开着的旧页面」知道自己落后，
+      // 这里用 MessageChannel 拿到权威版本号，与上次记录比对后决定是否提示。
+      const queryVersion = () => {
+        try {
+          const mc = new MessageChannel();
+          mc.port1.onmessage = (e) => {
+            if (e?.data?.type === 'cv-version') noteVersion(String(e.data.version || ''));
+          };
+          const target = navigator.serviceWorker.controller || reg.active;
+          target?.postMessage({ type: 'cv-version-query' }, [mc.port2]);
+        } catch { /* 老浏览器不支持 transfer 则忽略 */ }
+      };
+      const checkUpdate = () => {
+        reg.update().catch(() => {});
+        queryVersion();
+      };
       checkUpdate();
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) checkUpdate();
       });
+      window.addEventListener('pageshow', queryVersion);
 
-      // 收到 SW 的升级通知后，弹出可点击的更新横幅（不自动刷新，避免打断正在做的事）。
+      // 收到 SW 的版本广播 / 升级通知后，比对版本或弹出可点击的更新横幅。
       navigator.serviceWorker.addEventListener('message', (e) => {
+        if (e?.data?.type === 'cv-version') noteVersion(String(e.data.version || ''));
         if (e?.data?.type === 'cv-new-version') showUpdateBanner();
       });
 
@@ -315,7 +342,7 @@ function showUpdateBanner() {
   bar.id = 'cv-update-banner';
   bar.setAttribute('role', 'status');
   bar.innerHTML =
-    '<span class="cv-upd-text">发现新版本，更新后可用最新功能</span>' +
+    '<span class="cv-upd-text">发现新版本：已修复标签重复、角色资料、账号同步等问题，更新后生效</span>' +
     '<button type="button" class="cv-upd-btn">立即更新</button>' +
     '<button type="button" class="cv-upd-close" aria-label="稍后">×</button>';
   const apply = async () => {
