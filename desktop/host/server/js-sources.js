@@ -952,10 +952,18 @@ export async function jsCollectTags(source, budgetMs = 15000) {
 export function jsSetSourceCookies(sourceKey, cookieString, domain) {
   const key = String(sourceKey || '').replace(/^js:/, '');
   if (!key) return { ok: false, error: '缺少来源标识' };
+  // 关键：cookieMap 的 key 必须带 js: 前缀——沙箱 buildSandbox('js:xxx') 的 Network
+  // 就是用完整 key 读写 cookie 罐的。历史 bug：这里用裸 key 存，导致粘贴 Cookie 后
+  // 真实请求（带 js: 前缀查罐）根本带不上，状态查询（裸 key）也看不到沙箱存的会话 Cookie。
+  const cookieKey = 'js:' + key;
   const raw = String(cookieString || '').trim();
   if (!raw) {
-    delete cookieMap[key];
+    delete cookieMap[cookieKey];
+    // 同步清除登录标记，确保「留空=清除」后状态真的变成未登录
+    const dd = dataMap[key] || (dataMap[key] = {});
+    delete dd.accountLoginAt;
     saveSoon(COOKIE_FILE, cookieMap);
+    saveSoon(DATA_FILE, dataMap);
     return { ok: true, cleared: true };
   }
   // 兜底域名：优先用传入值，否则用源对象的 baseUrl
@@ -970,8 +978,12 @@ export function jsSetSourceCookies(sourceKey, cookieString, domain) {
     if (!name) return null;
     return { name, value, domain: dm ? (dm.startsWith('.') ? dm : '.' + dm) : '', path: '/' };
   }).filter(Boolean);
-  cookieMap[key] = cookies;
+  cookieMap[cookieKey] = cookies;
+  // 写明确登录标记：粘贴 Cookie 等同于已登录，供状态接口据此判定（cookieCount 在验证码预热时也可能 >0）
+  const dd = dataMap[key] || (dataMap[key] = {});
+  dd.accountLoginAt = Date.now();
   saveSoon(COOKIE_FILE, cookieMap);
+  saveSoon(DATA_FILE, dataMap);
   return { ok: true, count: cookies.length, domain: dm };
 }
 
@@ -980,12 +992,20 @@ export function jsSetSourceCookies(sourceKey, cookieString, domain) {
 export function jsSourceLoginStatus(sourceKey) {
   const key = String(sourceKey || '').replace(/^js:/, '');
   if (!key) return { loggedIn: false, cookieCount: 0, credentialCount: 0 };
-  const cookieCount = (cookieMap[key] || []).length;
+  // cookieMap 用带 js: 前缀的 key（与沙箱 Network 一致），dataMap 用裸 key（与 saveData 一致）。
+  // 历史 bug：两处都用裸 key 查 cookieMap，导致沙箱存的会话 Cookie 永远查不到 → 显示未登录。
+  const cookieCount = (cookieMap['js:' + key] || []).length;
   const data = dataMap[key] || {};
-  // 常见凭据键：token / token_* / cookie / phpsessid / authorization / username 等，避免把普通设置误算登录
-  const credentialKeys = Object.keys(data).filter((k) => /token|cookie|session|auth|password|passwd|username|user/i.test(k) && data[k]);
+  // 明确的登录凭据键：token / username / accountLoginAt 等。
+  // 排除下划线开头的内部缓存键（_base/_device/_pseudoid/_deviceinfo 等），
+  // 但保留 access_token、user_token 这类以 token/username 结尾的凭据。
+  const CRED_KEY = /(token|cookie|phpsessid|authorization|username|accountLoginAt|password|passwd)/i;
+  const credentialKeys = Object.keys(data).filter((k) => !k.startsWith('_') && CRED_KEY.test(k) && data[k]);
+  // loggedIn 以明确凭据为准：验证码预热会往 cookie 罐塞 PHPSESSID，但那不是登录态，
+  // 仅 username/token/accountLoginAt 等凭据才代表真正登录。粘贴 Cookie 时 jsSetSourceCookies 会写 accountLoginAt。
+  const hasExplicitLogin = credentialKeys.length > 0;
   return {
-    loggedIn: cookieCount > 0 || credentialKeys.length > 0,
+    loggedIn: hasExplicitLogin,
     cookieCount,
     credentialCount: credentialKeys.length,
   };
@@ -996,12 +1016,14 @@ export function jsSourceLoginStatus(sourceKey) {
 export function jsClearSourceLogin(sourceKey) {
   const key = String(sourceKey || '').replace(/^js:/, '');
   if (!key) return { ok: false, error: '缺少来源标识' };
-  const hadCookie = !!(cookieMap[key] && cookieMap[key].length);
-  delete cookieMap[key];
+  // 与写入端一致：cookieMap 用 js: 前缀 key，dataMap 用裸 key
+  const cookieKey = 'js:' + key;
+  const hadCookie = !!(cookieMap[cookieKey] && cookieMap[cookieKey].length);
+  delete cookieMap[cookieKey];
   const data = dataMap[key] || {};
   let cleared = 0;
   for (const k of Object.keys(data)) {
-    if (/token|cookie|session|auth|password|passwd|username|user/i.test(k)) { delete data[k]; cleared += 1; }
+    if (!k.startsWith('_') && /(token|cookie|phpsessid|authorization|username|accountLoginAt|password|passwd)/i.test(k)) { delete data[k]; cleared += 1; }
   }
   saveSoon(COOKIE_FILE, cookieMap);
   saveSoon(DATA_FILE, dataMap);
@@ -1019,6 +1041,11 @@ export async function jsAccountLogin(sourceKey, account, password, extra = {}) {
   }
   try {
     const msg = await s.account.login(String(account || '').trim(), String(password || ''), extra || {});
+    // 统一写登录标记（裸 key，与 saveData 一致）：无论源把凭据存成 token/username 还是只靠会话 Cookie，
+    // 状态接口都能据此确认「已真正登录」，且不会被验证码预热的 PHPSESSID 误报。
+    const dd = dataMap[key] || (dataMap[key] = {});
+    dd.accountLoginAt = Date.now();
+    saveSoon(DATA_FILE, dataMap);
     return { ok: true, message: msg || '登录成功，登录态已保存' };
   } catch (e) {
     return { ok: false, error: String(e?.message || e || '登录失败') };

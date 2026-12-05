@@ -262,3 +262,13 @@
 - 角色字段根因：手机端两处 @media 互相覆盖——`.char-head-info p.sm-text{display:block}` 覆盖了 `.char-facts-line{display:flex}`，加上 char-info-k 的 `::after ' · '`，导致「生日6月7日血型A」挤成一坨。
   - 修复 `src/styles.css`（及 desktop/app/app.css）：手机端 `.char-facts-line` 显式 `display:flex;flex-direction:column`，每个字段 span 独占一行，`.char-info-k` 固定 min-width:56px 左对齐，去掉 ::before/::after 分隔符。实测三字段 top 329/353/376 各占一行，与原名/身份定位格式统一。
 - 版本 web 2.7.0.84.0 / desktop 3.4.0.75.0 / android 3.4.0.76.0(code90)，SW v104；三端同步，APK/AppImage 已重打包。
+
+## 漫蛙登录验证码破图（v105 / SW v105 / 2026-12-05）
+- 用户反馈：「漫蛙登录验证码破图」。
+- 根因：后端 `/api/sources/:id/captcha` 正常返回 PNG（实测 200×62），但前端 `captchaUrl()` 返回**裸相对路径** `/api/sources/.../captcha?t=`，直接塞进 `<img src>`。
+  - 在 GitHub Pages 域名下，裸路径打到静态站 404 HTML → 破图；且跨域时丢 sharecode 凭据。
+- 修复：
+  - `src/lib/api.ts` `captchaUrl()` 改走 `absoluteUrl()` 补 apiBase 域名 + sharecode（同源原样返回，行为不变）。
+  - `desktop/app/app.js` `srcAccount()` 验证码 src 用 `asset()` 补全后端域名与 sharecode；提到变量避免 `esc()` 把 `&` 转义破坏 URL。刷新逻辑原本用 `new URL(el.src)` 保留绝对地址，无需改。同步 mobile。
+- 实测：后端接口本地+线上均返回 `image/png` 200×62；浏览器模拟 Pages 域名加载「后端域名+sharecode」URL，图片 `naturalWidth=200` 正常渲染，RESULT=PASS。
+- 版本 web 2.7.0.85.0 / desktop 3.4.0.76.0 / android 3.4.0.77.0(code91)，SW v105；Pages/后端均已核验。
