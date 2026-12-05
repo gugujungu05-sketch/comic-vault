@@ -3701,8 +3701,12 @@ html, body, #root { overscroll-behavior-x: none; }
 .accent-badge.cat-anime { background: var(--accent, #5b8def); }
 
 @media (max-width: 640px) {
-  .detail-body { flex-direction: column; }
-  .detail-cover-wrap { flex: none; align-self: center; }
+  .detail-body { flex-direction: column; gap: 12px; padding: 16px; }
+  /* 手机端封面：明确宽度，禁止在 column 布局下塌成 0 宽竖线 + 250px 空白 */
+  .detail-cover-wrap { flex: none; align-self: flex-start; width: 120px; }
+  .detail-cover-wrap img, .detail-cover-wrap .cover-empty {
+    width: 120px !important; height: 160px; min-height: 0; max-height: 160px; object-fit: cover;
+  }
   .media-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
   .media-row { grid-auto-columns: 128px; }
   .search-page .page-head { flex-direction: column; }
@@ -3925,8 +3929,13 @@ html, body, #root { overscroll-behavior-x: none; }
 }
 .char-avatar.cover-fallback-badge .cover-fallback-char { font-size: clamp(30px, 40cqw, 52px) !important; }
 .char-avatar.cover-fallback-badge .cover-fallback-badge-txt { font-size: 11px; }
-/* 生日/血型/年龄行：手机端避免相邻字段粘连 */
+/* 生日/血型/年龄行：手机端每个字段独占一行，label 与值清晰对齐，绝不再挤成一坨 */
 @media (max-width: 560px) {
-  .char-facts-line { gap: 4px 14px; }
-  .char-facts-line > span:not(:first-child)::before { content: '·'; margin-right: 6px; opacity: .6; }
+  .char-head-info p.char-facts-line {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  }
+  .char-facts-line > span { display: block; white-space: normal; }
+  .char-facts-line > span:not(:first-child)::before { content: none; }
+  .char-facts-line .char-info-k::after { content: none; }
+  .char-facts-line .char-info-k { display: inline-block; min-width: 56px; margin-right: 4px; }
 }

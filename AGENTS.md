@@ -242,3 +242,15 @@
 - 桌面/移动原生端 `desktop/app/app.js`（同步 mobile/build/assets/app）：相关作品卡去 `rel-cover-zoom`/uni-lightbox action 走整卡 uni-related；角色卡去 img-zoom-hint；加同名 warmRelatedDetails 后台预热。
 - CSS：`src/styles.css` 与 `desktop/app/app.css` 去掉 zoom-in 光标与 hover ⤢ 遮罩，相关作品封面/名称统一 pointer。
 - 版本 web 2.7.0.82.0 / desktop 3.4.0.73.0 / android 3.4.0.74.0(code88) / build86，SW v102；三端 JS/CSS 同源，APK/AppImage 解压验证含新代码。
+
+## 搜索记录默认收起，不再挡视野（v103 / SW v103 / 2026-12-05）
+- 用户反馈：「搜索记录一直展开在搜索栏下面很挡视野」。
+- 根因：搜索框 `autoFocus` + `onFocus={() => setShowHistory(true)}`，页面一加载输入框自动聚焦即触发展开；面板为绝对定位浮在搜索栏下方，盖住下方榜单/分类。
+- 网页端 `src/pages/SearchPage.tsx`：
+  1) 移除 `autoFocus` 与 `onFocus` 自动展开，搜索记录默认收起；
+  2) 仅在点击「记录」按钮时展开/收起，按钮加 `active` 高亮态；
+  3) 新增 `historyWrapRef` + 全局 effect：点面板外、按 Esc 自动收起；选记录/提交搜索后仍收起（原有逻辑）。
+- CSS `src/styles.css`：新增 `.search-history-toggle.active` 高亮。
+- 桌面/移动原生端本无搜索记录功能，源码未改；仅同步版本号重打包保持三端一致。
+- 版本 web 2.7.0.83.0 / desktop 3.4.0.74.0 / android 3.4.0.75.0(code89) / build87，SW v103。
+- 浏览器实测（Chromium）：初始 `panelVisible=false,inputFocused=false`；点按钮 `panelVisible=true,toggleActive=true`；Esc / 点外部 / 聚焦输入框均 `panelVisible=false`，RESULT=PASS。

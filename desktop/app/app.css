@@ -653,6 +653,10 @@ body.mobile .field-row { grid-template-columns: 1fr; }
   .sm-text{display:flex;flex-direction:column;align-items:flex-start;gap:1px;margin:7px 0;}
   .char-info-k{min-width:0;margin-right:0;font-size:12px;opacity:.8;}
   .sm-text>:not(.char-info-k){font-size:13.5px;}
+  /* 生日/血型/年龄：每个字段独占一行，label 与值对齐，不再挤成一坨 */
+  p.char-facts-line{display:flex;flex-direction:column;align-items:flex-start;gap:3px;}
+  .char-facts-line>span{display:block;white-space:normal;}
+  .char-facts-line .char-info-k{display:inline-block;min-width:56px;margin-right:4px;}
 }
 @keyframes charFadeUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:none} }
 
@@ -779,8 +783,10 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .uni-desc-orig summary { cursor:pointer; }
 .uni-desc-orig p { margin:6px 0 0; line-height:1.6; max-height:90px; overflow:auto; }
 @media (max-width: 640px) {
-  .uni-detail-body { flex-direction:column; }
-  .uni-detail-cover { flex:none; align-self:center; }
+  .uni-detail-body { flex-direction:column; gap:12px; padding:16px; }
+  /* 手机端封面明确尺寸，禁止 column 布局下塌成竖线 + 大片空白 */
+  .uni-detail-cover { flex:none; align-self:flex-start; width:120px; }
+  .uni-detail-cover img, .uni-detail-cover .uni-ph { width:120px; height:160px; object-fit:cover; }
   .uni-grid { grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:12px; }
   .uni-row { grid-auto-columns:128px; }
   .uni-facts { grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); }
