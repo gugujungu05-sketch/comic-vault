@@ -54,7 +54,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v4-layoutfix';
+const PROMPT_VERSION = 'v9-final';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -108,18 +108,22 @@ async function googleFreeTranslate(texts, from, to) {
 /* Venera 式解耦文本翻译提示词（AI 训练词）。
    用户可在设置里编辑：内置术语表 + 翻译风格指令，让专有名词全篇一致。
    {LANG} = 目标语言；{TERMS} = 术语表；{TEXTS} = 待译台词 JSON 数组。 */
-const DEFAULT_TRANSLATE_PROMPT = `你是专业漫画翻译，把下列{SOURCE}台词翻译成{LANG}。
-要求：口语化、简洁、符合角色语气；专有名词保持一致；只翻译不解释。
-【语言纯净】译文必须是纯{LANG}：不要保留日文假名/韩文/英文原字，不要输出□□或占位符；若原文是拟声词，用{LANG}的拟声表达。
-术语表（必须遵守）：{TERMS}
-严格只输出 JSON 数组 ["译1","译2",...]，数量与输入一致：
+const DEFAULT_TRANSLATE_PROMPT = `你是顶级漫画汉化译者，把下列{SOURCE}台词翻译成{LANG}，目标是达到商业汉化组水准。
+【人名准确】专有名词、人物名字必须按【人名/专名词典】给出的译名逐字照抄，绝不自创译名、绝不音译成别的写法；词典里没有的名字用最常见的中文汉字译名（把日文假名音译成发音相近的汉字，如「さなだ」→"佐田"、"くーぐる」→"库咕噜"，绝不在译文里残留假名假字），且同一名字在本次所有台词中保持完全一致。
+【漫画语言】口语化、自然、简洁，符合角色语气与场景；用中文漫画惯用表达（如「あぁ…」→"啊啊…"、"……」保留余韵、"様"→"大人"、"くん/ちゃん"→按亲疏处理）；不要书面腔、不要逐字硬译。
+【拟声词】原文拟声/拟态词用中文漫画拟声表达（如「ドキドキ」→"扑通扑通"、「バン」→"砰"），不要保留日文假名。
+【语言纯净】译文必须是纯{LANG}：不要保留日文假名/韩文/英文原字，不要输出□□或占位符，不要加解释或引号外的说明。
+【人名/专名词典】（原文=指定译名，必须严格遵守）：{TERMS}
+严格只输出 JSON 数组 ["译1","译2",...]，数量与输入顺序一致：
 {TEXTS}`;
-const DEFAULT_TERMS = '神=神明; モノ=东西; 遺物神=遗物神; 免許証=许可证';
+const DEFAULT_TERMS = '莱昂哈特=莱昂哈特; セリア=西莉亚; シェリー=雪莉; 神=神明; モノ=东西; 遺物神=遗物神; 免許証=许可证';
 
-/** 源语言代码 → 中文名（用于解耦翻译提示词） */
+/** 源语言代码 → 中文名（用于解耦翻译提示词）。
+    auto 绝不能写死成「日文」：实测英文台词页（VeneraX 对比图）会因模型认定「源是日文→没日文可翻」
+    而原样返回，整页不翻译。auto 时让模型自动识别任意源语言并翻译。 */
 const SOURCE_LANG_NAME = {
-  auto: '日文', ja: '日文', ko: '韩文', en: '英文', zh: '中文',
-  '自动检测': '日文', '日语': '日文', '日语(生肉)': '日文', '韩语': '韩文', '英语': '英文', '中文': '中文',
+  auto: '原文语言（自动识别，可能是日文/英文/韩文等任意语言）', ja: '日文', ko: '韩文', en: '英文', zh: '中文',
+  '自动检测': '原文语言（自动识别）', '日语': '日文', '日语(生肉)': '日文', '韩语': '韩文', '英语': '英文', '中文': '中文',
 };
 
 function cfg() {
@@ -349,12 +353,16 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 {"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false,"color":"#ffffff","stroke":"#000000","bold":true,"italic":false,"glow":false,"effect":"none"}]}
 
 【框选范围——极其重要，决定排版成败】
-必须框：对白气泡里的台词、旁白框里的叙述、小型拟声词（如「ドキ」「バン」）、指示牌/信件上的短文。
+必须框（VeneraX 会漏、你必须框住，这是超越它的关键）：
+- 对白气泡里的台词、旁白框里的叙述、拟声词（如「ドキ」「バン」「ザア」）
+- 【彩色文字】红色/彩色/白色的署名与版权行（如顶部红字「原作くーぐるです」「キャラクター原案さなだイスイ」）、彩色台词、彩色拟声词——哪怕字小、哪怕在页边页角，都要逐一框住并抄录原文
+- 指示牌/信件/手机屏幕/书籍封面上的短文
+- 竖排文字（日文漫画极多，务必逐列识别）
 绝对不要框：
-- 章节标题、封面标题、作品名、logo、 watermark水印、页码
-- 装饰性艺术大字（如封面「新连载」「民名」那种占半屏的巨大美术字）——这类是装饰不是对白，框了会导致译文巨大乱飞
-- 背景海报/墙上重复出现的小装饰纹样
-每一只框必须【紧贴一处文字段落】，宽高都不要超过整幅画面的 30%；一个气泡内有多行时框住整个气泡文字块即可，但绝不要把人物/背景一起框进去。
+- 作品名的巨大logo图形本身（如封面占半屏的「戦」「オダロク」那种纯装饰美术字）——这类是标题装饰不是对白，框了会导致译文巨大乱飞
+- 纯背景纹样、无文字意义的色块、页码数字
+判断口诀：只要这一处是「能读懂的句子/名字/拟声」，无论黑白彩色、无论大小位置，都要框；只有纯装饰图形logo才跳过。
+每一只框必须【紧贴一处文字段落】，单行文字的框高度可以小（10~60），宽高原则上不超过整幅画面的 30%；一个气泡内有多行时框住整个气泡文字块即可，但绝不要把人物/背景一起框进去。一处文字折行时（如「LEONHARDT-」/「SAMA...」），要把所有行都包进同一个框，不能只框第一行。
 
 字段规范（务必严格遵守）：
 - box：[x1,y1,x2,y2] 【必须是 0-1000 之间的整数】的归一化坐标（左上角=0,0，右下角=1000,1000），
@@ -441,34 +449,62 @@ async function detectRegions(conf, buf, overridePrompt = null) {
   throw lastErr || new Error('视觉识别失败');
 }
 
+/** 判断一条「译文」是否其实没翻（=原文，且原文含拉丁字母或日文假名，明显不是中文）。
+    glm-4-flash 实测：批量翻译时偶尔把英文台词原样返回（第3/4条不翻），必须有代码兜底。 */
+function looksUntranslated(translation, original) {
+  const t = String(translation || '').replace(/\s+/g, ' ').trim();
+  const o = String(original || '').replace(/\s+/g, ' ').trim();
+  if (!t || !o) return false;
+  // 情况1：译文=原文且原文含拉丁/假名/韩文 → 完全没翻
+  if (t === o && /[A-Za-z\u3040-\u30ff\uac00-\ud7af]/.test(o)) return true;
+  // 情况2：译文里仍有连续2个以上假名/韩文（原文有假名时）——没翻干净，强制音译成汉字
+  if (/[\u3040-\u30ff]{2,}|[\uac00-\ud7af]{2,}/.test(t) && /[\u3040-\u30ff\uac00-\ud7af]/.test(o)) return true;
+  return false;
+}
+
 /** Venera 式解耦第 2 步：纯文本模型批量翻译原文（极快，1~6s），带术语表。 */
 async function translateTexts(conf, texts, sourceName) {
   if (!texts.length) return [];
-  const prompt = conf.translatePrompt
+  const buildPrompt = (list, force) => conf.translatePrompt
     .replaceAll('{LANG}', conf.targetLang)
     .replaceAll('{SOURCE}', sourceName)
     .replaceAll('{TERMS}', conf.terms || '无')
-    .replaceAll('{TEXTS}', JSON.stringify(texts));
+    .replaceAll('{TEXTS}', JSON.stringify(list))
+    + (force ? '\n\n【强制】上面的每一条都必须翻译成' + conf.targetLang + '；英文、日文假名、韩文台词一个字都不能原样保留！只输出 JSON 数组。' : '');
   // 文本模型候选：用户配置优先，失败时依次降级（都是纯文本、极快）。
   // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
-  const candidates = [conf.textModel, 'glm-4-flash', 'glm-4'].filter(Boolean);
-  let lastErr;
-  for (const m of [...new Set(candidates)]) {
+  const candidates = [...new Set([conf.textModel, 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  const callBatch = async (list, force) => {
+    let lastErr;
+    for (const m of candidates) {
+      try {
+        const raw = await chatCompletion(conf, {
+          model: m,
+          messages: [{ role: 'user', content: buildPrompt(list, force) }],
+          maxTokens: 2048,
+          timeoutMs: 45000,
+        });
+        let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+        const a = s.indexOf('['), b = s.lastIndexOf(']');
+        if (a >= 0 && b > a) s = s.slice(a, b + 1);
+        const arr = JSON.parse(s);
+        if (Array.isArray(arr) && arr.length) return arr.map((x) => String(x ?? '').trim());
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('文本翻译失败');
+  };
+  let translated = await callBatch(texts, false);
+  // 兜底：把「没翻」的条目挑出来，用强制提示单独重译一次（避免整页英文原样保留）
+  const badIdx = texts.map((o, i) => looksUntranslated(translated[i], o) ? i : -1).filter((i) => i >= 0);
+  if (badIdx.length) {
     try {
-      const raw = await chatCompletion(conf, {
-        model: m,
-        messages: [{ role: 'user', content: prompt }],
-        maxTokens: 2048,
-        timeoutMs: 45000,
+      const retry = await callBatch(badIdx.map((i) => texts[i]), true);
+      badIdx.forEach((idx, k) => {
+        if (!looksUntranslated(retry[k], texts[idx]) && retry[k]) translated[idx] = retry[k];
       });
-      let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const a = s.indexOf('['), b = s.lastIndexOf(']');
-      if (a >= 0 && b > a) s = s.slice(a, b + 1);
-      const arr = JSON.parse(s);
-      if (Array.isArray(arr) && arr.length) return arr.map((x) => String(x ?? '').trim());
-    } catch (e) { lastErr = e; }
+    } catch { /* 重译失败保留原结果，不阻断渲染 */ }
   }
-  throw lastErr || new Error('文本翻译失败');
+  return translated;
 }
 
 function slice(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
@@ -789,7 +825,11 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     const outline = conf.autoStyle && r.stroke ? r.stroke : (isLightColor(ink) ? '#000000' : '#ffffff');
     // 字重：原文粗体或拟声/爆炸/速度特效字 → 加粗
     const heavy = !!((r.bold || ['sound', 'explosion', 'speed'].includes(r.effect)) && conf.autoStyle);
-    const family = `${heavy ? 'bold ' : ''}${conf.fontFamily}`;
+    // ★致命bug修复：CSS font 语法必须是「bold <size>px <family>」，字重在最前。
+    // 旧代码把 'bold ' 拼进 family → ctx.font = '31px bold "Noto..."' 解析失败 →
+    // 回退 10px sans-serif → 中文全渲染成方块□（用户实测「字巨大/□/看不清」的真凶）。
+    const family = conf.fontFamily;
+    const fontOf = (size) => `${heavy ? 'bold ' : ''}${size}px ${family}`;
     // 倾斜：原文斜体或速度线特效字
     const skew = conf.autoStyle && (r.italic || r.effect === 'speed') ? -0.18 : 0;
     // 发光：原文带发光特效 → 用主体色做阴影辉光
@@ -806,16 +846,20 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     if (r.vertical) {
       // 竖排：从右到左分列，每列从上到下。字号 = min(列宽, 单列高度容量, 全页硬上限)
       const chars = [...text];
-      // 以「列数=1」起算逐步增大字号到能放下，同时永不越过硬上限与列宽
-      let fontSize = Math.max(8, Math.min(Math.floor(W), Math.floor(H / Math.max(1, chars.length)), Math.floor(FONT_CAP)) + conf.fontSizeOffset);
-      fontSize = clamp(fontSize, 8, Math.max(8, Math.floor(FONT_CAP)));
-      while (fontSize > 8) {
-        const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
-        const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
-        if (cols * perCol >= chars.length) break;
-        fontSize -= 1;
+      // Venera 式填满：二分找最大字号，使 cols*perCol >= 字数，且不超过框宽与全页硬上限
+      const vFits = (size) => {
+        const cols = Math.max(1, Math.floor(W / (size + 1)));
+        const perCol = Math.max(1, Math.floor((H - 2) / (size + 1)));
+        return cols * perCol >= chars.length && size + 1 <= W;
+      };
+      let lo = 8, hi = Math.max(8, Math.floor(FONT_CAP));
+      let fontSize = 8;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (vFits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
-      ctx.font = `${fontSize}px ${family}`;
+      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, Math.max(8, Math.floor(FONT_CAP)));
+      ctx.font = fontOf(fontSize);
       const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
       const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
       let idx = 0;
@@ -826,18 +870,26 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
         }
       }
     } else {
-      // 横排：字号先按「方块字」估算（中文一字≈一字宽），再收敛到能放进框，且永不超过全页硬上限
+      // 横排：Venera 式「填满气泡」排版。旧算法用 W/字数 单行假设 → 窄气泡被压成小字
+      // （用户实测：气泡译文小到看不清）。新算法二分搜索「能铺满框 yet 不溢出」的最大字号：
+      // 在 [MIN, FONT_CAP] 内找最大 size，使 ceil(chars/perLine)*(size+行距) <= H 且每行宽度<=W。
       const chars = [...text];
-      let fontSize = Math.max(8, Math.min(Math.floor(H * 0.8), Math.floor(W / Math.max(1, chars.length) * 1.15), Math.floor(FONT_CAP)) + conf.fontSizeOffset);
-      fontSize = clamp(fontSize, 8, Math.max(8, Math.floor(FONT_CAP)));
-      ctx.font = `${fontSize}px ${family}`;
-      while (fontSize > 8) {
-        const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
-        const lines = Math.ceil(chars.length / perLine);
-        if (lines * (fontSize + 2) <= H + 2) break;
-        fontSize -= 1;
-        ctx.font = `${fontSize}px ${family}`;
+      const n = chars.length;
+      const fits = (size) => {
+        const perLine = Math.max(1, Math.floor((W - 4) / size));
+        const lines = Math.ceil(n / perLine);
+        return lines * (size + 2) <= H + 4 && size <= W;
+      };
+      let lo = 8, hi = Math.max(8, Math.floor(FONT_CAP));
+      // 若字号 8 都放不下（字太多框太小），维持 8 并通过 increased line 显示，不无限缩
+      let fontSize = 8;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (fits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
+      // 用户字号微调（只影响正向体验，不突破硬上限）
+      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, Math.max(8, Math.floor(FONT_CAP)));
+      ctx.font = fontOf(fontSize);
       const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
       let idx = 0;
       const lineH = fontSize + 2;
@@ -925,17 +977,25 @@ async function translateBuffer(buf, conf) {
   if (conf.decoupled && !isGoogle && conf.provider !== 'gemini') {
     /* ===== Venera 式解耦（默认）：视觉识别原文 → 文本模型翻译 → 原位渲染 =====
        实测 13s 识别 + 2s 翻译，彻底规避 thinking 模型 70~150s 超时/content 空。 */
+    /* 稳定性根治（用户反馈「翻译本章只翻一两页」的真实根因）：
+       glm-4.5v 对同一张图每次返回的框数波动极大（实测 2~4 框，密集页甚至只 1 框）。
+       策略：框数不足时用两种强化提示词各重试一次，取框数最多的候选；宁可多花 ~10s
+       换取「该翻的字都翻到」，也不要漏翻——预翻译是后台队列，慢一点可接受。 */
     let rawDetect = await detectRegions(conf, buf);
     regions = parseRegions(rawDetect, width, height);
-    // 兜底重试：同一模型对密集多格页输出不稳定，偶尔只框 1~2 处（用户反馈「只翻一两页」）。
-    // 框数 < 3 时用「列出每一处文字」的强化提示词重试一次，取框数更多的结果。
-    if (regions.length < 3) {
-      try {
-        const retryPrompt = DETECT_PROMPT + '\n\n再仔细看一遍整幅图：逐格逐气泡列出所有文字，不要漏掉任何一处小字或竖排文字。每处文字都要一个框。';
-        const raw2 = await detectRegions(conf, buf, retryPrompt);
-        const regions2 = parseRegions(raw2, width, height);
-        if (regions2.length > regions.length) regions = regions2;
-      } catch { /* 重试失败保留首次结果 */ }
+    if (regions.length < 6) {
+      const retryPrompts = [
+        DETECT_PROMPT + '\n\n再从头到尾仔细看整幅图：逐格逐气泡逐个文字框列出，标题之外的每一处对白/旁白/署名/拟声词都要单独一个框，不要漏掉任何一格。',
+        DETECT_PROMPT + '\n\n这是漫画多格页。请按从上到下、从左到右的顺序，把画面里能读到的每一段文字都框出来（包括很小的字和竖排字）。至少列出你能看到的所有文字框。',
+      ];
+      for (const rp of retryPrompts) {
+        if (regions.length >= 6) break; // 已经足够多，不再重试
+        try {
+          const raw2 = await detectRegions(conf, buf, rp);
+          const regions2 = parseRegions(raw2, width, height);
+          if (regions2.length > regions.length) regions = regions2;
+        } catch { /* 单次重试失败不影响主流程 */ }
+      }
     }
     // 识别阶段 parseRegions 把 text 当作 translation，取出来作为原文
     const originals = regions.map((r) => r.translation || '');

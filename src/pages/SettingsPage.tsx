@@ -424,11 +424,11 @@ export function SettingsPage() {
                     </label>
                   </div>
                   <label className="field" style={{ width: '100%' }}>
-                    <span>AI 训练词 · 术语表（分号分隔，保证专有名词全篇一致）</span>
+                    <span>人名/专名词典（原文=指定译名，分号分隔；人名全篇准确一致）</span>
                     <input
                       className="input"
                       value={trCfg.terms || ''}
-                      placeholder="例：神=神明; モノ=东西; 遺物神=遗物神"
+                      placeholder="例：セリア=西莉亚; 莱昂哈特=莱昂哈特; 神=神明"
                       onChange={(e) => setTrCfg({ ...trCfg, terms: e.target.value })}
                     />
                   </label>

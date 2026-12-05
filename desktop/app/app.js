@@ -3128,7 +3128,7 @@
           <input class="input" id="trTextModel" value="${esc(t.textModel || 'glm-4-flash')}" placeholder="glm-4-flash" /></label>
       </div>
       <label class="field" style="margin-top:8px"><span>AI 训练词 · 术语表（分号分隔，专有名词全篇一致）</span>
-        <input class="input" id="trTerms" value="${esc(t.terms || '')}" placeholder="例：神=神明; モノ=东西; 遺物神=遗物神" /></label>
+        <input class="input" id="trTerms" value="${esc(t.terms || '')}" placeholder="例：セリア=西莉亚; 莱昂哈特=莱昂哈特; 神=神明" /></label>
       <label class="field" style="margin-top:8px"><span>③ 译文样式</span>
         <label class="row" style="gap:8px;align-items:center;cursor:pointer">
           <input type="checkbox" id="trAutoStyle" ${t.autoStyle !== false ? 'checked' : ''} />
