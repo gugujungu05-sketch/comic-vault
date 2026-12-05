@@ -63,6 +63,14 @@ app.use((req, res, next) => {
   if (req.headers['access-control-request-private-network']) {
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
+  // 所有接口数据必须实时：禁止浏览器/中间层缓存，避免修复后的内容仍被旧 etag 命中
+  // （曾导致《怪谈上班》详情串台海贼王的旧缓存一直无法刷新）。静态资源缓存不受影响。
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.removeHeader('ETag');
+  }
   if (req.method === 'OPTIONS') return res.status(204).end();
   next();
 });

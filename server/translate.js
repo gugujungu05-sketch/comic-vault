@@ -967,14 +967,6 @@ async function translateBuffer(buf, conf) {
     }
   }
   if (!regions.length) throw new Error('没有识别到可翻译的文字（这一页可能是纯画面/无对白，或文字太淡）');
-  if (process.env.CV_TRANSLATE_DEBUG) {
-    console.log('[translate] regions:', regions.map((r) => ({
-      box: [Math.round(r.x1), Math.round(r.y1), Math.round(r.x2), Math.round(r.y2)],
-      vertical: r.vertical,
-      tr: r.translation,
-      codes: [...r.translation].slice(0, 12).map((c) => c.codePointAt(0).toString(16)).join(' '),
-    })));
-  }
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
