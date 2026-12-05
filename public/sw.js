@@ -7,8 +7,8 @@
  *
  * 重要：/api/ 数据请求永不缓存，保证软件与网站看到的始终是同一份实时数据。
  */
-const CACHE = 'cv-shell-v106';
-const VERSION = 'v106';
+const CACHE = 'cv-shell-v107';
+const VERSION = 'v107';
 let CODE = null;
 
 self.addEventListener('message', (event) => {

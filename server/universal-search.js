@@ -1981,10 +1981,52 @@ function applyZhPack(item, pack) {
   return item;
 }
 
+/* 收集一个中文包条目的所有可检索别名：作品标题 + keys + 角色名 + 角色别名(CV)。
+   角色别名串形如「车唯辰（차유진，Bangumi官方译名）/ 车有珍 / Eugene Cha」，
+   需拆出斜杠/括号/顿号分隔的各段，让「车唯辰」「车尤金」「Eugene」都能命中。 */
+function zhPackSearchKeys(e) {
+  const out = new Set();
+  const add = (s) => { const n = normKey(s); if (n && n.length >= 2) out.add(n); };
+  add(e.titleZh);
+  for (const k of (e.keys || [])) add(k);
+  for (const c of (e.characters || [])) {
+    add(c.name);
+    add(c.alias);
+    // 拆分别名串里的多个译名
+    for (const part of String(c.alias || '').split(/[\/、,，（）()]/)) add(part);
+    for (const va of (c.voiceActors || [])) add(va.name);
+    add(c.cv);
+  }
+  return [...out];
+}
+/* 通用中文包查询：既匹配作品名/别名，也匹配角色名/角色别名。
+   返回 { entry, byRole, roleName, matchedKey } 或 null。
+   - 精确优先；否则用包含匹配（命中词 ≥2 字，避免单字误匹配）。 */
+function findZhPackByQuery(q) {
+  if (!q) return null;
+  loadZhPack();
+  const qk = normKey(q);
+  if (!qk) return null;
+  // ① 作品名/别名精确 & 包含匹配（沿用原 matchZhPack 规则，保证兼容）
+  const work = matchZhPack(q, expandQuery(q));
+  if (work) return { entry: work, byRole: false, matchedKey: qk };
+  // ② 角色名/别名匹配：搜角色也能定位到作品
+  let best = null;
+  for (const e of zhPackCache) {
+    for (const k of zhPackSearchKeys(e)) {
+      if (k === qk) return { entry: e, byRole: true, matchedKey: k };
+      if (k.length >= 2 && (qk.includes(k) || (qk.length >= 2 && k.includes(qk)))) {
+        if (!best || k.length > best.matchedKey.length) best = { entry: e, byRole: true, matchedKey: k };
+      }
+    }
+  }
+  return best;
+}
 /* 查询是否命中内置中文包（供各品类独立分支复用，避免 novel/game/movie/music 漏掉中文包） */
 function zhPackHitForQuery(q) {
   if (!q) return null;
-  return matchZhPack(q, expandQuery(q));
+  const hit = findZhPackByQuery(q);
+  return hit ? hit.entry : null;
 }
 
 /* 把内置中文包条目转成搜索结果对象（按品类）。
@@ -2284,6 +2326,63 @@ export function registerUniversalSearch(app) {
 
   // 品类清单
   router.get('/categories', (_req, res) => res.json({ categories: UNI_CATEGORIES, source: '聚合公开元数据库' }));
+
+  /* 搜索联想：按输入前缀/包含匹配本地中文包的作品名 + 别名 + 角色名，返回去重建议。
+     零延迟、零外部请求——输入时实时提示「可能想找的作品/角色」。
+     返回项：{ text, type:'work'|'role', title, category, roleName?, cover? } */
+  router.get('/suggest', (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim();
+      const qk = normKey(q);
+      if (!qk) return res.json({ suggestions: [] });
+      loadZhPack();
+      const out = [];
+      const seen = new Set();
+      const push = (text, item) => {
+        const k = normKey(text) + '|' + item.type + '|' + item.title;
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push({ text, ...item });
+      };
+      for (const e of zhPackCache) {
+        const cat = e.category || 'manga';
+        const workBase = { type: 'work', title: e.titleZh, category: cat, cover: e.cover || '' };
+        // 作品名 + 别名：前缀优先
+        const names = [e.titleZh, ...(e.keys || [])];
+        let workMatched = false;
+        for (const n of names) {
+          const nk = normKey(n);
+          if (!nk || nk.length < 2) continue;
+          if (nk === qk || nk.startsWith(qk) || (qk.length >= 2 && nk.includes(qk))) {
+            push(e.titleZh, workBase);
+            workMatched = true;
+            break;
+          }
+        }
+        // 角色名/别名命中：提示「角色 → 所属作品」
+        for (const c of (e.characters || [])) {
+          const rnames = [c.name, ...String(c.alias || '').split(/[\/、,，（）()]/)];
+          for (const rn of rnames) {
+            const rk = normKey(rn);
+            if (!rk || rk.length < 2) continue;
+            if (rk === qk || rk.startsWith(qk) || (qk.length >= 2 && rk.includes(qk))) {
+              push(`${c.name} · ${e.titleZh}`, { type: 'role', title: e.titleZh, category: cat, roleName: c.name, cover: e.cover || '' });
+              break;
+            }
+          }
+        }
+      }
+      // 前缀匹配排前、按长度短者优先（更贴近输入词），限 12 条
+      out.sort((a, b) => {
+        const ak = normKey(a.text), bk = normKey(b.text);
+        const ap = ak.startsWith(qk) ? 0 : 1, bp = bk.startsWith(qk) ? 0 : 1;
+        return ap - bp || ak.length - bk.length;
+      });
+      res.json({ suggestions: out.slice(0, 12), source: '内置中文数据包' });
+    } catch (err) {
+      res.json({ suggestions: [] });
+    }
+  });
 
   /* 批量中文本地化：前端把未翻译的条目一次性送来，用 GLM 翻译标题/简介/标签后落盘缓存。
      只在用户主动搜索/打开详情时触发，已缓存条目直接跳过，避免重复消耗 token。 */
@@ -2599,10 +2698,9 @@ export function registerUniversalSearch(app) {
       if (q) {
         loadZhPack();
         const qk = normKey(q);
-        const packHit = zhPackCache.find((e) =>
-          (e.keys || []).some((k) => { const nk = normKey(k); return nk === qk || (nk.length >= 3 && (qk.includes(nk) || nk.includes(qk))); })
-          || normKey(e.titleZh) === qk
-        );
+        // 用统一匹配：作品名/别名 OR 角色名/角色别名，搜角色也能命中作品
+        const packFind = findZhPackByQuery(q);
+        const packHit = packFind ? packFind.entry : null;
         if (packHit) {
           // 先把数据包主条目本身补进搜索（韩漫《怪谈上班/出道死》AniList 常搜不到），带真实封面。
           // 若 AniList 已返回同名/同别名条目则不重复补。
@@ -2707,7 +2805,9 @@ export function registerUniversalSearch(app) {
         results,
         page,
         hasNextPage: !!(pg.pageInfo && pg.pageInfo.hasNextPage),
-        total: pg.pageInfo?.total || 0,
+        // total 要包含中文数据包补入的条目（AniList 的 pageInfo.total 不含它们），
+        // 否则搜「车唯辰/十八岁的床」这类命中包的结果会显示「共 0 条」。
+        total: Math.max(pg.pageInfo?.total || 0, results.length),
         query: q,
         category: cat,
         source: 'AniList',

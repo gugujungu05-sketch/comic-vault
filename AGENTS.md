@@ -287,3 +287,17 @@
   4) `jsSetSourceCookies` 保存时写 accountLoginAt、清空时删该标记；`jsClearSourceLogin` 同步清理。
 - 实测：状态查询修复前 `cookieCount=0`，修复后 `cookieCount=1`（读到真实 PHPSESSID）；单测粘贴Cookie→loggedIn=true、清除→false、验证码预热单独 cookieCount=1 但 loggedIn=false（不误报）。线上接口核验 loggedIn=False cookieCount=1。
 - 版本 web 2.7.0.86.0 / desktop 3.4.0.77.0 / android 3.4.0.78.0(code92)，SW v106；后端已上线。
+
+## 中文包封面补全 + 检索增强（v107 / SW v107 / 2026-12-05）
+- 用户反馈：「好多没有封面」「检索不全，搜十八岁的床没有，小说漫画都没有，别我说一个加一个；国内/台版/通用译名都要能搜到，搜角色也能搜到；搜索加联想；车尤金还有更常用译名车唯辰；出道死好几个主要角色只有一行字」。
+- 封面：内置中文包 18 个 movie/game/music/classic 条目 cover 全空（动漫 16 个有 base64）。用 iTunes API（游戏/音乐/小说）+ Steam CDN（黑神话）+ iTunes ebook（影视）下载真实封面，PIL 压缩到 300×420/JPEG78 内嵌 base64，三份中文包同源，空封面数归零。
+- 数据补全（三份中文包同源）：
+  - 新增「十八岁的床」（韩漫/韩小说，열여덟의 침대 / Eighteen's Bed，作者문슬로/청담/자태，角色姜俊/高曜翰，BL校园）；
+  - 出道死角色按 Bangumi/KOCA/韩网百科补全：车尤金别名加「车唯辰（Bangumi官方译名）」，裴世珍=裵世进、李世珍=李世振(主舞/187cm)、金来彬、柳清佑、彩律/信旿/朱丹/비한 全部扩写到 50-106 字，13 个角色无一一行字；作品别名补 Debut or Die/데못죽 等。
+- 检索增强 `server/universal-search.js`（同步 desktop/host/server）：
+  1) 新增 `zhPackSearchKeys()` + `findZhPackByQuery()`：从中文包自动生成「作品名+别名+角色名+角色别名+CV」检索键（别名串按 /、,，（）() 拆分），搜索补入逻辑改用它 —— 搜角色名也能命中作品（车唯辰/车尤金→出道死，姜俊/高曜翰→十八岁的床）。
+  2) 搜索响应 total 改为 `Math.max(AniList total, results.length)`，中文包补入条目不再显示「共0条」。
+  3) 新增 `/api/unisearch/suggest?q=`：按前缀/包含匹配中文包作品+角色，返回去重建议，零延迟零外部请求。
+- 前端联想：api.ts 加 `unisearch.suggest()`；SearchPage 加防抖联想下拉（180ms、序号防竞态、点建议直接搜作品名）；CSS `.search-suggest-panel`。桌面/移动 app.js 加 `uniSuggest()`（fixed 下拉跟随输入框）+ `.uni-suggest-box` CSS，同步 mobile。
+- 实测：十八岁的床/18岁的床/Eighteen's Bed、车唯辰/车尤金、姜俊/高曜翰/清丽 均命中对应作品；suggest 接口「唯辰→车尤金·出道死」「十八→十八岁的床」「姜→姜以学·怪谈上班+姜俊·十八岁的床」；浏览器实测输入「唯辰」弹出联想、点击后搜到出道死。
+- 版本 web 2.7.0.87.0 / desktop 3.4.0.78.0 / android 3.4.0.79.0(code93)，SW v107。

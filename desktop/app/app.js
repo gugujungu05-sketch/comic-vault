@@ -647,9 +647,16 @@
         <button class="btn primary" data-action="new-comic">新建漫画</button>`;
     } else if (state.view === 'search') {
       const langOpts = [['auto','智能'],['chinese','中文'],['native','原名'],['romaji','罗马音'],['english','英文']];
-      acts.innerHTML = `<input class="input search" id="uniSearchInput" placeholder="中文名 / 日文名 / 英文名 / 别名 / 罗马音" value="${esc(state.uniQ)}" />
+      acts.innerHTML = `<input class="input search" id="uniSearchInput" placeholder="中文名 / 日文名 / 英文名 / 别名 / 角色名 / 罗马音" value="${esc(state.uniQ)}" />
         <select class="select" id="uniLangSel" title="优先显示语言" style="max-width:96px">${langOpts.map(([k,l]) => `<option value="${k}" ${state.uniLang === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <button class="btn primary" data-action="uni-search">搜索</button>`;
+      // 搜索联想：输入时防抖查询，失焦后延迟关闭（留出点击建议的时间）
+      $('#uniSearchInput').addEventListener('input', (e) => {
+        clearTimeout(uniSuggestTimer);
+        const v = e.target.value || '';
+        uniSuggestTimer = setTimeout(() => uniSuggest(v), 180);
+      });
+      $('#uniSearchInput').addEventListener('blur', () => { setTimeout(closeUniSuggest, 180); });
       $('#uniLangSel').addEventListener('change', (e) => {
         state.uniLang = e.target.value; localStorage.setItem('cv_unisearch_lang', state.uniLang); renderUniSearch();
         if (state.uniDetail) renderUniDetail();
@@ -857,6 +864,45 @@
       if (state.view === 'search' && !state.uniDetail) renderUniSearch();
     } catch { /* 翻译失败保留原文 */ }
   }
+  /* 搜索联想：输入时按已输入的字实时提示可能的作品/角色（来自内置中文数据包）。
+     下拉用 fixed 定位跟随输入框，点建议直接以作品名发起搜索。 */
+  let uniSuggestSeq = 0;
+  let uniSuggestTimer = null;
+  function closeUniSuggest() { document.getElementById('uniSuggestBox')?.remove(); }
+  async function uniSuggest(q) {
+    const inp = document.getElementById('uniSearchInput');
+    if (!inp) return;
+    q = (q || '').trim();
+    if (!q) { closeUniSuggest(); return; }
+    const seq = ++uniSuggestSeq;
+    try {
+      const r = await api('GET', '/api/unisearch/suggest', { query: { q }, noCache: true });
+      if (seq !== uniSuggestSeq) return;
+      const list = r.suggestions || [];
+      if (!list.length) { closeUniSuggest(); return; }
+      closeUniSuggest();
+      const box = document.createElement('div');
+      box.id = 'uniSuggestBox'; box.className = 'uni-suggest-box';
+      box.innerHTML = `<div class="uni-suggest-head">猜你想找</div>` + list.map((s, i) => {
+        const kind = s.type === 'role' ? '角色' : (s.category === 'novel' ? '小说' : s.category === 'movie' ? '影视' : s.category === 'game' ? '游戏' : '作品');
+        return `<button type="button" class="uni-suggest-item" data-i="${i}"><span class="suggest-kind ${s.type}">${kind}</span><span class="suggest-text">${esc(s.text)}</span>${s.type === 'role' ? `<small>→ ${esc(s.title)}</small>` : ''}</button>`;
+      }).join('');
+      const rect = inp.getBoundingClientRect();
+      box.style.cssText = `position:fixed;z-index:9999;left:${rect.left}px;top:${rect.bottom + 6}px;width:${Math.max(rect.width, 260)}px;`;
+      document.body.appendChild(box);
+      box.querySelectorAll('.uni-suggest-item').forEach((btn) => {
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
+        btn.addEventListener('click', () => {
+          const s = list[Number(btn.dataset.i)];
+          closeUniSuggest();
+          if (!s) return;
+          if (inp) inp.value = s.title || s.text;
+          uniDoSearch(s.title || s.text, 1, false);
+        });
+      });
+    } catch { if (seq === uniSuggestSeq) closeUniSuggest(); }
+  }
+
   async function uniDoSearch(q, page, append) {
     q = (q || '').trim();
     const f = state.uniFilters || {};

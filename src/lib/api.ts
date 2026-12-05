@@ -1200,6 +1200,10 @@ export const unisearch = {
       sort: { key: string; label: string }[]; status: { key: string; label: string }[];
       country: { key: string; label: string }[]; format: { key: string; label: string }[]; years: number[]; source: string;
     }>('/api/unisearch/filters'),
+  /** 搜索联想：按输入实时提示可能的作品/角色（来自内置中文数据包，零延迟） */
+  suggest: (q: string) =>
+    request<{ suggestions: { text: string; type: 'work' | 'role'; title: string; category: string; roleName?: string; cover?: string }[]; source?: string }>(
+      `/api/unisearch/suggest?q=${encodeURIComponent(q)}`),
   search: (q: string, type: string = 'all', page: number = 1, genre: string = '', filters: UniFilters = {}, tags: string[] = []) => {
     const p = new URLSearchParams();
     if (q) p.set('q', q);

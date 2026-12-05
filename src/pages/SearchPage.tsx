@@ -188,6 +188,11 @@ export function SearchPage() {
   const [query, setQuery] = useState('');
   const [history, setHistory] = useState<string[]>(() => loadHistory());
   const [showHistory, setShowHistory] = useState(false);
+  // 搜索联想：输入时按已输入的字实时提示可能的作品/角色（来自内置中文数据包）
+  type SuggestItem = { text: string; type: 'work' | 'role'; title: string; category: string; roleName?: string; cover?: string };
+  const [suggestions, setSuggestions] = useState<SuggestItem[]>([]);
+  const [showSuggest, setShowSuggest] = useState(false);
+  const suggestSeq = useRef(0);
   const [category, setCategory] = useState('all');
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [genres, setGenres] = useState<{ key: string; label: string }[]>([]);
@@ -244,6 +249,21 @@ export function SearchPage() {
       window.removeEventListener('keydown', onKey);
     };
   }, [showHistory]);
+
+  // 联想请求：输入 ≥1 字即防抖查询，序号防止旧响应覆盖新输入
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) { setSuggestions([]); setShowSuggest(false); return; }
+    const seq = ++suggestSeq.current;
+    const timer = window.setTimeout(() => {
+      unisearch.suggest(q).then((r) => {
+        if (seq !== suggestSeq.current) return;
+        setSuggestions(r.suggestions || []);
+        setShowSuggest(!!(r.suggestions || []).length);
+      }).catch(() => { if (seq === suggestSeq.current) { setSuggestions([]); setShowSuggest(false); } });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   // 详情/角色弹窗打开时锁定底层页面滚动，避免滚轮/触摸穿透到背后的榜单列表
   useEffect(() => {
@@ -406,6 +426,17 @@ export function SearchPage() {
     try { localStorage.removeItem(HISTORY_KEY); } catch { /* 忽略 */ }
     setHistory([]);
   }
+  /** 点联想建议：用「作品名」直接搜索；角色类建议也用作品名搜，落到对应作品 */
+  function pickSuggestion(s: SuggestItem) {
+    const q = s.title || s.text;
+    setQuery(q);
+    setShowSuggest(false);
+    setSuggestions([]);
+    setDetail(null);
+    setHistory(pushHistory(q));
+    doSearch(q, category, 1, false, genre);
+    inputRef.current?.blur();
+  }
 
   function switchCategory(cat: string) {
     setCategory(cat);
@@ -551,8 +582,9 @@ export function SearchPage() {
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="中文名 / 日文名 / 英文名 / 别名 / 罗马音，例如：进击的巨人、Sousou no Frieren、葬送的芙莉莲"
+            onChange={(e) => { setQuery(e.target.value); setShowHistory(false); }}
+            onFocus={() => { if (query.trim() && suggestions.length) setShowSuggest(true); }}
+            placeholder="中文名 / 日文名 / 英文名 / 别名 / 角色名 / 罗马音，例如：车唯辰、十八岁的床、葬送的芙莉莲"
           />
           {!!history.length && (
             <button type="button" className={`search-history-toggle ${showHistory ? 'active' : ''}`} onClick={() => setShowHistory((v) => !v)} title={showHistory ? '收起搜索记录' : '展开搜索记录'}>
@@ -563,6 +595,18 @@ export function SearchPage() {
             {loading ? '搜索中…' : '搜索'}
           </button>
         </form>
+        {showSuggest && suggestions.length > 0 && (
+          <div className="search-suggest-panel">
+            <div className="search-suggest-head"><Icon name="search" size={12} /> 猜你想找</div>
+            {suggestions.map((s, i) => (
+              <button type="button" key={`${s.text}-${i}`} className="search-suggest-item" onMouseDown={(e) => e.preventDefault()} onClick={() => pickSuggestion(s)}>
+                <span className={`suggest-kind ${s.type}`}>{s.type === 'role' ? '角色' : (s.category === 'novel' ? '小说' : s.category === 'movie' ? '影视' : s.category === 'game' ? '游戏' : '作品')}</span>
+                <span className="suggest-text">{s.text}</span>
+                {s.type === 'role' && <small className="suggest-hint">→ {s.title}</small>}
+              </button>
+            ))}
+          </div>
+        )}
         {showHistory && history.length > 0 && (
           <div className="search-history-panel">
             <div className="search-history-head">

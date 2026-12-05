@@ -2879,6 +2879,31 @@ html, body, #root { overscroll-behavior-x: none; }
 }
 .search-history-item:hover { background: var(--surface-2, rgba(127,127,127,.08)); }
 .search-history-item svg { color: var(--muted, #999); flex: 0 0 auto; }
+/* 搜索联想：输入时实时提示可能的作品/角色 */
+.search-suggest-panel {
+  position: absolute; z-index: 31; left: 0; right: 0; top: calc(100% + 6px);
+  background: var(--surface, #fff); border: 1px solid var(--border, rgba(127,127,127,.25));
+  border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.22); overflow: hidden;
+  animation: charFadeUp .18s ease both;
+}
+.search-suggest-head {
+  display: flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12px;
+  color: var(--muted, #888); border-bottom: 1px solid var(--border, rgba(127,127,127,.14));
+}
+.search-suggest-list { padding: 6px; max-height: 320px; overflow: auto; }
+.search-suggest-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+  border: 0; background: transparent; color: var(--text, #333); cursor: pointer;
+  padding: 9px 10px; border-radius: 8px; font-size: 13px; transition: .15s;
+}
+.search-suggest-item:hover, .search-suggest-item:focus { background: var(--surface-2, rgba(127,127,127,.09)); outline: none; }
+.search-suggest-item .suggest-kind {
+  flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #5b8def) 16%, transparent); color: var(--accent, #5b8def);
+}
+.search-suggest-item .suggest-kind.role { background: color-mix(in srgb, #e0673b 16%, transparent); color: #e0673b; }
+.search-suggest-item .suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-suggest-item .suggest-hint { flex: 0 0 auto; color: var(--muted, #999); font-size: 11px; }
 .search-tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
 .search-tabs .tab {
   border: 1px solid var(--border, rgba(127,127,127,.25)); background: var(--surface-2, rgba(127,127,127,.06));
