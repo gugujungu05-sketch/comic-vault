@@ -43,6 +43,24 @@
   配置字段：`decoupled`（默认 true）、`textModel`、`sourceLang`、`terms`、`translatePrompt`。
   实测：书架 odaroku 34s/18 框、在线生肉页 14 框，均 HTTP 200。
 
+- **角色资料结构化补全（`scripts/enrich_characters.py`，2026-12-05）**：中文包角色新增字段
+  `short`（常用简称，单独一栏显示）、`aliasStd`（圈内通用译名）、`birthday/bloodType/age`（AniList 真实字段，
+  普通作品走 GraphQL `dateOfBirth/bloodType/age/gender`）、`animal`（动物塑）、`group`（团体如 VITC）、
+  `roleDetail`、`followUp`（后续登场）。出道死补 VITC 团 5 人（清丽/彩律/信旿/朱丹/비한）。
+  生日等无可靠来源时留空，绝不编造。改角色数据须同时跑 data/ 与 server/ 两份 json。
+- **检索标签搜索/屏蔽修复（2026-12-05）**：`blockedTags.UNISEARCH_SCOPE` 统一检索屏蔽 scope；
+  点详情中文标签搜同类走 `api.search(..., tags:[tag])`，后端 `tagsToGenres()` 把中文标签映射到 AniList genre；
+  关联作品不再继承主作标签（`universal-search.js` 的 `tags: r.tags || []`）。
+- **AI 翻译补全（2026-12-05）**：译文按 `章id::origIdx` 隔离并存 localStorage（切章不串台）；
+  修复「只翻第一页」——连续跨章滚动模式用视口 `data-ci/data-pi` 定位当前页，不再恒取首页；
+  阅读器加「翻本页 / 预翻译本章 / 原文-译文切换」；艺术字识别扩展 `DETECT_PROMPT`（stroke/italic/glow/effect），
+  inpaint 区分纯色气泡与纹理背景（中位色 vs 镜像纹理），render 支持描边自适应/发光/倾斜/重描边特效字。
+  `PROMPT_VERSION=v3-artstyle`（改渲染样式要升版本号让缓存失效）。
+- **在线源账号书架同步 + 追更（2026-12-05）**：书源可选 `account.shelf()` 钩子（拷贝漫画/漫蛙已实现），
+  后端 `jsSyncShelf()` + `GET /api/sources/:id/sync-shelf`；前端书架新增「站点同步」视图（remote_ 前缀隔离）。
+  追更走已有 `/api/subscriptions` 后端（`server/updates.js`），React 详情页加「追更上新」按钮 + 订阅管理弹窗。
+  客观限制：仅部分源开放书架接口，需真实第三方账号，cookie 失效/站点改版会失败。
+
 - 所有 `/api/` 响应强制 `no-store, no-cache, must-revalidate` + `Pragma: no-cache` + `Expires: 0`，移除 ETag（`server/index.js` 全局中间件）。
   根因：详情接口曾只返回 ETag 无 Cache-Control，浏览器缓存了修复前《怪谈上班》串台海贼王的旧响应，后端改好后用户仍一直命中旧缓存。
 - Service Worker 中 `/api/` 永不缓存（`public/sw.js`）。
