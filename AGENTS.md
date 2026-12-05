@@ -309,3 +309,12 @@
 - 三端：桌面/移动 `app.js` 加 `recordMarksHtml()` + 报头 + 新场景，`app.css` 同步后复制到 `mobile/build/assets/app/`。
 - 实测：桌面 1280×900 与手机 390×844 浅色主题均正常，15 个角色卡、弹窗无 console 错误；生日/血型各自成行，手机六字标签不切字。
 - 版本 web 2.7.0.88.0 / desktop 3.4.0.79.0 / android 3.4.0.80.0(code94)，SW v108；APK/AppImage 已重打包。
+
+## 小说也能 AI 翻译（v109 / SW v109 / 2026-12-05）——比机翻更接近出版译本
+- 用户要求「小说也要能翻译，翻译比人工翻译还好」。小说章节是纯文本（`/api/novel`），现有翻译只做图片，新增文本翻译链路。
+- 后端 `translate.js` 新增 `POST /api/translate/novel`：按段落切分（图片占位符 `[[IMG:]]` 原样保留）、按字数分批（≤1800 字/批防截断）、文学级提示词（信达雅/专名一致/不漏段）、`novelLooksUntranslated` 强校验 + 最多 2 轮强制重译（根治 glm-4-flash 在 auto 源语言下把英文原样返回的偷懒）、磁盘缓存（正文 hash + 模型 + 术语 + prompt 版本）。三端同源同步。
+- 关键修复：实测英文生肉首版 4 段只翻 1 段、其余原样英文——`looksUntranslated` 只查假名/韩文漏检英文；加汉字占比检测 + 2 轮强制重译 + prompt v2 使坏缓存失效后，4 段全中文。
+- Web：`api.ts` 加 `translation.novel()`；`translateStore.ts` 加小说译文缓存（`cv-novel-translate:<comicId>`）；`NovelReader.tsx` 加「🌐 AI 翻译 / 译文 ✓」按钮、译文/原文切换、连续模式逐章翻译、翻译提示条；CSS `.novel-trans-tip`。
+- 桌面/移动 `reader.js`：小说译文缓存 + `novelShownText()` + `translateCurrent()` 小说分支 + `novelBlocksHtml(raw, chapId)`；小说不再隐藏翻译按钮、`btnTransReset` 逻辑适配；同步 mobile（保留 android-bridge.js 注入）。
+- 实测：导入英文小说（The Rain Visitor），浏览器点 AI 翻译 → 4 段全部流畅中文（Aria→艾莉亚）、提示条与「译文 ✓」正常、切回原文正常、无 console 错误；缓存二次命中 0.01s；测试书已删除。
+- 版本 web 2.7.0.89.0 / desktop 3.4.0.80.0 / android 3.4.0.81.0，SW v109；APK/AppImage 已重打包。

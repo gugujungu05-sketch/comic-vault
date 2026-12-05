@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, mediaUrl } from '../lib/api';
+import { api, mediaUrl, translation } from '../lib/api';
+import { readNovelTranslation, writeNovelTranslation } from '../lib/translateStore';
 import type { Comic } from '../types';
 
 /**
@@ -97,6 +98,11 @@ export function NovelReader({
   const [tocOpen, setTocOpen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true); // 顶部/底部工具栏显隐（沉浸阅读）
   const [ratio, setRatio] = useState(initialRatio);
+  // AI 翻译：译文按章节缓存；translateOn 控制显示译文还是原文
+  const [translateOn, setTranslateOn] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [transMsg, setTransMsg] = useState('');
+  const [transVersion, setTransVersion] = useState(0); // 译文写入后强制刷新显示
   const stageRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
   const pendingRatio = useRef(initialRatio);
@@ -180,6 +186,47 @@ export function NovelReader({
     }
   }
 
+  /** 取某章要显示的正文：译文开关打开且有缓存则用译文，否则原文 */
+  function displayText(idx: number, raw: string) {
+    if (!translateOn) return raw;
+    const ch = chapters[idx];
+    const t = ch ? readNovelTranslation(comic.id, ch.id) : null;
+    return t || raw;
+  }
+
+  /** 翻译当前章（连续模式翻译所有已挂载章节）；译文按章缓存，开关切换即显隐 */
+  async function translateCurrent() {
+    if (translateOn) { setTranslateOn(false); return; }
+    const idxs = continuous && segments.length ? segments.map((s) => s.idx) : [chapterIndex];
+    const targets = idxs.filter((i) => {
+      const ch = chapters[i];
+      const raw = continuous ? (segments.find((s) => s.idx === i)?.text || '') : text;
+      return ch && raw.trim() && !readNovelTranslation(comic.id, ch.id);
+    });
+    if (!targets.length) { setTranslateOn(true); return; }
+    setTranslating(true);
+    setTransMsg(`正在翻译 ${targets.length} 章…`);
+    let ok = 0;
+    for (const i of targets) {
+      const ch = chapters[i];
+      const raw = continuous ? (segments.find((s) => s.idx === i)?.text || '') : text;
+      setTransMsg(`正在翻译：${ch?.title || '正文'}（${ok + 1}/${targets.length}）`);
+      try {
+        const r = await translation.novel(comic.id, ch.id, raw);
+        if (r.text && r.text.trim()) {
+          writeNovelTranslation(comic.id, ch.id, r.text);
+          ok++;
+        }
+      } catch (e) {
+        // 单章失败不影响其它章节
+      }
+    }
+    setTranslating(false);
+    setTransMsg('');
+    setTransVersion((v) => v + 1);
+    setTranslateOn(true);
+  }
+
   function onScroll() {
     const el = stageRef.current;
     if (!el) return;
@@ -259,9 +306,11 @@ export function NovelReader({
 
   const paragraphs = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
   const shownSegments = segments.length ? segments : (text ? [{ idx: chapterIndex, text }] : []);
+  void transVersion; // 译文写入后触发重算：下方 displayText 每次渲染读取最新缓存
 
-  function BodyBlocks({ text: raw }: { text: string }) {
-    return <>{textBlocks(raw).map((b, i) => b.t === 'img'
+  function BodyBlocks({ text: raw, idx }: { text: string; idx: number }) {
+    const shown = displayText(idx, raw);
+    return <>{textBlocks(shown).map((b, i) => b.t === 'img'
       ? <NovelIllustration key={i} src={b.v} title={comic.title} />
       : <p key={i}>{b.v}</p>)}</>;
   }
@@ -274,6 +323,10 @@ export function NovelReader({
         <button className={`nv-btn ${continuous ? 'on' : ''}`} onClick={toggleContinuous}
           title="把相邻章节连起来读，章节间不再每话一个大标题">
           {continuous ? '连续阅读 ✓' : '单章阅读'}
+        </button>
+        <button className={`nv-btn ${translateOn ? 'on' : ''}`} onClick={translateCurrent} disabled={translating}
+          title={translateOn ? '点此切回原文' : 'AI 把本章（生肉）翻译成通顺中文，译文逐章缓存'}>
+          {translating ? '翻译中…' : translateOn ? '译文 ✓' : '🌐 AI 翻译'}
         </button>
         <button className="nv-btn" onClick={() => setTocOpen((v) => !v)}>目录 {chapters.length}</button>
         <button className="nv-btn" onClick={() => setPrefs((p) => ({ ...p, fontSize: Math.max(14, p.fontSize - 1) }))}>A−</button>
@@ -300,6 +353,11 @@ export function NovelReader({
 
       <div ref={stageRef} className="novel-stage" onScroll={onScroll}
         onClick={() => setChromeVisible((v) => !v)} title="点击正文可隐藏/显示工具栏">
+        {(translating || translateOn) && (
+          <div className="novel-trans-tip" style={{ color: th.sub }}>
+            {translating ? `🌐 ${transMsg}` : '🌐 当前显示 AI 译文（点顶部「译文 ✓」切回原文）'}
+          </div>
+        )}
         <article className="novel-body" style={{ fontSize: prefs.fontSize, lineHeight: prefs.lineHeight }}>
           {continuous ? (
             <>
@@ -311,7 +369,7 @@ export function NovelReader({
                     {si === 0
                       ? <h1 className="novel-h1">{c?.title || '正文'}</h1>
                       : <h2 className="novel-seg-title">{c?.title || '继续'}</h2>}
-                    <BodyBlocks text={seg.text} />
+                    <BodyBlocks text={seg.text} idx={seg.idx} />
                   </section>
                 );
               })}
@@ -327,7 +385,7 @@ export function NovelReader({
             <>
               <h1 className="novel-h1">{chapter?.title || '正文'}</h1>
               {loading && <div style={{ color: th.sub, padding: '40px 0' }}>正在加载本章…</div>}
-              {!loading && <BodyBlocks text={text} />}
+              {!loading && <BodyBlocks text={text} idx={chapterIndex} />}
               {!loading && paragraphs.length > 0 && (
                 <>
                   <div className="novel-end" style={{ color: th.sub }}>— 本章完 —</div>

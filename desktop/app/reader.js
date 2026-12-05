@@ -40,6 +40,21 @@
     const m = transLoad(comicId);
     for (const [k, v] of Object.entries(m)) if (v) translated.set(k, v);
   }
+  /* 小说译文缓存：key = cv-novel-translate:<comicId> → { <chapterId>: 译文正文 } */
+  const NOVEL_TRANS_KEY = (id) => `cv-novel-translate:${id}`;
+  function novelTransLoad(id) {
+    try { const m = JSON.parse(localStorage.getItem(NOVEL_TRANS_KEY(id)) || '{}'); return m && typeof m === 'object' ? m : {}; }
+    catch { return {}; }
+  }
+  function novelTransSave(id, chapterId, text) {
+    try { const m = novelTransLoad(id); m[chapterId] = text; localStorage.setItem(NOVEL_TRANS_KEY(id), JSON.stringify(m)); }
+    catch {}
+  }
+  /** 取章节要显示的小说正文：译文开关打开且已缓存则用译文，否则原文 */
+  function novelShownText(chapterId, raw) {
+    if (!translateOn) return raw;
+    return novelTransLoad(comicId)[chapterId] || raw;
+  }
   let novelSegs = [];          // 小说连续阅读：已拼接的章节 [{ idx, text }]
   let novelLoadingMore = false;
   /* 漫画连续跨章：链式渲染的章节索引窗口 + 图片项 [{ p, ci, chapId }] */
@@ -158,12 +173,15 @@
     const b = $('#btnTranslate');
     if (b) {
       b.classList.toggle('active', translateOn);
-      b.textContent = translating ? '翻译中…' : translateOn ? '还原译文' : 'AI 翻译';
+      b.textContent = translating ? '翻译中…' : translateOn ? (isNovel ? '译文 ✓' : '还原译文') : 'AI 翻译';
       b.disabled = translating;
-      b.title = translateOn ? '点此还原为原图' : 'AI 翻译当前话（生肉→中文，译文排回原位）';
+      b.title = isNovel
+        ? (translateOn ? '点此切回原文' : 'AI 翻译本章（生肉→通顺中文，译文逐章缓存）')
+        : (translateOn ? '点此还原为原图' : 'AI 翻译当前话（生肉→中文，译文排回原位）');
     }
     const rb = $('#btnTransReset');
-    if (rb) rb.style.display = translateOn ? '' : 'none';
+    // 小说用 btnTranslate 自身切回原文，不需要单独的还原按钮
+    if (rb) rb.style.display = (translateOn && !isNovel) ? '' : 'none';
   }
 
   /** 把阅读进度同步到服务器（书架/详情页显示"上次读到"，节流 4 秒） */
@@ -181,8 +199,8 @@
   }
   const asset = (p) => { try { return Host.asset(p); } catch { return p; } };
   /** 小说正文：把后端 EPUB 插图占位符 [[IMG:url]] 渲染成 <img>，其余段落转义后输出 */
-  function novelBlocksHtml(raw) {
-    const text = String(raw || '');
+  function novelBlocksHtml(raw, chapId) {
+    const text = String(novelShownText(chapId, raw) || '');
     const re = /\[\[IMG:([^\]]+)\]\]/g;
     let out = '', last = 0, m;
     const paras = (s) => s.split(/\n+/).map((x) => x.trim()).filter(Boolean)
@@ -199,9 +217,32 @@
   /** AI 翻译当前话：把每页图转成 data URL 传给服务端（本地书在远程站点也能翻译），
       译文图按页缓存到 translated；translateOn 开启后用译文图替换显示。 */
   async function translateCurrent() {
-    if (isNovel) return toastR('小说是文字，无需翻译图片');
-    if (!pages.length) return toastR('这一话还没有页面');
     if (translateOn) { translateOn = false; draw(); syncTranslateUI(); return; }
+    if (isNovel) {
+      // 小说：按章整篇翻译正文，译文逐章缓存；连续模式翻译所有已挂载章节
+      const cs = comic.chapters || [];
+      const items = (novelContinuous && novelSegs.length)
+        ? novelSegs.map((s) => ({ id: cs[s.idx]?.id || '', raw: s.text, title: cs[s.idx]?.title || '正文' }))
+        : [{ id: chapterId, raw: novelText, title: cs.find((c) => c.id === chapterId)?.title || '正文' }];
+      const targets = items.filter((x) => x.id && x.raw && x.raw.trim() && !novelTransLoad(comicId)[x.id]);
+      if (!targets.length) { translateOn = true; draw(); syncTranslateUI(); toastR('已恢复上次译文'); return; }
+      translating = true; syncTranslateUI();
+      let ok = 0;
+      for (const t of targets) {
+        toastR(`正在翻译：${t.title}（${ok + 1}/${targets.length}）`);
+        try {
+          const r = await api('POST', '/api/translate/novel', { body: { comicId, chapterId: t.id, text: t.raw } });
+          if (r.text && r.text.trim()) { novelTransSave(comicId, t.id, r.text); ok++; }
+        } catch (err) {
+          toastR(`翻译失败：${(err && err.message) || '请检查翻译设置与网络'}`);
+        }
+      }
+      translating = false;
+      if (ok) { translateOn = true; draw(); toastR(`已翻译 ${ok} 章（点按钮可切回原文）`); }
+      syncTranslateUI();
+      return;
+    }
+    if (!pages.length) return toastR('这一话还没有页面');
     const targets = pages.map((p, idx) => ({ p, idx, key: pageKey(p, chapterId) }))
       .filter((x) => x.p && x.p.file && !translated.has(x.key));
     if (!targets.length) { translateOn = true; draw(); syncTranslateUI(); toastR('已恢复上次译文'); return; }
@@ -350,8 +391,7 @@
       try { fontSize = Number(localStorage.getItem('cv-novel-font')) || 19; } catch {}
       $('#btnWebtoon').textContent = '文字 ✓';
       $('#btnSpread').style.display = 'none';
-      if ($('#btnTranslate')) $('#btnTranslate').style.display = 'none';
-      if ($('#btnTransReset')) $('#btnTransReset').style.display = 'none';
+      // 小说也支持 AI 翻译（整章正文），翻译按钮保留；仅「还原」独立按钮由 syncTranslateUI 管
       $('#btnZoomIn').title = '放大字号'; $('#btnZoomOut').title = '缩小字号';
       $('#slider').max = 1000;
     }
@@ -492,8 +532,9 @@
         stage.innerHTML = `<article class="novel-article" style="font-size:${fontSize}px">` +
           novelSegs.map((seg, si) => {
             const t = cs[seg.idx]?.title || '正文';
+            const segChId = cs[seg.idx]?.id || '';
             return `<section class="novel-seg" data-idx="${seg.idx}">${si === 0 ? `<h1>${esc(t)}</h1>` : `<h2 class="novel-seg-title">${esc(t)}</h2>`}` +
-              novelBlocksHtml(seg.text) + `</section>`;
+              novelBlocksHtml(seg.text, segChId) + `</section>`;
           }).join('') +
           (novelLoadingMore ? '<div class="r-webtoon-edge done">正在加载下一章…</div>' : '') +
           (novelSegs[novelSegs.length - 1]?.idx >= cs.length - 1 ? '<div class="r-webtoon-edge done">— 全文完 —</div>' : '') +
@@ -502,7 +543,7 @@
         const title = cs.find((c) => c.id === chapterId)?.title || '正文';
         stage.innerHTML = `<article class="novel-article" style="font-size:${fontSize}px">
           <h1>${esc(title)}</h1>
-          ${novelBlocksHtml(novelText)}
+          ${novelBlocksHtml(novelText, chapterId)}
           <div class="r-webtoon-edge done">— 本章完 · 用「下一话」继续 —</div>
         </article>`;
       }

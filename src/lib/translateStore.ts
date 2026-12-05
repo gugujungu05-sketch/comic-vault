@@ -75,6 +75,26 @@ export function comicTranslatedCount(comicId: string | undefined, title: string 
   return chapters.reduce((sum, ch) => sum + chapterTranslatedCount(comicId, title, ch), 0);
 }
 
+/* --------------------------- 小说章节译文缓存 ---------------------------
+   小说是纯文本，按「作品 / 章节」整章缓存译文，独立于漫画逐页译文。
+   key = cv-novel-translate:<comicId>  →  { <chapterId>: 译文正文 }          */
+function novelKey(comicId: string) { return `cv-novel-translate:${comicId}`; }
+export function readNovelTranslation(comicId: string, chapterId: string): string | null {
+  try {
+    const map = JSON.parse(localStorage.getItem(novelKey(comicId)) || '{}') as Record<string, string>;
+    return map[chapterId] || null;
+  } catch { return null; }
+}
+export function writeNovelTranslation(comicId: string, chapterId: string, text: string) {
+  try {
+    const key = novelKey(comicId);
+    const map = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, string>;
+    map[chapterId] = text;
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch { /* 配额忽略：译文仍在本页显示 */ }
+  emit(comicKeyOf(comicId));
+}
+
 export interface TransJob {
   comicId: string;
   title: string;

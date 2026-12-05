@@ -507,6 +507,161 @@ async function translateTexts(conf, texts, sourceName) {
   return translated;
 }
 
+/* ============================ 小说（纯文本）翻译 ============================
+   小说章节是整段文字，没有图片坐标，走「文本模型批量翻译 + 出版级润色」路线。
+   目标：比机翻更接近人工文学译本——专名全篇一致、语气通顺、不漏段、不机翻腔。
+   设计：
+   - 按段落切分，[[IMG:...]] 插图占位符原样保留、不送翻译
+   - 段落按字数分批（每批 ≤ ~1800 字），避免长章一次性超 token 被截断
+   - 强文学提示词 + 术语表；输出 JSON 数组，数量必须与输入段数一致
+   - 未翻译/漏段兜底：检测原文残留在单独重试，仍失败则保留原文
+   - 结果按「正文 hash + 文本模型 + 目标语言 + 术语 + prompt 版本」缓存到磁盘
+*/
+const NOVEL_PROMPT_VERSION = 'novel-v2';
+const NOVEL_TRANSLATE_PROMPT = `你是资深文学翻译家。下方的原文可能是日文、英文、韩文等任意外语小说正文，把它们全部翻译成{LANG}，目标是达到正式出版简体中文字版水准——准确、通顺、有文笔，读起来不像机器翻译。
+【必须翻译】无论原文是哪种语言，输出都必须是{LANG}汉字；绝不允许把任何一段外文原样照抄，绝不允许只翻译一部分而其余保留原文。这不是"润色"，是从外文到中文的完整翻译。
+【信达雅】在忠实原意的前提下用地道中文重写：调整语序、补齐主语、拆分长句，避免生硬直译和翻译腔；对话要符合人物口吻，叙述要有文学节奏感。
+【专名一致】人名、地名、组织、招式、专有名词严格按【术语表】译名逐字照抄；表里没有的用最常见中文译名，同一名词在本批和全文保持完全一致，绝不自创或音译成不同写法；日文假名/韩文/英文一律转成通顺中文，不留原文字符。
+【不增不减】逐段翻译，段数与输入完全一致，一段都不能漏、不能合并、不能额外添加说明；保留原文的段落划分、对话与心理描写。
+【语言纯净】只输出{LANG}译文，不要保留日文假名/韩文/英文原字，不要输出解释、注释、编号或引号外的文字。
+【术语表】{TERMS}
+严格只输出 JSON 数组 ["第1段译文","第2段译文",...]，字符串数量与输入段落数相同：
+{TEXTS}`;
+
+/** 小说译文"没翻干净"检测：目标中文时，译文仍是外文（汉字太少/拉丁字母太多）判定为未翻译。
+    实测 glm-4-flash 在 auto 源语言下会把整段英文原样返回或只翻一两句，必须靠代码兜底强制重译。 */
+function novelLooksUntranslated(translation, original) {
+  const t = String(translation || '').trim();
+  const o = String(original || '').trim();
+  if (!t) return true;
+  if (looksUntranslated(t, o)) return true;
+  // 原文含拉丁/假名/韩文，但译文几乎没有汉字 —— 说明整段没翻
+  if (/[A-Za-z\u3040-\u30ff\uac00-\ud7af]/.test(o)) {
+    const zh = (t.match(/[\u4e00-\u9fff]/g) || []).length;
+    const latin = (t.match(/[A-Za-z]/g) || []).length;
+    const kana = (t.match(/[\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
+    if (zh < 4 && (latin > 8 || kana > 4)) return true;
+    if (latin > zh * 1.5 && latin > 12) return true;
+  }
+  return false;
+}
+
+/** 把正文切成「文字段 / 图片占位符」序列；图片占位符不翻译，原样回填 */
+function novelSegments(text) {
+  const out = [];
+  const re = /\[\[IMG:([^\]]+)\]\]/g;
+  let last = 0, m;
+  const pushText = (chunk) => {
+    for (const p of chunk.split(/\n+/)) if (p.trim()) out.push({ kind: 'text', v: p.trim() });
+  };
+  while ((m = re.exec(text))) {
+    pushText(text.slice(last, m.index));
+    out.push({ kind: 'img', v: m[0] });
+    last = m.index + m[0].length;
+  }
+  pushText(text.slice(last));
+  return out;
+}
+
+/** 按字数把可翻译段落打包成若干批（长章防截断），返回段的原始下标数组 */
+function novelBatches(segments, budget = 1800) {
+  const batches = [];
+  let cur = [], chars = 0;
+  segments.forEach((s, i) => {
+    if (s.kind !== 'text') return;
+    if (cur.length && chars + s.v.length > budget) { batches.push(cur); cur = []; chars = 0; }
+    cur.push(i); chars += s.v.length;
+  });
+  if (cur.length) batches.push(cur);
+  return batches;
+}
+
+/** 单批小说段落翻译：优先文本模型，未翻译段单独重试 */
+async function translateNovelBatch(conf, texts, prevTail) {
+  const build = (list, force) => {
+    let p = NOVEL_TRANSLATE_PROMPT
+      .replaceAll('{LANG}', conf.targetLang)
+      .replaceAll('{SOURCE}', conf.sourceName)
+      .replaceAll('{TERMS}', conf.terms || '无')
+      .replaceAll('{TEXTS}', JSON.stringify(list));
+    // 把上一批末尾译文作为上下文，保证跨批语气/人名衔接
+    if (prevTail && prevTail.length) {
+      p += `\n【上一批结尾译文（仅供衔接语气与专名，不要翻它）】\n${prevTail.slice(-2).join('\n')}`;
+    }
+    if (force) p += `\n【强制重译】上面每一段都必须完整翻译成${conf.targetLang}，逐字翻译、不许原样照抄、不许只翻一半！每段输出都必须是汉字。只输出 JSON 数组。`;
+    return p;
+  };
+  const candidates = [...new Set([conf.textModel, 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  const callBatch = async (list, force) => {
+    let lastErr;
+    for (const model of candidates) {
+      try {
+        const raw = await chatCompletion(conf, {
+          model,
+          messages: [{ role: 'user', content: build(list, force) }],
+          maxTokens: 4096,
+          timeoutMs: 90000,
+        });
+        let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+        const a = s.indexOf('['), b = s.lastIndexOf(']');
+        if (a >= 0 && b > a) s = s.slice(a, b + 1);
+        const arr = JSON.parse(s);
+        if (Array.isArray(arr) && arr.length) return arr.map((x) => String(x ?? '').trim());
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('小说文本翻译失败');
+  };
+  let out = await callBatch(texts, false);
+  // 数量对齐：模型漏段时按索引补原文，多出则截断
+  if (out.length !== texts.length) {
+    out = texts.map((_, i) => out[i] || '');
+  }
+  // 未翻译兜底：残留外文/原样的段落强制重译（最多 2 轮，直到翻干净）
+  let bad = texts.map((o, i) => novelLooksUntranslated(out[i], o) ? i : -1).filter((i) => i >= 0);
+  for (let round = 0; round < 2 && bad.length; round++) {
+    try {
+      const retry = await callBatch(bad.map((i) => texts[i]), true);
+      bad.forEach((idx, k) => {
+        if (retry[k] && !novelLooksUntranslated(retry[k], texts[idx])) out[idx] = retry[k];
+      });
+    } catch { /* 保留原结果，不阻断 */ }
+    bad = texts.map((o, i) => novelLooksUntranslated(out[i], o) ? i : -1).filter((i) => i >= 0);
+  }
+  return out;
+}
+
+/** 翻译整章小说正文 → 译文正文（图片占位符原样保留） */
+async function translateNovelText(conf, text) {
+  const segments = novelSegments(text);
+  const batches = novelBatches(segments);
+  if (!batches.length) return { text, count: 0 };
+  const translated = new Array(segments.length).fill(null);
+  let prevTail = [];
+  for (const batch of batches) {
+    const texts = batch.map((i) => segments[i].v);
+    let outs;
+    if (conf.provider === 'google') {
+      outs = [];
+      for (const t of texts) outs.push((await googleFreeTranslate([t], 'auto', 'zh-CN'))[0]);
+    } else {
+      outs = await translateNovelBatch(conf, texts, prevTail);
+    }
+    batch.forEach((idx, k) => { translated[idx] = outs[k] || segments[idx].v; });
+    prevTail = outs;
+  }
+  // 回填：文字段用译文，图片段原样；段间用空行分隔，保持阅读节奏
+  const parts = segments.map((s, i) => s.kind === 'img' ? s.v : (translated[i] || s.v));
+  return { text: parts.join('\n\n'), count: batches.reduce((n, b) => n + b.length, 0) };
+}
+
+/** 小说译文缓存 key（正文 hash + 影响译文的全部配置 + prompt 版本） */
+function novelCacheKey(conf, text) {
+  return crypto.createHash('sha1').update(JSON.stringify([
+    'novel', NOVEL_PROMPT_VERSION, text,
+    conf.provider, conf.textModel, conf.targetLang, conf.sourceLang, conf.sourceName, conf.terms,
+  ])).digest('hex');
+}
+
 function slice(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
 
 /** 清洗译文：去掉模型输出的占位方块□、控制字符；去首尾空白。避免渲染成黑框。 */
@@ -1115,6 +1270,32 @@ export function registerTranslation(app) {
       });
     } catch (err) {
       res.status(502).json({ error: err?.message || '测试失败' });
+    }
+  });
+
+  // 翻译小说章节正文：body { comicId, chapterId, text } → { text: 译文正文, count, cached }
+  router.post('/novel', async (req, res) => {
+    try {
+      const c = cfg();
+      if (!c.apiKey && !['custom', 'google'].includes(c.provider)) {
+        return res.status(400).json({ error: '请先在设置里填写翻译 API Key' });
+      }
+      const text = String(req.body?.text || '');
+      if (!text.trim()) return res.status(400).json({ error: '正文为空' });
+      const key = novelCacheKey(c, text);
+      const outPath = path.join(CACHE_DIR, `novel-${key}.txt`);
+      try {
+        const cached = await fsp.readFile(outPath, 'utf8');
+        return res.json({ text: cached, count: -1, cached: true });
+      } catch { /* 未缓存，继续翻译 */ }
+      const result = await translateNovelText(c, text);
+      await fsp.mkdir(CACHE_DIR, { recursive: true });
+      const tmp = `${outPath}.${process.pid}.tmp`;
+      await fsp.writeFile(tmp, result.text, 'utf8');
+      await fsp.rename(tmp, outPath);
+      res.json({ text: result.text, count: result.count, cached: false });
+    } catch (err) {
+      res.status(502).json({ error: err?.message || '小说翻译失败' });
     }
   });
 

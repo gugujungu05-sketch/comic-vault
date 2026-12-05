@@ -1181,6 +1181,12 @@ export const translation = {
     request<TranslateResult>('/api/translate/page', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
     }),
+  /** 翻译小说章节正文（生肉 → 中文），返回译文正文 */
+  novel: (comicId: string, chapterId: string, text: string) =>
+    request<{ text: string; count: number; cached: boolean }>('/api/translate/novel', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comicId, chapterId, text }),
+    }),
 };
 
 /* ------------------------------ 全品类聚合检索 ------------------------------ */
