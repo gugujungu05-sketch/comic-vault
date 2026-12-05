@@ -896,7 +896,7 @@ export function SearchPage() {
                     <div className="rel-row">
                       {detail.characters.map((c, i) => {
                         const cv = c.cv || c.voiceActors?.[0]?.name;
-                        const th = charTheme(c.name, c.role, detail.palette);
+                        const th = charTheme(c.name, c.role, detail.palette, c.group, c.traits);
                         // 全部角色统一站内弹窗展示中文名/原名/角色定位/介绍，不再用角色名拼百科 URL（必然 404）
                         return (
                           <button key={i} type="button" className={`rel-item rel-item-btn char-card ${motifClass(detail.motif)}`}
@@ -904,7 +904,7 @@ export function SearchPage() {
                             onClick={() => setCharDetail(c)}
                             title={c.nameOriginal && c.nameOriginal !== c.name ? `${c.name} · ${c.nameOriginal}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）` : `${c.name}${cv ? ` · CV ${cv}` : ''}（点击查看角色介绍）`}>
                             <span className="char-card-ph">
-                              <CoverImage src={c.image} title={c.name} className="char-card-img" />
+                              <CoverImage src={c.image} title={c.name} className="char-card-img" badge={charRoleTag(c.role) || c.group || ''} hue={th.hue} />
                               <span className="char-card-shine" />
                               {c.role && <em className="char-card-badge">{charRoleTag(c.role)}</em>}
                               {c.image && <span className="img-zoom-hint" onClick={(e) => { e.stopPropagation(); setLightbox({ src: c.image!, title: c.name }); }} title="点击放大角色图">⤢</span>}
@@ -927,7 +927,7 @@ export function SearchPage() {
 
       {/* 角色介绍站内弹窗：完全本地中文内容，不跳外站；主题色由角色形象生成 */}
       {charDetail && (() => {
-        const th = charTheme(charDetail.name, charDetail.role, detail?.palette);
+        const th = charTheme(charDetail.name, charDetail.role, detail?.palette, charDetail.group, charDetail.traits);
         const cv = charDetail.cv || charDetail.voiceActors?.[0]?.name;
         const paras = (charDetail.description || '暂无角色介绍。').split(/(?<=[。！？!?])/).filter(Boolean);
         const traits = charDetail.traits || [];
@@ -947,7 +947,7 @@ export function SearchPage() {
             <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
               <div className="char-avatar-wrap">
-                <CoverImage src={charDetail.image} title={charDetail.name} className="char-avatar" />
+                <CoverImage src={charDetail.image} title={charDetail.name} className="char-avatar" badge={charRoleTag(charDetail.role) || charDetail.group || ''} hue={th.hue} />
                 <span className="char-avatar-ring" aria-hidden="true" />
                 {charDetail.image && <span className="img-zoom-hint" onClick={(e) => { e.stopPropagation(); setLightbox({ src: charDetail.image!, title: charDetail.name }); }} title="点击放大角色图">⤢</span>}
               </div>
@@ -1101,7 +1101,31 @@ function renderCharScene(motif: string | undefined, char: NonNullable<UniversalM
  * 让怪谈上班=诡异青、电锯人=血色红、芙莉莲=空灵蓝……真正贴合作品与角色设定。
  * 仅当作品没有专属配色时，才回退到「角色名 + 定位」的 hash 取色（兼容 AniList 普通条目）。
  */
-function charTheme(name: string, role?: string, palette?: { primary: string; deep: string; glow: string; soft: string }) {
+/** hex 颜色 → HSL（用于作品基调上的角色级色相微调） */
+function hexToHsl(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) {
+    if (mx === r) h = ((g - b) / d) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+  }
+  h = (h * 60 + 360) % 360;
+  const l = (mx + mn) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  return [h, s * 100, l * 100];
+}
+function hsl(h: number, s: number, l: number) { return `hsl(${((h % 360) + 360) % 360} ${Math.max(0, Math.min(100, s))}% ${Math.max(0, Math.min(100, l))}%)`; }
+
+/**
+ * 角色主题：以作品专属配色为基调，再按角色名/定位做小幅色相偏移，
+ * 让同一作品里的队长、中心、主舞等不同角色拥有各自的颜色（不再「几乎都差不多」）。
+ */
+function charTheme(name: string, role?: string, palette?: { primary: string; deep: string; glow: string; soft: string }, group?: string, traits?: string[]) {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
   let hue = h;
@@ -1109,6 +1133,24 @@ function charTheme(name: string, role?: string, palette?: { primary: string; dee
   else if (role && /反派|恶|villain|antagonist/i.test(role)) hue = 265 + (h % 40);
   else if (role && /配角|support|配/i.test(role)) hue = 185 + (h % 45);
   if (palette && palette.primary) {
+    const base = hexToHsl(palette.primary);
+    if (base) {
+      // 角色级偏移：由名字 hash 决定，范围 ±26°；队长/中心位再额外暖化偏金，制造区分
+      const t = `${group || ''} ${(traits || []).join(' ')}`;
+      let shift = ((h % 53) - 26);
+      if (/队长|Leader|核心/.test(t)) shift += 12;
+      else if (/Center|中心位|门面|主舞/.test(t)) shift -= 12;
+      else if (/说唱|Rapper/.test(t)) shift += 20;
+      else if (/老幺|忙内|Maknae/.test(t)) shift -= 18;
+      const [bh, bs, bl] = base;
+      return {
+        hue: bh + shift,
+        primary: hsl(bh + shift, bs, bl),
+        deep: hsl(bh + shift, bs + 6, Math.max(30, bl - 20)),
+        glow: hsl(bh + shift + 8, Math.min(100, bs + 14), Math.min(78, bl + 8)),
+        soft: hsl(bh + shift, Math.max(18, bs - 26), 95),
+      };
+    }
     return { hue, ...palette };
   }
   return {

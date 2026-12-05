@@ -3035,7 +3035,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-head-info p { margin: 3px 0; }
 .char-body { margin-top: 18px; border-top: 1px solid var(--border, rgba(127,127,127,.18)); padding-top: 14px; }
 .char-body h3 { font-size: 14px; margin: 0 0 8px; color: var(--accent, #5b8def); }
-.char-body p { font-size: 13px; line-height: 1.8; margin: 0; color: var(--text, #333); }
+.char-body p { font-size: 13px; line-height: 1.8; margin: 0; color: var(--char-fg, var(--text, #333)); }
 
 /* ============ 角色介绍动效系统：由角色形象/定位生成专属主题色 ============ */
 /* 卡片：错落入场 + 悬浮扫光 + 头像呼吸光晕 */
@@ -3080,6 +3080,11 @@ html, body, #root { overscroll-behavior-x: none; }
 /* 弹窗：弹簧展开 + 主题光环 + 头像呼吸 + 介绍逐段渐显 */
 .char-reveal {
   --ch-hue: 210; --ch-primary: #5b8def; --ch-deep: #3a6ad0; --ch-glow: #6c9cff; --ch-soft: #eef4ff;
+  /* 弹窗内独立文字色：默认跟随全局主题；深色/浅色硬编码底的 motif 会覆盖这三个变量，
+     彻底根治「用户浅色主题 + 深色艺术弹窗 = 深字压深底看不清」的主题冲突 */
+  --char-fg: var(--text, #e9edf6);
+  --char-dim: var(--muted, #97a1b6);
+  --char-accent: var(--ch-deep, #8a93a8);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--ch-primary) 35%, var(--border, rgba(127,127,127,.18)));
   background:
@@ -3107,7 +3112,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-detail > .char-scene { z-index: 0; }
 /* 头像：呼吸光环 */
 .char-avatar-wrap { position: relative; flex: 0 0 100px; width: 100px; }
-.char-head-info { flex: 1 1 auto; min-width: 0; }
+.char-head-info { flex: 1 1 auto; min-width: 0; color: var(--char-fg, var(--text)); }
 /* 封面兜底组件在各容器内的尺寸适配（避免破图空方块） */
 .media-cover, .detail-cover-wrap, .rel-item, .char-card-ph { container-type: inline-size; }
 .media-cover > img, .media-cover > .cover-empty,
@@ -3137,7 +3142,7 @@ html, body, #root { overscroll-behavior-x: none; }
   animation: auraSpin 5s linear infinite; opacity: .8;
 }
 /* 角色名 / 定位胶囊 */
-.char-head-info h2 { color: var(--ch-deep); animation: charFadeUp .5s .08s cubic-bezier(.22,1,.36,1) both; }
+.char-head-info h2 { color: var(--char-accent, var(--ch-deep)); animation: charFadeUp .5s .08s cubic-bezier(.22,1,.36,1) both; }
 .char-role-pill {
   display: inline-block; font-size: 11px; font-weight: 700; color: #fff; margin-bottom: 9px;
   padding: 3px 11px; border-radius: 20px; letter-spacing: 1px;
@@ -3145,15 +3150,15 @@ html, body, #root { overscroll-behavior-x: none; }
   box-shadow: 0 3px 12px color-mix(in srgb, var(--ch-glow) 45%, transparent);
   animation: charFadeUp .5s .14s cubic-bezier(.22,1,.36,1) both;
 }
-.char-cv { color: var(--ch-deep); }
+.char-cv { color: var(--char-accent, var(--ch-deep)); }
 .char-head-info p { animation: charFadeUp .5s .2s cubic-bezier(.22,1,.36,1) both; }
 /* 介绍标题 + 逐段文字 */
 .char-body { border-top-color: color-mix(in srgb, var(--ch-primary) 28%, var(--border, rgba(127,127,127,.18))); }
-.char-body h3 { color: var(--ch-deep); display: flex; align-items: center; gap: 7px; }
+.char-body h3 { color: var(--char-accent, var(--ch-deep)); display: flex; align-items: center; gap: 7px; }
 .char-body-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ch-glow); box-shadow: 0 0 10px var(--ch-glow); animation: dotPulse 2s ease-in-out infinite; }
 @keyframes dotPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.7); } }
 .char-desc-lines p {
-  font-size: 15px; line-height: 1.9; margin: 0 0 10px; color: var(--text, #333);
+  font-size: 15px; line-height: 1.9; margin: 0 0 10px; color: var(--char-fg, var(--text, #333));
   animation: charFadeUp .55s cubic-bezier(.22,1,.36,1) both;
 }
 @keyframes charFadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
@@ -3163,7 +3168,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-head-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 2px 0 9px; }
 .char-trait {
   display: inline-block; font-size: 10px; line-height: 1.4; padding: 2px 8px; border-radius: 999px;
-  color: var(--ch-deep); font-weight: 600; letter-spacing: .2px;
+  color: var(--char-accent, var(--ch-deep)); font-weight: 600; letter-spacing: .2px;
   background: color-mix(in srgb, var(--ch-soft) 92%, #fff);
   border: 1px solid color-mix(in srgb, var(--ch-primary) 32%, transparent);
   animation: traitFlyIn .5s cubic-bezier(.22,1,.36,1) both;
@@ -3349,7 +3354,7 @@ html, body, #root { overscroll-behavior-x: none; }
    宽屏仍保持 label 左值右的行内布局。 */
 .char-head-info p.sm-text { display: block; font-size: 13px; line-height: 1.65; margin: 6px 0; }
 .char-info-k {
-  display: inline-block; width: auto; min-width: 78px; color: var(--ch-deep, #888); opacity: .92;
+  display: inline-block; width: auto; min-width: 78px; color: var(--char-accent, var(--ch-deep, #888)); opacity: .96;
   font-size: 13px; font-weight: 600; margin-right: 8px; white-space: nowrap;
 }
 @media (max-width: 560px) {
@@ -3357,7 +3362,7 @@ html, body, #root { overscroll-behavior-x: none; }
   .char-info-k { min-width: 0; margin-right: 0; font-size: 12px; opacity: .8; }
   .char-head-info p.sm-text > :not(.char-info-k) { font-size: 13.5px; }
 }
-.char-short-line b { color: var(--ch-deep); font-size: 13px; letter-spacing: .5px; }
+.char-short-line b { color: var(--char-accent, var(--ch-deep)); font-size: 13px; letter-spacing: .5px; }
 .char-short-line, .char-facts-line { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .char-facts-line span { white-space: nowrap; font-size: 13px; }
 .char-facts-line > span { display: inline-flex; align-items: baseline; gap: 6px; }
@@ -3371,7 +3376,7 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-card-animal { color: var(--ch-deep); }
 .char-followup {
   margin-top: 10px; padding: 9px 12px; border-radius: 9px; font-size: 12px; line-height: 1.75;
-  color: var(--text, #333); background: color-mix(in srgb, var(--ch-primary) 8%, transparent);
+  color: var(--char-fg, var(--text, #333)); background: color-mix(in srgb, var(--ch-primary) 8%, transparent);
   border-left: 3px solid var(--ch-primary);
   animation: charFadeUp .6s .42s cubic-bezier(.22,1,.36,1) both;
 }
@@ -3853,3 +3858,73 @@ html, body, #root { overscroll-behavior-x: none; }
 .guide-item b { display: block; font-size: 12px; margin-bottom: 4px; }
 .guide-item p { margin: 0; font-size: 11px; line-height: 1.6; opacity: .82; }
 .cat-classic { background: linear-gradient(135deg, #8b5a2b, #c99a54); color: #fff; }
+
+
+/* ========== 主题冲突根治（2026-12-05）：深色弹窗强制亮字，浅色档案弹窗强制深字 ========== */
+/* 用户用浅色主题(白底深字)时，深色艺术弹窗若继承 var(--text) 会变成深字压深底，完全看不清。
+   这里对每一种「硬编码深色背景」的 motif 覆盖弹窗内文字变量为高对比亮色；
+   档案袋(ghost-office)是浅色纸底，保持强制深字。 */
+:is(.motif-idol-stage, .motif-magical-girl, .motif-chainsaw-dark, .motif-curse-energy,
+   .motif-blue-prison, .motif-volleyball-court, .motif-spy-family, .motif-cosplay-craft,
+   .motif-apothecary, .motif-student-council, .motif-dungeon-cooking, .motif-titan-wall,
+   .motif-elf-magic, .motif-film-sci, .motif-film-fantasy, .motif-film-poetry, .motif-film-wuxia,
+   .motif-game-myth, .motif-game-openworld, .motif-game-moba, .motif-game-space,
+   .motif-music-pop, .motif-music-rock, .motif-music-ballad, .motif-music-festival,
+   .motif-classic-dream, .motif-classic-pilgrim, .motif-classic-war, .motif-classic-outlaw,
+   .motif-classic-ghost, .motif-classic-satire).char-reveal {
+  --char-fg: #f2f4fb;
+  --char-dim: #cdd4e4;
+  --char-accent: #ffe0ee;
+}
+/* 深色弹窗里字段值/生日行/后续登场统一亮色（覆盖之前漏掉的继承） */
+:is(.motif-idol-stage, .motif-magical-girl, .motif-chainsaw-dark, .motif-curse-energy,
+   .motif-blue-prison, .motif-volleyball-court, .motif-spy-family, .motif-cosplay-craft,
+   .motif-apothecary, .motif-student-council, .motif-dungeon-cooking, .motif-titan-wall,
+   .motif-elf-magic, .motif-film-sci, .motif-film-fantasy, .motif-film-poetry, .motif-film-wuxia,
+   .motif-game-myth, .motif-game-openworld, .motif-game-moba, .motif-game-space,
+   .motif-music-pop, .motif-music-rock, .motif-music-ballad, .motif-music-festival,
+   .motif-classic-dream, .motif-classic-pilgrim, .motif-classic-war, .motif-classic-outlaw,
+   .motif-classic-ghost, .motif-classic-satire) .char-head-info p,
+:is(.motif-idol-stage, .motif-magical-girl, .motif-chainsaw-dark, .motif-curse-energy,
+   .motif-blue-prison, .motif-volleyball-court, .motif-spy-family, .motif-cosplay-craft,
+   .motif-apothecary, .motif-student-council, .motif-dungeon-cooking, .motif-titan-wall,
+   .motif-elf-magic) .char-followup,
+:is(.motif-idol-stage, .motif-magical-girl) .char-body,
+:is(.motif-idol-stage, .motif-magical-girl) .char-short-line b,
+:is(.motif-idol-stage, .motif-magical-girl) .char-cv { color: #f2f4fb !important; }
+/* 档案袋浅纸底：字段值/正文强制深字（保持既有，这里补全 info-k 与 label） */
+.motif-ghost-office.char-reveal { --char-fg: #23282c; --char-dim: #4c565e; --char-accent: #1d3f4d; }
+
+/* ========== 手机端弹窗排版优化：字段值不再挤成小字竖排，信息更紧凑清晰 ========== */
+@media (max-width: 560px) {
+  .char-detail { padding: 16px; max-height: 90vh; width: calc(100% - 20px); }
+  .char-head { gap: 12px; padding-right: 24px; }
+  .char-head-info p.sm-text { display: block; margin: 5px 0; font-size: 13.5px; line-height: 1.5; }
+  .char-info-k { display: inline; min-width: 0; margin-right: 6px; font-size: 12.5px; opacity: .9; }
+  .char-info-k::after { content: ' · '; opacity: .6; }
+  .char-desc-lines p { font-size: 14px; line-height: 1.75; }
+  .char-avatar-wrap, .char-avatar { flex-basis: 84px; width: 84px; }
+  .char-avatar, .char-avatar-ph { width: 84px; height: 118px; }
+}
+
+/* ===== 角色头像缺失时的精致徽章占位（不再是朴素单字方块） ===== */
+.cover-fallback-badge { flex-direction: column !important; justify-content: center !important; align-items: center !important; gap: 6px; position: relative; overflow: hidden; }
+.cover-fallback-badge::before {
+  content: ''; position: absolute; inset: 7%; border: 1px solid rgba(255,255,255,.34); border-radius: 8px; pointer-events: none;
+}
+.cover-fallback-badge .cover-fallback-char {
+  text-shadow: 0 2px 12px rgba(0,0,0,.45); font-weight: 800;
+}
+.cover-fallback-badge-txt {
+  display: block; max-width: 88%; font-size: 10px; line-height: 1.3; text-align: center;
+  color: rgba(255,255,255,.94); letter-spacing: .3px; text-shadow: 0 1px 5px rgba(0,0,0,.6);
+  padding: 2px 5px; border: 1px solid rgba(255,255,255,.3); border-radius: 5px;
+  background: rgba(0,0,0,.16); overflow: hidden; text-overflow: ellipsis;
+}
+.char-avatar.cover-fallback-badge .cover-fallback-char { font-size: clamp(30px, 40cqw, 52px) !important; }
+.char-avatar.cover-fallback-badge .cover-fallback-badge-txt { font-size: 11px; }
+/* 生日/血型/年龄行：手机端避免相邻字段粘连 */
+@media (max-width: 560px) {
+  .char-facts-line { gap: 4px 14px; }
+  .char-facts-line > span:not(:first-child)::before { content: '·'; margin-right: 6px; opacity: .6; }
+}

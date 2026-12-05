@@ -10,6 +10,8 @@ export default function CoverImage({
   className,
   style,
   onError,
+  badge,
+  hue: hueOverride,
 }: {
   src?: string;
   title: string;
@@ -17,28 +19,33 @@ export default function CoverImage({
   style?: React.CSSProperties;
   /** 图片加载失败时回调（可用于重新拉取源站封面后重试），仅调用一次由调用方控制 */
   onError?: () => void;
+  /** 角色头像缺失时的定位徽章文字（如「队长·主舞」），让占位像正式角色卡而非空缺 */
+  badge?: string;
+  /** 外部指定色相（角色主题色），让占位封面与角色弹窗主题一致 */
+  hue?: number;
 }) {
   const [failed, setFailed] = useState(false);
   const errRef = useRef(false);
   useEffect(() => { setFailed(false); errRef.current = false; }, [src]);
 
   const label = String(title || '书').trim().slice(0, 1) || '书';
-  // 依据书名生成稳定色相，让不同书占位封面颜色各异
+  // 依据书名生成稳定色相，让不同书占位封面颜色各异；角色卡可传外部主题色相
   let hash = 0;
   for (let i = 0; i < String(title).length; i++) hash = (hash * 31 + String(title).charCodeAt(i)) | 0;
-  const hue = Math.abs(hash) % 360;
+  const hue = typeof hueOverride === 'number' ? hueOverride : Math.abs(hash) % 360;
 
   if (!src || failed) {
     return (
       <div
-        className={`cover-empty cover-fallback${className ? ` ${className}` : ''}`}
+        className={`cover-empty cover-fallback${badge ? ' cover-fallback-badge' : ''}${className ? ` ${className}` : ''}`}
         style={{
-          background: `linear-gradient(145deg, hsl(${hue} 42% 34%), hsl(${(hue + 40) % 360} 45% 20%))`,
+          background: `radial-gradient(120% 90% at 20% 0%, hsl(${hue} 78% 62% / .55), transparent 62%), linear-gradient(155deg, hsl(${hue} 58% 38%), hsl(${(hue + 35) % 360} 62% 18%))`,
           ...style,
         }}
         title={title}
       >
         <span className="cover-fallback-char">{label}</span>
+        {badge && <span className="cover-fallback-badge-txt">{badge}</span>}
       </div>
     );
   }
