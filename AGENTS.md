@@ -318,3 +318,14 @@
 - 桌面/移动 `reader.js`：小说译文缓存 + `novelShownText()` + `translateCurrent()` 小说分支 + `novelBlocksHtml(raw, chapId)`；小说不再隐藏翻译按钮、`btnTransReset` 逻辑适配；同步 mobile（保留 android-bridge.js 注入）。
 - 实测：导入英文小说（The Rain Visitor），浏览器点 AI 翻译 → 4 段全部流畅中文（Aria→艾莉亚）、提示条与「译文 ✓」正常、切回原文正常、无 console 错误；缓存二次命中 0.01s；测试书已删除。
 - 版本 web 2.7.0.89.0 / desktop 3.4.0.80.0 / android 3.4.0.81.0，SW v109；APK/AppImage 已重打包。
+
+## 漫画翻译超越 VeneraX：彩色字全识别 + 漏框根治（v110 / SW v110 / 2026-12-05）
+- 用户给了 VeneraX 真实翻译截图（英文页：顶部红字署名+气泡+LEONHARDT-SAMA），要求「比它更好：彩色字识别准、补图好、译文流畅、名字准、符合漫画语言」。
+- 对照实测：VeneraX 把顶部红字署名直接擦掉没翻；我们的初版识别到了红字但译文书面腔（「释放西莉亚」）、英文人名匹配不上、且框数随机 2~4 导致漏框漏擦。
+- 后端 translate.js 三处根治（三端同源同步）：
+  1) `BUILTIN_NAME_MAP` + `mergeTerms()`：无论用户旧术语表怎么配都强制合并英文人名（CELIA=西莉亚/LEONHARDT=莱昂哈特/SHERRY=雪莉…），cfg().terms 生效。
+  2) `MANGA_QUALITY_RULES` 追加到 translateTexts 的 buildPrompt 之后（不受用户旧 prompt 影响）：口语优先（Set X free→放了X，根治「释放」书面腔）、语气词保留、人名零误差、敬称规范。
+  3) `mergeRegionSets()` + 并行 3 次识别取并集：单次 glm-4.5v 对同一页框数在 2~4 抖动（实测同一图 4 框/2 框反复），旧「取最多一次」仍漏框→漏擦→原文残留。改成 Promise.allSettled 并行跑基础+2 种强化提示（~9.5s 不叠加耗时），并集按「同位置同文字去重、不同文字全保留（两条重叠红字都留）」合并，稳定框全。
+  4) 页边署名小字字号：横排渲染对落在顶/底 5% 内的框字号上限降到 55%，红字署名从撑满整行变成精致小字。
+  5) PROMPT_VERSION v9→v12 使旧缓存失效（含 v10 并集 / v11 署名小字 / v12 三次并集）。
+- 实测：用户真实原图 → 4 框全中（红字2行+气泡+LEONHARDT），红字译「原作◆库咕噜德夫(成之/角色原案◆佐田衣水」、气泡「如果我赢了，你必须放了西莉亚」在气泡内、LEONHARDT-SAMA→「莱昂哈特大人」、补图无残字；对比 VeneraX 漏红字，我们更完整。并行 3 次识别 9.5s。

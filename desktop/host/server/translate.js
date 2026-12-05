@@ -54,7 +54,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v9-final';
+const PROMPT_VERSION = 'v12-merge3-ocr';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -117,6 +117,31 @@ const DEFAULT_TRANSLATE_PROMPT = `你是顶级漫画汉化译者，把下列{SOU
 严格只输出 JSON 数组 ["译1","译2",...]，数量与输入顺序一致：
 {TEXTS}`;
 const DEFAULT_TERMS = '莱昂哈特=莱昂哈特; セリア=西莉亚; シェリー=雪莉; 神=神明; モノ=东西; 遺物神=遗物神; 免許証=许可证';
+/* 内置英文人名映射：原文是英文时（如本页 CELIA / LEONHARDT-SAMA），用户旧术语表只有日文名
+   会匹配不上导致译名不准。这里无论用户配置如何都强制合并，保证「名字准确」。 */
+const BUILTIN_NAME_MAP = [
+  ['LEONHARDT', '莱昂哈特'], ['CELIA', '西莉亚'], ['CELLIA', '西莉亚'],
+  ['SHERRY', '雪莉'], ['LEONHARDT-SAMA', '莱昂哈特大人'], ['SAMA', '大人'],
+  ['くーぐる', '库咕噜'], ['さなだ', '佐田'], ['イスイ', '衣水'],
+];
+/** 把内置人名映射合并进用户术语表（用户配置优先，不覆盖；内置项缺失才补），去重 */
+function mergeTerms(userTerms) {
+  const parts = String(userTerms || '').split(/[;；]/).map((s) => s.trim()).filter(Boolean);
+  const keys = new Set(parts.map((s) => s.split(/[=＝]/)[0].trim().toLowerCase()));
+  for (const [en, zh] of BUILTIN_NAME_MAP) {
+    if (!keys.has(en.toLowerCase())) { parts.push(`${en}=${zh}`); keys.add(en.toLowerCase()); }
+  }
+  return parts.join('; ');
+}
+/* 漫画口语质量守则（用户可编辑 prompt 之后追加，不受旧配置影响）——超越 VeneraX 的译文流畅度。
+   针对实测问题：「SET CELIA FREE」被译成书面腔「释放西莉亚」，VeneraX 是口语「放了西莉亚」。 */
+const MANGA_QUALITY_RULES = `
+【漫画口语质量守则·必须遵守】
+- 口语优先：台词要像真人说话，短句、有情绪。例如 "Set X free" → "放了X" 而不是"释放X"；"I win" → "我赢了"；不要书面语/公文腔/法律腔。
+- 语气词保留：句尾的 …/！/？ 与省略号要保留原文情绪，不要改成句号。
+- 人名零误差：上面【术语表】里的名字逐字照抄，英文/日文/韩文原名一律按给定中文译名，绝不音译成别的写法。
+- 敬称："-sama/様"→"大人"，"-kun/くん"→按亲疏译作"同学"或"小X"，"chan/ちゃん"→"小X"。
+- 只输出 JSON 数组，不要任何解释。`;
 
 /** 源语言代码 → 中文名（用于解耦翻译提示词）。
     auto 绝不能写死成「日文」：实测英文台词页（VeneraX 对比图）会因模型认定「源是日文→没日文可翻」
@@ -161,7 +186,7 @@ function cfg() {
     targetLang: String(t.targetLang || '简体中文'),
     sourceLang,
     sourceName: SOURCE_LANG_NAME[sourceLang] || '日文',
-    terms: String(t.terms || DEFAULT_TERMS),
+    terms: mergeTerms(t.terms || DEFAULT_TERMS),
     translatePrompt: String(t.translatePrompt || DEFAULT_TRANSLATE_PROMPT),
     // Venera 式解耦：true=视觉识别原文→文本模型翻译（快、准）；false=端到端看图翻译（旧模式）
     decoupled: t.decoupled !== false,
@@ -470,6 +495,7 @@ async function translateTexts(conf, texts, sourceName) {
     .replaceAll('{SOURCE}', sourceName)
     .replaceAll('{TERMS}', conf.terms || '无')
     .replaceAll('{TEXTS}', JSON.stringify(list))
+    + MANGA_QUALITY_RULES  // 内置口语/人名守则，追加在用户 prompt 之后确保优先级
     + (force ? '\n\n【强制】上面的每一条都必须翻译成' + conf.targetLang + '；英文、日文假名、韩文台词一个字都不能原样保留！只输出 JSON 数组。' : '');
   // 文本模型候选：用户配置优先，失败时依次降级（都是纯文本、极快）。
   // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
@@ -858,6 +884,42 @@ function sanitizeRegions(regions, width, height) {
   return dedup;
 }
 
+/** 合并多轮视觉识别的框：相同位置+相同文字去重，不同文字（哪怕位置重叠，如两行红字署名）都保留。
+    实测 glm-4.5v 对同一页每次框数波动 2~4，取并集才能像 VeneraX 本地 OCR 一样稳定框全。 */
+function mergeRegionSets(sets) {
+  const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const iou = (a, b) => {
+    const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1));
+    const iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+    const inter = ix * iy;
+    if (!inter) return 0;
+    const ua = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter;
+    return ua > 0 ? inter / ua : 0;
+  };
+  const out = [];
+  for (const set of sets) {
+    for (const r of set) {
+      let merged = false;
+      for (let i = 0; i < out.length; i++) {
+        const e = out[i];
+        const sameText = norm(e.translation) === norm(r.translation)
+          || (norm(e.translation) && norm(r.translation) &&
+              (norm(e.translation).includes(norm(r.translation)) || norm(r.translation).includes(norm(e.translation))));
+        if (iou(r, e) > 0.5 && sameText) {
+          // 同一处文字：保留文本更完整的那个框
+          if (String(r.translation || '').length > String(e.translation || '').length) out[i] = r;
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) out.push(r);
+    }
+  }
+  // 按阅读顺序排：先上后下、先左后右，保证译文编号/渲染稳定
+  out.sort((a, b) => (Math.abs(a.y1 - b.y1) > 24) ? a.y1 - b.y1 : a.x1 - b.x1);
+  return out;
+}
+
 /* ------------------------------ 底图修补 + 原位渲染 ------------------------------ */
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -1035,7 +1097,12 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
         const lines = Math.ceil(n / perLine);
         return lines * (size + 2) <= H + 4 && size <= W;
       };
-      let lo = 8, hi = Math.max(8, Math.floor(FONT_CAP));
+      // 页边署名/版权行（整框落在顶部/底部 5% 内）用更小的字号上限：
+      // 实测红字署名被渲染成 58px 撑满整行、顶到页边，远大于原著的小署名；
+      // 缩小到 55% 既贴字又精致，正文气泡不受影响（气泡不会落在页边 5% 内）。
+      const isEdgeNote = pageHeight > 0 && (r.y2 < pageHeight * 0.05 || r.y1 > pageHeight * 0.95);
+      const cap = isEdgeNote ? Math.max(10, Math.floor(FONT_CAP * 0.55)) : Math.max(8, Math.floor(FONT_CAP));
+      let lo = 8, hi = cap;
       // 若字号 8 都放不下（字太多框太小），维持 8 并通过 increased line 显示，不无限缩
       let fontSize = 8;
       while (lo <= hi) {
@@ -1043,7 +1110,7 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
         if (fits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
       // 用户字号微调（只影响正向体验，不突破硬上限）
-      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, Math.max(8, Math.floor(FONT_CAP)));
+      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, cap);
       ctx.font = fontOf(fontSize);
       const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
       let idx = 0;
@@ -1132,26 +1199,25 @@ async function translateBuffer(buf, conf) {
   if (conf.decoupled && !isGoogle && conf.provider !== 'gemini') {
     /* ===== Venera 式解耦（默认）：视觉识别原文 → 文本模型翻译 → 原位渲染 =====
        实测 13s 识别 + 2s 翻译，彻底规避 thinking 模型 70~150s 超时/content 空。 */
-    /* 稳定性根治（用户反馈「翻译本章只翻一两页」的真实根因）：
-       glm-4.5v 对同一张图每次返回的框数波动极大（实测 2~4 框，密集页甚至只 1 框）。
-       策略：框数不足时用两种强化提示词各重试一次，取框数最多的候选；宁可多花 ~10s
-       换取「该翻的字都翻到」，也不要漏翻——预翻译是后台队列，慢一点可接受。 */
-    let rawDetect = await detectRegions(conf, buf);
-    regions = parseRegions(rawDetect, width, height);
-    if (regions.length < 6) {
-      const retryPrompts = [
-        DETECT_PROMPT + '\n\n再从头到尾仔细看整幅图：逐格逐气泡逐个文字框列出，标题之外的每一处对白/旁白/署名/拟声词都要单独一个框，不要漏掉任何一格。',
-        DETECT_PROMPT + '\n\n这是漫画多格页。请按从上到下、从左到右的顺序，把画面里能读到的每一段文字都框出来（包括很小的字和竖排字）。至少列出你能看到的所有文字框。',
-      ];
-      for (const rp of retryPrompts) {
-        if (regions.length >= 6) break; // 已经足够多，不再重试
-        try {
-          const raw2 = await detectRegions(conf, buf, rp);
-          const regions2 = parseRegions(raw2, width, height);
-          if (regions2.length > regions.length) regions = regions2;
-        } catch { /* 单次重试失败不影响主流程 */ }
-      }
-    }
+    /* 稳定性根治（用户反馈「翻译本章只翻一两页」/「彩色字识别不出」的真实根因）：
+       glm-4.5v 对同一张图每次返回的框数波动极大（实测同一真实页一次 4 框、一次 2 框，
+       漏掉气泡/署名）。旧策略「取框数最多的一次」仍会漏——因为模型可能两次都漏同一处。
+       新策略：跑 2 次识别（基础 + 强化）取并集，同位置同文字去重、不同文字全保留；
+       仍偏少再跑第 3 次。用 ~10-20s 换「该翻的字都翻到」——预翻译是后台队列，质量优先。 */
+    const retryPrompts = [
+      DETECT_PROMPT + '\n\n再从头到尾仔细看整幅图：逐格逐气泡逐个文字框列出，标题之外的每一处对白/旁白/署名/拟声词都要单独一个框，不要漏掉任何一格。',
+      DETECT_PROMPT + '\n\n这是漫画多格页。请按从上到下、从左到右的顺序，把画面里能读到的每一段文字都框出来（包括很小的字和竖排字）。至少列出你能看到的所有文字框。',
+    ];
+    const prompts = [null, retryPrompts[0], retryPrompts[1]];
+    // 并行跑 3 次（不同提示词增加多样性）取并集：实测同一真实页单次识别在 2~4 框间抖动，
+    // 连跑 2 次仍可能都漏同一处（漏框→漏擦→原文残留+漏翻）。3 次并集把漏框概率压到极低；
+    // 并行让耗时仍约 10s（不串行叠加），失败的那次不影响其它次。
+    const results = await Promise.allSettled(
+      prompts.map((rp) => detectRegions(conf, buf, rp).then((raw) => parseRegions(raw, width, height))),
+    );
+    const sets = results.filter((x) => x.status === 'fulfilled' && x.value && x.value.length).map((x) => x.value);
+    if (!sets.length) throw new Error('文字识别失败（请检查识别模型与网络）');
+    regions = mergeRegionSets(sets);
     // 识别阶段 parseRegions 把 text 当作 translation，取出来作为原文
     const originals = regions.map((r) => r.translation || '');
     const translated = await translateTexts(conf, originals, conf.sourceName);

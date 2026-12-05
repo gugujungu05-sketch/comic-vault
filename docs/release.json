@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "version": "3.4.0.80.0",
-  "webVersion": "2.7.0.89.0",
+  "version": "3.4.0.81.0",
+  "webVersion": "2.7.0.90.0",
   "versions": {
-    "web": "2.7.0.89.0",
-    "desktop": "3.4.0.80.0",
-    "android": "3.4.0.81.0"
+    "web": "2.7.0.90.0",
+    "desktop": "3.4.0.81.0",
+    "android": "3.4.0.82.0"
   },
   "buildVersion": "3.4.0",
-  "build": 93,
-  "releasedAt": 1796483191850,
-  "generatedAt": 1796483340412,
+  "build": 94,
+  "releasedAt": 1796484323641,
+  "generatedAt": 1796484359586,
   "driveUrl": "https://github.com/gugujungu05-sketch/comic-vault/releases/latest",
   "versionRule": {
     "major": "第 1 段：架构 / 数据格式不兼容的重大改版",
@@ -24,45 +24,45 @@
       "id": "windows-x64-setup",
       "platform": "win",
       "arch": "x64",
-      "file": "ComicVault-3.4.0.80.0-windows-x64-setup.exe",
+      "file": "ComicVault-3.4.0.81.0-windows-x64-setup.exe",
       "sizeBytes": 121672520,
       "sha256": "801f4a51fc359acd8f40b7714c01dc5d6327558ace1cb99ff35ebd7a59b57946",
       "local": false,
-      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.80.0/ComicVault-3.4.0.80.0-windows-x64-setup.exe",
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.81.0/ComicVault-3.4.0.81.0-windows-x64-setup.exe",
       "updatedAt": 1794747272278
     },
     {
       "id": "windows-x64-portable",
       "platform": "win",
       "arch": "x64",
-      "file": "ComicVault-3.4.0.80.0-windows-x64-portable.exe",
+      "file": "ComicVault-3.4.0.81.0-windows-x64-portable.exe",
       "sizeBytes": 110754104,
       "sha256": "fc7721aa45fadb479ddb55c087320992e66733f936c6d156329bbf2b72655c9d",
       "local": false,
-      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.80.0/ComicVault-3.4.0.80.0-windows-x64-portable.exe",
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.81.0/ComicVault-3.4.0.81.0-windows-x64-portable.exe",
       "updatedAt": 1794748297842
     },
     {
       "id": "linux-x64",
       "platform": "linux",
       "arch": "x64",
-      "file": "ComicVault-3.4.0.80.0-linux-x64.AppImage",
+      "file": "ComicVault-3.4.0.81.0-linux-x64.AppImage",
       "sizeBytes": 237016635,
       "sha256": "c42b6baa3333113b64abb514d0b2eae2da6624c9f05a13461ea35d6c07c5e58b",
       "local": false,
-      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.80.0/ComicVault-3.4.0.80.0-linux-x64.AppImage",
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.81.0/ComicVault-3.4.0.81.0-linux-x64.AppImage",
       "updatedAt": 1796483335918
     },
     {
       "id": "android-apk",
       "platform": "android",
       "arch": "universal",
-      "file": "ComicVault-3.4.0.81.0-android.apk",
+      "file": "ComicVault-3.4.0.82.0-android.apk",
       "sizeBytes": 177507,
-      "sha256": "20a696781c82d15d17a48a2b0e8348f7591db45370312817bf67041008369143",
+      "sha256": "37a96ba532569df5a068c3fc64dcd6d03bba56da533e077f22571ed979b6e809",
       "local": false,
-      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.80.0/ComicVault-3.4.0.81.0-android.apk",
-      "updatedAt": 1796483296530
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.81.0/ComicVault-3.4.0.82.0-android.apk",
+      "updatedAt": 1796484348908
     }
   ],
   "mirror": true,
