@@ -3964,3 +3964,107 @@ html, body, #root { overscroll-behavior-x: none; }
   .char-facts-line .char-info-k::after { content: none; }
   .char-facts-line .char-info-k { display: inline-block; min-width: 56px; margin-right: 4px; }
 }
+
+/* ================== 黑暗记录风格 · 怪谈上班角色介绍（仅风格迁移） ==================
+   参考《黑暗探查记录》的视觉语言：黑底竖扫描线 / 红色强调 / 像素等宽字 /
+   蓝灰字段表格 / 大引号引用 / 暗红渐变与斜切光束。
+   角色姓名、译名、介绍文案与数据一律不改，只换视觉外壳。 */
+.motif-ghost-office.char-reveal {
+  --char-fg: #eef2f7;
+  --char-dim: #a9b8c9;
+  --char-accent: #ff5a52;
+  color: #eef2f7 !important;
+  font-family: "Zpix", "Fusion Pixel 12px", ui-monospace, SFMono-Regular, Menlo, "Courier New", monospace;
+  letter-spacing: .35px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.030) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.012) 0 1px, transparent 1px 4px),
+    radial-gradient(125% 60% at 72% 112%, rgba(154,18,30,.52), transparent 64%),
+    linear-gradient(168deg, #0d1015 0%, #11141b 48%, #0a070a 100%);
+  border: 1px solid rgba(143,192,232,.55);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.75), 0 24px 80px rgba(0,0,0,.72), inset 0 0 70px rgba(0,0,0,.6);
+  transform-origin: 50% 0;
+  animation: recordBoot .48s cubic-bezier(.16,1,.3,1) both;
+}
+@keyframes recordBoot {
+  0%   { opacity: 0; transform: translateY(-14px) scaleY(.9); filter: brightness(2); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+.motif-ghost-office.char-reveal::after {
+  content: ''; position: absolute; inset: auto 0 0 0; height: 46%; pointer-events: none; z-index: 0;
+  background: linear-gradient(0deg, rgba(150,14,28,.34), transparent 85%);
+}
+/* 报头：像素对话框徽章 + 红色强调标题 + 检索条（纯装饰，不跳外链） */
+.rec-masthead { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid rgba(143,192,232,.4); }
+.rec-emblem { position: relative; width: 30px; height: 30px; flex: none; transform: rotate(45deg); border: 2px solid #e8eef5; background: #11151c; box-shadow: 0 0 0 2px #0b0d11, 0 0 10px rgba(255,90,82,.35); }
+.rec-emblem::before { content: ''; position: absolute; left: 4px; bottom: -7px; width: 8px; height: 8px; border-right: 2px solid #e8eef5; border-bottom: 2px solid #e8eef5; background: #11151c; transform: rotate(45deg); }
+.rec-emblem i { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transform: rotate(-45deg); font-style: normal; font-size: 14px; color: #ff5a52; font-weight: 700; text-shadow: 0 0 6px rgba(255,90,82,.6); }
+.rec-masthead-text { min-width: 0; }
+.rec-title { font-size: 18px; line-height: 1.1; white-space: nowrap; }
+.rec-title b { color: #ff5a52; margin-right: 5px; text-shadow: 0 0 10px rgba(255,90,82,.45); }
+.rec-title span { color: #f2f5f9; }
+.rec-crumb { margin-top: 4px; font-size: 10px; color: #8fa7bd; max-width: 290px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-searchline { margin-left: auto; flex: none; font-size: 10px; color: #ff9b95; border: 1px solid rgba(143,192,232,.45); padding: 3px 7px; background: rgba(4,8,13,.75); white-space: nowrap; max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+/* 场景装饰：扫描线 + 斜切光束 + 像素水印 + 编号 + 条码 */
+.motif-ghost-office .scene-record { z-index: 0; }
+.rec-scan { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, rgba(210,225,240,.05) 0 1px, transparent 1px 6px); animation: recScan 8s linear infinite; }
+@keyframes recScan { from { transform: translateX(0); } to { transform: translateX(6px); } }
+.rec-beam { position: absolute; top: -30%; bottom: -30%; width: 70px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.07), transparent); animation: recBeam 9s ease-in-out infinite; }
+.rec-beam-a { left: 18%; }
+.rec-beam-b { right: 16%; animation-delay: -4s; opacity: .7; }
+@keyframes recBeam { 0%,100% { opacity: .12; transform: translateX(-30px) skewX(-22deg); } 50% { opacity: .7; transform: translateX(30px) skewX(-22deg); } }
+.rec-watermark { position: absolute; left: 50%; top: 46%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(230,238,246,.16); transform: rotate(45deg); }
+.rec-watermark::after { content: '录'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transform: rotate(-45deg); font-size: 54px; font-weight: 900; color: rgba(230,238,246,.07); }
+.rec-tab { position: absolute; right: 0; top: 14px; writing-mode: vertical-rl; font-size: 10px; letter-spacing: 2px; color: #9fb6cc; border: 1px solid rgba(143,192,232,.45); border-right: 0; background: rgba(6,10,16,.82); padding: 8px 4px; }
+.rec-no { position: absolute; left: 14px; bottom: 10px; font-size: 10px; color: #7f95ab; letter-spacing: 1px; }
+.rec-barcode { position: absolute; right: 14px; bottom: 10px; width: 70px; height: 16px; background: repeating-linear-gradient(90deg, #aebfd0 0 2px, transparent 2px 4px, #aebfd0 4px 5px, transparent 5px 8px); opacity: .35; }
+/* 头部与字段：蓝灰表头 + 黑底值域 + 细蓝框，像一条条查档记录 */
+.motif-ghost-office .char-head { position: relative; z-index: 1; }
+.motif-ghost-office .char-head h2 { color: #f3f6fa !important; font-size: 20px; text-shadow: 0 0 12px rgba(255,255,255,.18); }
+.motif-ghost-office .char-head-info h2::before { content: '▍'; color: #ff5a52; margin-right: 6px; }
+.motif-ghost-office .char-role-pill, .motif-ghost-office .char-animal-pill, .motif-ghost-office .char-group-pill, .motif-ghost-office .char-trait { color: #dce7f2 !important; background: rgba(8,14,22,.85) !important; border: 1px solid rgba(143,192,232,.5) !important; border-radius: 0 !important; }
+.motif-ghost-office .char-role-pill { color: #ff9b95 !important; border-color: rgba(255,90,82,.7) !important; }
+.motif-ghost-office .char-avatar { border-radius: 0 !important; border: 1px solid rgba(143,192,232,.7) !important; filter: contrast(1.06) saturate(.92); }
+.motif-ghost-office .char-avatar-ring { border-radius: 0 !important; transform: rotate(45deg); }
+.motif-ghost-office .char-head-info p.sm-text, .motif-ghost-office .char-facts-line > span {
+  display: grid !important; grid-template-columns: 82px minmax(0,1fr); column-gap: 8px; align-items: stretch;
+  margin: 4px 0 !important; padding: 0; min-height: 28px;
+  border: 1px solid rgba(143,192,232,.5); background: rgba(3,6,11,.78);
+  color: #eef2f7 !important; font-size: 12.5px; line-height: 1.5;
+}
+.motif-ghost-office .char-head-info p.sm-text.char-facts-line { display: block !important; }
+.motif-ghost-office .char-info-k {
+  display: flex !important; align-items: center; justify-content: center;
+  min-width: 0 !important; width: auto !important; margin: 0 !important; padding: 3px 2px !important;
+  background: linear-gradient(180deg, #82add0, #5d8bb1) !important; color: #07131d !important;
+  font-weight: 700; font-size: 12px; letter-spacing: .5px; text-align: center;
+  border-right: 1px solid rgba(180,215,240,.55);
+}
+.motif-ghost-office .char-info-k::after { content: none !important; }
+.motif-ghost-office .char-short-line b, .motif-ghost-office .char-cv { color: #ff9b95 !important; }
+.motif-ghost-office .char-head-info p, .motif-ghost-office .char-desc-lines p, .motif-ghost-office .char-body, .motif-ghost-office .char-followup, .motif-ghost-office .char-vibe { color: #e9eef5 !important; }
+/* 正文：首段大引号引用，其余逐条记录式排版 */
+.motif-ghost-office .char-body { position: relative; z-index: 1; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(143,192,232,.42); }
+.motif-ghost-office .char-body h3 { color: #ff5a52 !important; font-size: 13px; letter-spacing: 2px; }
+.motif-ghost-office .char-body-dot { background: #ff5a52; box-shadow: 0 0 10px #ff5a52; border-radius: 0; }
+.motif-ghost-office .char-desc-lines { display: flex; flex-direction: column; gap: 8px; }
+.motif-ghost-office .char-desc-lines p { position: relative; margin: 0 !important; padding: 8px 12px 8px 34px; background: rgba(3,6,11,.66); border-left: 2px solid rgba(143,192,232,.55); font-size: 14px; line-height: 1.85; }
+.motif-ghost-office .char-desc-lines p:first-child { padding: 12px 14px 12px 38px; background: rgba(6,11,18,.86); border-left-color: #ff5a52; font-size: 14.5px; }
+.motif-ghost-office .char-desc-lines p:first-child::before { content: '“'; position: absolute; left: 10px; top: 2px; font-size: 34px; line-height: 1; color: rgba(255,90,82,.75); }
+.motif-ghost-office .rec-mark { color: #ff5a52 !important; font-style: normal; font-weight: 700; text-shadow: 0 0 8px rgba(255,90,82,.4); }
+.motif-ghost-office .char-followup { margin-top: 10px; padding: 9px 12px; background: rgba(140,18,28,.16) !important; border-left: 2px solid #ff5a52 !important; color: #e9eef5 !important; font-size: 13px; }
+.motif-ghost-office .char-followup-mark { color: #ff5a52; }
+.motif-ghost-office .media-detail-close { color: #e9eef5 !important; background: rgba(8,12,18,.9) !important; }
+@media (max-width: 560px) {
+  .motif-ghost-office.char-reveal { padding: 14px; width: calc(100% - 14px); }
+  .motif-ghost-office .rec-masthead { gap: 8px; }
+  .motif-ghost-office .rec-emblem { width: 24px; height: 24px; }
+  .motif-ghost-office .rec-emblem i { font-size: 12px; }
+  .motif-ghost-office .rec-title { font-size: 16px; }
+  .motif-ghost-office .rec-crumb { max-width: 190px; font-size: 9px; }
+  .motif-ghost-office .rec-searchline { display: none; }
+  .motif-ghost-office .char-head-info p.sm-text, .motif-ghost-office .char-facts-line > span { grid-template-columns: 70px minmax(0,1fr); column-gap: 6px; font-size: 12px; }
+  .motif-ghost-office .char-info-k { font-size: 10.5px; white-space: normal; word-break: break-all; line-height: 1.25; padding: 2px 1px !important; }
+  .motif-ghost-office .char-desc-lines p { font-size: 13.5px; padding: 7px 9px 7px 26px; }
+  .motif-ghost-office .char-desc-lines p:first-child { padding: 10px 10px 10px 28px; }
+}

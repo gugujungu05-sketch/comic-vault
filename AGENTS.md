@@ -301,3 +301,11 @@
 - 前端联想：api.ts 加 `unisearch.suggest()`；SearchPage 加防抖联想下拉（180ms、序号防竞态、点建议直接搜作品名）；CSS `.search-suggest-panel`。桌面/移动 app.js 加 `uniSuggest()`（fixed 下拉跟随输入框）+ `.uni-suggest-box` CSS，同步 mobile。
 - 实测：十八岁的床/18岁的床/Eighteen's Bed、车唯辰/车尤金、姜俊/高曜翰/清丽 均命中对应作品；suggest 接口「唯辰→车尤金·出道死」「十八→十八岁的床」「姜→姜以学·怪谈上班+姜俊·十八岁的床」；浏览器实测输入「唯辰」弹出联想、点击后搜到出道死。
 - 版本 web 2.7.0.87.0 / desktop 3.4.0.78.0 / android 3.4.0.79.0(code93)，SW v107。
+
+## 怪谈上班角色介绍「黑暗记录」风格（v108 / SW v108 / 2026-12-05）
+- 用户给了漫蛙《黑暗探查记录》三张截图，明确「只要风格」：只迁移视觉语言，不改角色文案/译名/数据。
+- 视觉：黑底竖扫描线 + 红色强调标题 + 像素对话框徽章 + 蓝灰表头字段表格 + 大引号引用块 + 少量红色关键词 + 暗红渐变与斜切光束；其余 motif 不受影响。
+- Web：`SearchPage.tsx` 加 `recordMarks()`（正文关键词红色强调，最多 3 处）、`rec-masthead` 报头、`scene-record` 场景层；`styles.css` 末尾覆盖 `motif-ghost-office` 全部旧浅色档案袋规则。
+- 三端：桌面/移动 `app.js` 加 `recordMarksHtml()` + 报头 + 新场景，`app.css` 同步后复制到 `mobile/build/assets/app/`。
+- 实测：桌面 1280×900 与手机 390×844 浅色主题均正常，15 个角色卡、弹窗无 console 错误；生日/血型各自成行，手机六字标签不切字。
+- 版本 web 2.7.0.88.0 / desktop 3.4.0.79.0 / android 3.4.0.80.0(code94)，SW v108；APK/AppImage 已重打包。

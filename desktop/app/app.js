@@ -128,6 +128,12 @@
     'classic-ghost': { glyph:'狐', label:'聊斋 · 狐鬼情义', props:['狐火','灯笼','荒寺'] },
     'classic-satire': { glyph:'讽', label:'儒林外史 · 科举百态', props:['科榜','毛笔','旧砚'] },
   };
+  // 黑暗记录风格：只强调少量关键词，不改变原文案
+  function recordMarksHtml(text) {
+    const re = /(\d+(?:\.\d+)?|怪谈|异常|机密|科长|非正规|生存者|调查|探员|员工|记录)/g;
+    let n = 0;
+    return esc(text).replace(re, (m) => (++n <= 3 ? `<em class="rec-mark">${m}</em>` : m));
+  }
   function charSceneVariant(motif, ch) {
     const t = `${ch?.name||''} ${ch?.role||''} ${ch?.group||''} ${ch?.description||''}`;
     if (motif === 'ghost-office') {
@@ -147,7 +153,7 @@
   function charSceneHtml(motif, ch, chars) {
     const v = charSceneVariant(motif, ch);
     const no = Math.max(0, (chars || []).findIndex((x) => x.name === ch?.name)) + 1;
-    if (motif === 'ghost-office') return `<div class="char-scene scene-dossier ${v.cls}" aria-hidden="true"><span class="dossier-rules"></span><span class="dossier-tab">${esc(v.label)}</span><span class="dossier-stamp">${esc(v.stamp || '机密')}</span><span class="dossier-no">NO.${String(no).padStart(2,'0')} · 白日梦株式会社</span><span class="dossier-clip"></span><span class="dossier-barcode"></span></div>`;
+    if (motif === 'ghost-office') return `<div class="char-scene scene-record ${v.cls}" aria-hidden="true"><span class="rec-scan"></span><span class="rec-beam rec-beam-a"></span><span class="rec-beam rec-beam-b"></span><span class="rec-watermark"></span><span class="rec-tab">${esc(v.label)}</span><span class="rec-no">NO.${String(no).padStart(2,'0')} · 站内档案</span><span class="rec-barcode"></span></div>`;
     if (motif === 'idol-stage') return `<div class="char-scene scene-stage ${v.cls}" aria-hidden="true"><span class="stage-beam stage-beam-1"></span><span class="stage-beam stage-beam-2"></span><span class="stage-beam stage-beam-3"></span><span class="stage-glowsticks"></span><span class="stage-floor"></span><span class="stage-neon">${esc(v.label)}</span></div>`;
     if (motif === 'magical-girl') return `<div class="char-scene scene-magic ${v.cls}" aria-hidden="true"><span class="magic-circle"></span><span class="magic-ribbon"></span><span class="magic-star star-a">✦</span><span class="magic-star star-b">✧</span><span class="magic-star star-c">✦</span></div>`;
     const c = THEME_SCENES[motif];
@@ -3382,10 +3388,12 @@
         const traits = ch.traits || [];
         const motifCls = motifClass(d0.motif);
         const variantCls = charSceneVariant(d0.motif, ch).cls;
+        const isRecord = motifCls === 'motif-ghost-office';
         openModal(`<div class="char-detail-modal char-reveal ${motifCls} ${variantCls} fx-${d0.fx || 'default'}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
           <div class="char-aura" aria-hidden="true"><span></span><span></span><span></span></div>
           <div class="char-fx-field" aria-hidden="true">${Array.from({length:14},(_,i)=>`<i style="--p:${i}"></i>`).join('')}</div>
           ${charSceneHtml(d0.motif, ch, d0.characters || [])}
+          ${isRecord ? `<div class="rec-masthead"><span class="rec-emblem"><i>录</i></span><div class="rec-masthead-text"><div class="rec-title"><b>档案</b><span>记录</span></div><div class="rec-crumb">${esc(d0.title || '角色资料')} / ${esc(ch.group || '登场人物')} / ${esc(ch.name)}</div></div><span class="rec-searchline">REC · ${esc(ch.short || ch.name)}</span></div>` : ''}
           <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
           <div class="char-head">
             <div class="char-avatar-wrap">
@@ -3407,7 +3415,7 @@
               ${cv ? `<p class="sm-text"><span class="char-info-k">声优 / CV</span><b class="char-cv">${esc(cv)}</b></p>` : ''}
             </div>
           </div>
-          <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${esc(p)}</p>`).join('')}</div>
+          <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${isRecord ? recordMarksHtml(p) : esc(p)}</p>`).join('')}</div>
           </div>
         </div>`, true);
       }

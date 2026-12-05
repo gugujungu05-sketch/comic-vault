@@ -1012,6 +1012,7 @@ export function SearchPage() {
         const traits = charDetail.traits || [];
         const motif = motifClass(detail?.motif);
         const variant = charSceneVariant(detail?.motif, charDetail).cls;
+        const isRecord = motif === 'motif-ghost-office';
         return (
         <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
           <div className={`modal char-detail char-reveal ${motif} ${variant} fx-${detail?.fx || 'default'}`} onClick={(e) => e.stopPropagation()}
@@ -1023,6 +1024,17 @@ export function SearchPage() {
             </div>
             {/* 主题场景层：按作品 + 角色定位切换完全不同的视觉语言 */}
             {renderCharScene(detail?.motif, charDetail, detail?.characters || [])}
+            {/* 黑暗记录风格报头：只迁移视觉语言（像素徽章/红色强调/检索条），角色内容不变 */}
+            {isRecord && (
+              <div className="rec-masthead">
+                <span className="rec-emblem"><i>录</i></span>
+                <div className="rec-masthead-text">
+                  <div className="rec-title"><b>档案</b><span>记录</span></div>
+                  <div className="rec-crumb">{detail?.title || '角色资料'} / {charDetail.group || '登场人物'} / {charDetail.name}</div>
+                </div>
+                <span className="rec-searchline">REC · {charDetail.short || charDetail.name}</span>
+              </div>
+            )}
             <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
               <div className="char-avatar-wrap">
@@ -1060,7 +1072,7 @@ export function SearchPage() {
             <div className="char-body">
               <h3><span className="char-body-dot" />角色介绍</h3>
               <div className="char-desc-lines">
-                {paras.map((p, i) => <p key={i} style={{ animationDelay: `${180 + i * 90}ms` }}>{p}</p>)}
+                {paras.map((p, i) => <p key={i} style={{ animationDelay: `${180 + i * 90}ms` }}>{isRecord ? recordMarks(p) : p}</p>)}
               </div>
               {charDetail.followUp && <div className="char-followup"><span className="char-followup-mark">↳</span><span className="char-info-k">后续登场</span>{charDetail.followUp}</div>}
             </div>
@@ -1117,6 +1129,21 @@ const THEME_SCENES: Record<string, { glyph: string; label: string; props: [strin
   'classic-satire': { glyph: '讽', label: '儒林外史 · 科举百态', props: ['科榜', '毛笔', '旧砚'] },
 };
 
+/** 黑暗记录风格：仅对正文做少量红色关键词强调，不改动原有文案内容。 */
+function recordMarks(text: string): React.ReactNode {
+  const re = /(\d+(?:\.\d+)?|怪谈|异常|机密|科长|非正规|生存者|调查|探员|员工|记录)/g;
+  const out: React.ReactNode[] = [];
+  let last = 0, m: RegExpExecArray | null, n = 0;
+  while ((m = re.exec(text)) && n < 3) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(<em className="rec-mark" key={n}>{m[0]}</em>);
+    last = m.index + m[0].length;
+    n += 1;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 /** 同一作品内按角色定位再细分场景，避免「怪谈上班全是探员档案」这类同质化。 */
 function charSceneVariant(motif: string | undefined, char: { name?: string; role?: string; group?: string; description?: string } | null) {
   const t = `${char?.name || ''} ${char?.role || ''} ${char?.group || ''} ${char?.description || ''}`;
@@ -1140,13 +1167,14 @@ function renderCharScene(motif: string | undefined, char: NonNullable<UniversalM
   const variant = charSceneVariant(motif, char);
   const no = Math.max(0, chars.findIndex((c) => c.name === char?.name)) + 1;
   if (motif === 'ghost-office') return (
-    <div className={`char-scene scene-dossier ${variant.cls}`} aria-hidden="true">
-      <span className="dossier-rules" />
-      <span className="dossier-tab">{variant.label}</span>
-      <span className="dossier-stamp">{variant.stamp || '机密'}</span>
-      <span className="dossier-no">NO.{String(no).padStart(2, '0')} · 白日梦株式会社</span>
-      <span className="dossier-clip" />
-      <span className="dossier-barcode" />
+    <div className={`char-scene scene-record ${variant.cls}`} aria-hidden="true">
+      <span className="rec-scan" />
+      <span className="rec-beam rec-beam-a" />
+      <span className="rec-beam rec-beam-b" />
+      <span className="rec-watermark" />
+      <span className="rec-tab">{variant.label}</span>
+      <span className="rec-no">NO.{String(no).padStart(2, '0')} · 站内档案</span>
+      <span className="rec-barcode" />
     </div>
   );
   if (motif === 'idol-stage') return (
