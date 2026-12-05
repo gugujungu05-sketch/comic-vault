@@ -3735,13 +3735,14 @@ html, body, #root { overscroll-behavior-x: none; }
 }
 
 /* ---------- 图片放大灯箱 & 放大提示 ---------- */
-.rel-cover-zoom { display: block; cursor: zoom-in; position: relative; border-radius: 8px; }
-.rel-cover-zoom:hover::after { content: '⤢'; position: absolute; inset: 0; display: grid; place-items: center;
-  font-size: 22px; color: #fff; background: rgba(0,0,0,.38); border-radius: 8px; }
-.img-zoom-hint { position: absolute; right: 4px; top: 4px; z-index: 3; width: 22px; height: 22px; border-radius: 50%;
-  background: rgba(0,0,0,.55); color: #fff; font-size: 13px; display: grid; place-items: center; cursor: zoom-in;
-  opacity: 0; transition: opacity .15s; }
-.char-card-ph:hover .img-zoom-hint, .char-avatar-wrap:hover .img-zoom-hint { opacity: 1; }
+/* 相关作品整卡即跳转按钮：封面和名称统一 pointer，不再有 zoom-in 与 ⤢ 遮罩 */
+.rel-item-nav { cursor: pointer; }
+.rel-item-nav .rel-cover { cursor: pointer; }
+/* 角色头像放大只在角色详情弹窗内提供明确入口；角色卡上不再有可误触的放大角标 */
+.img-zoom-hint { position: absolute; right: 4px; top: 4px; z-index: 3; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+  background: rgba(0,0,0,.62); color: #fff; font-size: 11px; display: inline-grid; place-items: center; cursor: zoom-in;
+  border: 1px solid rgba(255,255,255,.35); }
+.char-avatar-wrap:hover .img-zoom-hint { opacity: 1; }
 .char-avatar-wrap { position: relative; }
 .lightbox-backdrop { position: fixed; inset: 0; z-index: 2000; background: rgba(4,6,12,.92); backdrop-filter: blur(10px);
   display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px;

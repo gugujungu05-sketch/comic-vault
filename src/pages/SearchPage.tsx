@@ -29,6 +29,21 @@ function pushHistory(q: string): string[] {
   return next;
 }
 
+// 相关作品详情预热去重：同一 id 只后台拉一次，避免重复触发服务端 GLM 翻译。
+const warmedRelatedIds = new Set<string>();
+/** 后台预热相关作品详情译文：点开后直接命中服务端缓存、秒开中文，不再现场翻译。 */
+function warmRelatedDetails(relations: NonNullable<UniversalMedia['relations']>) {
+  (relations || []).forEach((r, i) => {
+    const id = r?.id;
+    if (!id || warmedRelatedIds.has(id)) return;
+    warmedRelatedIds.add(id);
+    // 错峰发起，避免同一时刻十条详情请求把服务端打满；失败不重试，下次打开自然再取。
+    window.setTimeout(() => {
+      unisearch.detail(id, { title: r.title }).catch(() => { /* 预热失败不影响浏览 */ });
+    }, 400 + i * 250);
+  });
+}
+
 const DEFAULT_CATEGORIES = [
   { key: 'all', label: '全部', hint: '综合所有品类' },
   { key: 'manga', label: '漫画', hint: '日漫 / 港漫 / 条漫' },
@@ -436,6 +451,10 @@ export function SearchPage() {
         score: d.score ?? m.score,
       };
       setDetail(merged);
+      // 相关作品「不再现翻译」：主详情落定后，后台逐个预热其相关作品详情译文。
+      // 服务端详情接口首次打开会做一次 GLM 中文化并落盘；提前预热后，用户点开相关作品
+      // 直接命中缓存、秒开中文，不再出现「先外文、现场翻译」的等待。
+      warmRelatedDetails(merged.relations || []);
       // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
       // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空，
       // 导致用户一直看到英文。改为多次递增轮询（6/16/30/48/70 秒），
@@ -877,12 +896,11 @@ export function SearchPage() {
                     <h3>相关作品（{detail.relations.length}）</h3>
                     <div className="rel-row">
                       {detail.relations.slice(0, 10).map((r) => (
-                        <button key={r.id} type="button" className="rel-item rel-item-btn"
+                        <button key={r.id} type="button" className="rel-item rel-item-btn rel-item-nav"
                           onClick={() => { if (!openRelated(r.id, r.title, r.cover)) doSearch(r.title, category, 1, false); }}
-                          title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击站内查看）` : `${r.title}（点击站内查看）`}>
-                          <span className="rel-cover-zoom" onClick={(e) => { if (mediaUrl(r.cover)) { e.stopPropagation(); setLightbox({ src: mediaUrl(r.cover), title: r.title }); } }} title="点击放大封面">
-                            <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
-                          </span>
+                          title={r.titleOriginal && r.titleOriginal !== r.title ? `${r.title} · ${r.titleOriginal}（点击封面或名称站内查看）` : `${r.title}（点击封面或名称站内查看）`}>
+                          {/* 封面与名称同属一个跳转按钮：点封面即站内打开作品详情，不再单独放大 */}
+                          <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
                           <span>{r.title}</span>
                         </button>
                       ))}
@@ -907,7 +925,7 @@ export function SearchPage() {
                               <CoverImage src={c.image} title={c.name} className="char-card-img" badge={charRoleTag(c.role) || c.group || ''} hue={th.hue} />
                               <span className="char-card-shine" />
                               {c.role && <em className="char-card-badge">{charRoleTag(c.role)}</em>}
-                              {c.image && <span className="img-zoom-hint" onClick={(e) => { e.stopPropagation(); setLightbox({ src: c.image!, title: c.name }); }} title="点击放大角色图">⤢</span>}
+                              {/* 角色卡整卡点击即打开角色介绍，头像不再单独拦截放大，避免误触 */}
                             </span>
                             <span className="char-card-name">{c.short || c.name}</span>
                             {c.short && c.short !== c.name && <em className="char-card-short">全称 {c.name}</em>}

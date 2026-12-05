@@ -232,3 +232,13 @@
   6) 角色差异化：charTheme 在作品 palette 基础上按角色名/定位(group/traits)偏移色相±26°(队长偏金/center偏冷/老幺偏暖等)，
      同作品角色不再「几乎都差不多」。实测清丽 hue344 vs 车尤金 hue308。
 - 三份中文包同源(data/server/desktop-host-server)；后端需重启才加载新包(改包后必须重启8787)。
+
+## 相关作品点击跳转 + 角色头像误放大 + 相关作品预热（v102 / SW v102 / 2026-12-05）
+- 用户反馈：「点击相关作品封面直接放大，点作品名称才能跳转，还要现翻译，角色介绍点击也会不小心放大头像」。
+- 网页端 `src/pages/SearchPage.tsx`：
+  1) 相关作品卡移除 `rel-cover-zoom` 的放大遮罩与 stopPropagation，封面与名称同属一个跳转按钮，点封面即站内打开详情；
+  2) 角色卡移除头像上的 `img-zoom-hint`（⤢）拦截，整卡点击稳定打开角色介绍，放大入口仅保留在角色详情弹窗内；
+  3) 新增 `warmRelatedDetails()`：主详情落定后后台逐个预热相关作品详情译文（去重+错峰），点开相关作品直接命中缓存秒开中文，不再「现翻译」。
+- 桌面/移动原生端 `desktop/app/app.js`（同步 mobile/build/assets/app）：相关作品卡去 `rel-cover-zoom`/uni-lightbox action 走整卡 uni-related；角色卡去 img-zoom-hint；加同名 warmRelatedDetails 后台预热。
+- CSS：`src/styles.css` 与 `desktop/app/app.css` 去掉 zoom-in 光标与 hover ⤢ 遮罩，相关作品封面/名称统一 pointer。
+- 版本 web 2.7.0.82.0 / desktop 3.4.0.73.0 / android 3.4.0.74.0(code88) / build86，SW v102；三端 JS/CSS 同源，APK/AppImage 解压验证含新代码。

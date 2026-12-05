@@ -883,6 +883,18 @@
     } catch (err) { toast(err.message, true); }
     finally { busy(false); }
   }
+  // 相关作品详情预热去重：同一 id 只后台拉一次，避免重复触发服务端 GLM 翻译。
+  const warmedRelatedIds = new Set();
+  function warmRelatedDetails(relations) {
+    (relations || []).forEach((r, i) => {
+      const rid = r && r.id;
+      if (!rid || warmedRelatedIds.has(rid)) return;
+      warmedRelatedIds.add(rid);
+      setTimeout(() => {
+        api('GET', '/api/unisearch/detail', { query: { id: rid, hint: JSON.stringify({ title: r.title }) }, noCache: true }).catch(() => {});
+      }, 400 + i * 250);
+    });
+  }
   async function uniOpenDetail(id, passedHint) {
     const seq = ++state.uniDetailSeq; // 仅最新请求可写详情
     busy(true);
@@ -902,6 +914,9 @@
         score: d.score ?? (listItem ? listItem.score : null),
       } : d;
       state.uniDetail = merged; renderUniDetail();
+      // 相关作品「不再现翻译」：主详情落定后，后台逐个预热其相关作品详情译文，
+      // 点开相关作品时直接命中服务端缓存、秒开中文。
+      warmRelatedDetails(merged.relations || []);
       // 角色名/制作/榜单等杂项字段首次打开时后台翻译（服务端不阻塞）。
       // GLM 思考模型翻译 20+ 字符串要 30-55 秒，单次 6 秒重取几乎总是扑空。
       // 改为多次递增轮询（6/16/30/48/70 秒），拿到译文（metaPending 消失）即停。
@@ -1147,8 +1162,8 @@
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${d.zhPack ? `<span class="btn sm ghost detail-source-local" title="内容已完整收录在本地中文资料包，无需跳转外部网站">🌐 资料来源：${esc(d.zhPackSource || '本地中文资料库')}（站内已完整收录）</span>` : `<a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>`}
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击站内看详情）">${r.cover ? `<span class="rel-cover-zoom" data-action="uni-lightbox" data-src="${esc(r.cover)}" data-title="${esc(r.title)}"><img src="${esc(asset(r.cover))}" /></span>` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
-          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role, d.palette); return `<button type="button" class="rel-item rel-item-btn char-card ${motifClass(d.motif)}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}${ch.image ? `<span class="img-zoom-hint" data-action="uni-lightbox" data-src="${esc(ch.image)}" data-title="${esc(ch.name)}" title="点击放大角色图">⤢</span>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击封面或名称站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item uni-rel-item-nav" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击封面或名称站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
+          ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role, d.palette); return `<button type="button" class="rel-item rel-item-btn char-card ${motifClass(d.motif)}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>
     </div>`, true);
