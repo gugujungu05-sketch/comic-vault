@@ -219,12 +219,31 @@ export function SearchPage() {
   const [showLang, setShowLang] = useState(false);
   const [translating, setTranslating] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const historyWrapRef = useRef<HTMLDivElement>(null);
   const detailRefreshRef = useRef<number[]>([]);
   const detailPollStep = useRef<number[]>([]);
   // 详情请求序号：防止竞态——快速切换作品时，旧请求的慢响应不能覆盖新打开的详情
   // （否则会出现「标题是 A、banner/分集/角色却是之前打开的 B」的串台）。
   const detailReqSeqRef = useRef(0);
   useEffect(() => () => { detailRefreshRef.current.forEach((t) => window.clearTimeout(t)); }, []);
+
+  // 搜索记录面板默认收起：仅在用户主动点「记录」按钮时展开；点面板外或按 Esc 收起，避免一直挡住下方内容
+  useEffect(() => {
+    if (!showHistory) return;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const wrap = historyWrapRef.current;
+      if (wrap && e.target instanceof Node && !wrap.contains(e.target)) setShowHistory(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowHistory(false); };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showHistory]);
 
   // 详情/角色弹窗打开时锁定底层页面滚动，避免滚轮/触摸穿透到背后的榜单列表
   useEffect(() => {
@@ -526,19 +545,17 @@ export function SearchPage() {
         </div>
       </div>
 
-      <div className="search-bar-wrap">
+      <div className="search-bar-wrap" ref={historyWrapRef}>
         <form className="search-bar" onSubmit={onSubmit}>
           <Icon name="search" size={18} />
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onFocus={() => setShowHistory(true)}
             placeholder="中文名 / 日文名 / 英文名 / 别名 / 罗马音，例如：进击的巨人、Sousou no Frieren、葬送的芙莉莲"
-            autoFocus
           />
           {!!history.length && (
-            <button type="button" className="search-history-toggle" onClick={() => setShowHistory((v) => !v)} title="搜索记录">
+            <button type="button" className={`search-history-toggle ${showHistory ? 'active' : ''}`} onClick={() => setShowHistory((v) => !v)} title={showHistory ? '收起搜索记录' : '展开搜索记录'}>
               <Icon name="clock" size={15} /> 记录
             </button>
           )}
