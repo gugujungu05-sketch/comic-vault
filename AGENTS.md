@@ -155,3 +155,22 @@
   三端 JS/CSS/HTML 同步（build-apk.sh 会从 desktop/app 覆盖 mobile/build/assets/app，改后重打包 APK 即可）。
 - 实测（Playwright mock 翻译接口）：详情页按钮存在，点「预翻译全书」后浮窗从 2/5→4/5 实时更新，
   翻译接口调用次数=页数，无报错；APK/AppImage 解压确认含预翻译代码。
+
+## 翻译排版灾难根治（v4-layoutfix / SW v98 / 2026-12-05）
+- 用户反馈：满版彩页译文「民名」等被翻成巨字乱盖、原文没擦干净。根因：GLM-4.6V 把装饰艺术大字
+  （新连载/封面标题）当成对白框且框选过大 + renderRegions 字号算法在超大框里算出巨大字号 +
+  inpaintRegions 镜像复制把人物复制进气泡。
+- 修复（server/translate.js，务必同步 desktop/host/server/translate.js）：
+  1. PROMPT_VERSION v3→**v4-layoutfix**（强制旧烂缓存失效）；DETECT_PROMPT 明确「只框对白/旁白/小拟声，
+     绝不框装饰艺术大字/标题/logo，单框不超画面30%」。
+  2. `sanitizeRegions()` 框过滤：单框面积>页22%、横框宽>62%/高>55%、竖框宽>28%、单字占用面积过大、
+     IoU>0.55 重叠 → 剔除。这一步直接把装饰大字框干掉。
+  3. `renderRegions(ctx, regions, conf, pageHeight)` 字号硬上限 FONT_CAP=min(页高5.5%,58px)，
+     横竖排都按方块字宽高比收敛字号，译文长就缩小，绝不撑爆。
+  4. 消字改 `eraseMode`：smart（默认，纹理背景用四边紧邻插值，不再镜像复制人物）/ solid（色块遮盖）/ off；
+     config GET/POST + cacheKey + types.ts + 设置页（网页 select / 桌面 app.js trErase）全链路贯通。
+- 实测：模拟「装饰大字 BIG + 气泡 Hello there」图真实调 /api/translate/page → count=1（只译气泡、装饰字被过滤），
+  译文图「你好」字号正常在气泡内、BIG 原样保留；solid 模式出图正常且缓存 hash 不同。
+- 用户问「能否搬 VeneraX 内置模型」：VeneraX 本机 PP-OCR 是 ONNX + 日文识别模型约 460MB + Dart/ONNX Runtime，
+  本项目纯 JS 服务端（网页/桌面/安卓共用）搬不动；已把它的「解耦识别+翻译、术语表、紧框消字」思路内化。
+- 版本 web 2.7.0.78.0 / desktop 3.4.0.69.0 / android 3.4.0.70.0，SW v98。

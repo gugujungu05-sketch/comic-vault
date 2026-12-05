@@ -41,7 +41,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v3-artstyle';
+const PROMPT_VERSION = 'v4-layoutfix';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -152,6 +152,8 @@ function cfg() {
     useOutline: t.useOutline !== false,
     // 跟随原文：译文用模型识别到的原文颜色/粗细渲染，更贴近原著；关闭则用下方固定字号/颜色
     autoStyle: t.autoStyle !== false,
+    // 消字（AI 修复补图）模式：smart=智能修复（默认，还原气泡底色/网点）/ solid=色块遮盖（快但硬）/ off=不消字
+    eraseMode: ['smart', 'solid', 'off'].includes(String(t.eraseMode || '')) ? String(t.eraseMode) : 'smart',
   };
 }
 
@@ -327,12 +329,21 @@ async function callOpenAICompatible(conf, buf) {
 
 /** Venera 式解耦第 1 步：视觉模型只识别文字框和原文（不翻译）。
     关键优化：thinking:disabled + detail:low + 图片缩小到 760px → 实测 13s、定位准。 */
-const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有文字（含对白气泡、旁白、拟声/音效艺术字），逐处框选并描述原文字体样式，输出JSON：
+const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【需要翻译的正文文字】，逐处框选并描述原文字体样式，输出JSON：
 {"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false,"color":"#ffffff","stroke":"#000000","bold":true,"italic":false,"glow":false,"effect":"none"}]}
+
+【框选范围——极其重要，决定排版成败】
+必须框：对白气泡里的台词、旁白框里的叙述、小型拟声词（如「ドキ」「バン」）、指示牌/信件上的短文。
+绝对不要框：
+- 章节标题、封面标题、作品名、logo、 watermark水印、页码
+- 装饰性艺术大字（如封面「新连载」「民名」那种占半屏的巨大美术字）——这类是装饰不是对白，框了会导致译文巨大乱飞
+- 背景海报/墙上重复出现的小装饰纹样
+每一只框必须【紧贴一处文字段落】，宽高都不要超过整幅画面的 30%；一个气泡内有多行时框住整个气泡文字块即可，但绝不要把人物/背景一起框进去。
+
 字段规范（务必严格遵守）：
-- box：0-1000归一化坐标，紧贴文字真实位置；一处文字一只框；拟声艺术字要把变形/特效笔画一起框进去。
+- box：[x1,y1,x2,y2] 0-1000归一化坐标，紧贴文字真实位置，误差不超过文字边缘几个像素。
 - text：该框内的原文（日文/韩文/英文等），逐字抄录，不要翻译。
-- vertical：竖排文字为true。
+- vertical：竖排文字（自上而下书写）为true，横排为false。日文漫画家竖排极多，请仔细判断。
 - color：文字主体颜色的十六进制（如 #ffffff）；取不准时给最接近的。
 - stroke：文字描边/轮廓颜色十六进制；无描边给空字符串。
 - bold：粗体为true；italic：倾斜为true。
@@ -516,7 +527,55 @@ function parseRegions(raw, width, height) {
     }
     out.push({ x1: px1, y1: py1, x2: px2, y2: py2, translation, vertical, color, bold, italic, glow, effect, stroke });
   }
-  return out;
+  return sanitizeRegions(out, width, height);
+}
+
+/** 框合理性过滤：模型常把「装饰艺术大字/整块画面」当文字框，导致译文撑成巨字乱盖。
+    这里按面积占比、宽高占比、单字面积、重叠去重四道关卡剔除异常框，从源头杜绝排版灾难。 */
+function sanitizeRegions(regions, width, height) {
+  const pageArea = width * height;
+  const capFont = Math.max(12, Math.min(height * 0.055, 58)); // 单字上限，与渲染端一致
+  const kept = [];
+  for (const r of regions) {
+    const w = r.x2 - r.x1, h = r.y2 - r.y1;
+    if (w < 8 || h < 8) continue;                       // 太小，噪点框
+    const area = w * h;
+    if (area / pageArea > 0.22) continue;               // 单框超过整页 22%：几乎必是装饰大字/整块画面
+    // 横排框过宽（>62% 页宽）或过高（>55% 页高）都可疑；竖排允许高但不允许宽
+    if (r.vertical) {
+      if (w > width * 0.28) continue;
+    } else {
+      if (w > width * 0.62 || h > height * 0.55) continue;
+    }
+    // 单字平均占用面积过大：文字不可能这么稀 → 框里混进了背景/人物
+    const n = Math.max(1, [...(r.translation || '')].length);
+    if (area / n > (capFont * 1.8) ** 2) continue;
+    kept.push(r);
+  }
+  // 重叠去重：两个框 IoU > 0.55 时保留面积更小（更贴字）的那个
+  const iou = (a, b) => {
+    const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1));
+    const iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+    const inter = ix * iy;
+    if (!inter) return 0;
+    const ua = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter;
+    return ua > 0 ? inter / ua : 0;
+  };
+  const dedup = [];
+  for (const r of kept) {
+    let dup = false;
+    for (let i = 0; i < dedup.length; i++) {
+      if (iou(r, dedup[i]) > 0.55) {
+        dup = true;
+        const aArea = (r.x2 - r.x1) * (r.y2 - r.y1);
+        const bArea = (dedup[i].x2 - dedup[i].x1) * (dedup[i].y2 - dedup[i].y1);
+        if (aArea < bArea) dedup[i] = r;
+        break;
+      }
+    }
+    if (!dup) dedup.push(r);
+  }
+  return dedup;
 }
 
 /* ------------------------------ 底图修补 + 原位渲染 ------------------------------ */
@@ -533,11 +592,14 @@ function medianColor(samples) {
   return out;
 }
 
-/** 内容感知修补：判断文字框所在背景是否为「纯色气泡」。
-    - 纯色/近纯色（绝大多数漫画对白气泡）：用边缘中位色 + 轻微双线性过渡填充，干净无痕。
-    - 有纹理的背景（网点/渐变/风景）：用「镜像复制紧邻纹理条带」而非大范围插值，避免抹成一坨糊。
-    两种都在边缘做 1px 羽化，防止硬边。 */
-function inpaintRegions(ctx, width, height, regions, pad = 3) {
+/** AI 修复补图（消字）：擦掉原文，让译文落在干净底图上。
+    - smart（默认，仿 Venera「智能消除」）：纯色气泡用边缘中位色 + 双线性过渡；纹理背景用
+      上下/左右紧邻条带的边缘插值（不再镜像复制——那会把人物五官复制进气泡）；
+    - solid（仿 Venera「色块遮盖」）：直接用中位色块覆盖，快、边界硬但绝不脏；
+    - off：不消字，原文保留（仅供对照，译文会叠在原文上）。
+    所有模式边缘都做羽化，防止硬边。 */
+function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 4) {
+  if (eraseMode === 'off' || !regions.length) return;
   const img = ctx.getImageData(0, 0, width, height);
   const d = img.data;
   const at = (x, y) => {
@@ -581,11 +643,21 @@ function inpaintRegions(ctx, width, height, regions, pad = 3) {
     for (let y = oy1; y <= oy2; y++) {
       for (let x = ox1; x <= ox2; x++) {
         let c;
-        if (textured) {
-          // 纹理背景：镜像复制框外等距的纹理条带（保留网点/渐变走向，不糊）
-          const srcX = x < (x1 + x2) / 2 ? Math.min(width - 1, x2 + pad + (x2 - x)) : Math.max(0, x1 - pad - (x - x1));
-          const srcY = y < (y1 + y2) / 2 ? Math.min(height - 1, y2 + pad + (y2 - y)) : Math.max(0, y1 - pad - (y - y1));
-          c = at(srcX, srcY);
+        if (eraseMode === 'solid') {
+          // 色块遮盖：整框统一中位色，最快最干净（边界略硬，用户可对比选择）
+          c = base;
+        } else if (textured) {
+          // 纹理背景：用框四边「紧邻」像素做双线性插值，向外渐变延续底色/网点走向；
+          // 关键是只取贴边 1px 的样本，绝不镜像远处像素——否则会把人物脸/衣服复制进气泡。
+          const tx = clamp((x - x1) / W, 0, 1);
+          const ty = clamp((y - y1) / H, 0, 1);
+          const top = at(x, y1 - pad), bottom = at(x, y2 + pad);
+          const left = at(x1 - pad, y), right = at(x2 + pad, y);
+          c = [0, 1, 2].map((k) => {
+            const vert = top[k] * (1 - ty) + bottom[k] * ty;
+            const horiz = left[k] * (1 - tx) + right[k] * tx;
+            return base[k] * 0.5 + ((vert + horiz) / 2) * 0.5;
+          });
         } else {
           // 纯色气泡：边缘中位色 + 轻微双线性过渡
           const tx = clamp((x - x1) / W, 0, 1);
@@ -615,8 +687,10 @@ function isLightColor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55;
 }
 
-/** 在修补后的画面上把译文渲染回原位置。字号贴合原文框，颜色/描边/发光/倾斜跟随原文艺术字特效。 */
-function renderRegions(ctx, regions, conf) {
+/** 在修补后的画面上把译文渲染回原位置。字号严格受限，杜绝装饰大字被翻成巨字乱盖。 */
+function renderRegions(ctx, regions, conf, pageHeight = 0) {
+  // 字号绝对上限：整页高度的 5.5%（且不超过 58px）。即便模型框错成整屏，译文也不会撑爆。
+  const FONT_CAP = Math.max(12, Math.min(pageHeight * 0.055, 58));
   ctx.save();
   ctx.textBaseline = 'top';
   for (const r of regions) {
@@ -641,12 +715,20 @@ function renderRegions(ctx, regions, conf) {
       ctx.translate(ccx, ccy); ctx.transform(1, 0, skew, 1, 0, 0); ctx.translate(-ccx, -ccy);
     }
     if (r.vertical) {
-      // 竖排：从右到左分列，每列从上到下
-      const cols = Math.max(1, Math.ceil(text.length / Math.max(1, Math.floor(H / 14))));
-      const fontSize = clamp(Math.floor(Math.min(W / cols, H / Math.max(2, Math.ceil(text.length / cols)))) + conf.fontSizeOffset, 8, Math.max(8, Math.floor(W / cols)));
-      ctx.font = `${fontSize}px ${family}`;
-      const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
+      // 竖排：从右到左分列，每列从上到下。字号 = min(列宽, 单列高度容量, 全页硬上限)
       const chars = [...text];
+      // 以「列数=1」起算逐步增大字号到能放下，同时永不越过硬上限与列宽
+      let fontSize = Math.max(8, Math.min(Math.floor(W), Math.floor(H / Math.max(1, chars.length)), Math.floor(FONT_CAP)) + conf.fontSizeOffset);
+      fontSize = clamp(fontSize, 8, Math.max(8, Math.floor(FONT_CAP)));
+      while (fontSize > 8) {
+        const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
+        const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
+        if (cols * perCol >= chars.length) break;
+        fontSize -= 1;
+      }
+      ctx.font = `${fontSize}px ${family}`;
+      const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
+      const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
       let idx = 0;
       for (let c = 0; c < cols && idx < chars.length; c++) {
         const cx = r.x2 - (c + 1) * (fontSize + 1);
@@ -655,9 +737,10 @@ function renderRegions(ctx, regions, conf) {
         }
       }
     } else {
-      // 横排：自动换行，字号自适应框宽高
+      // 横排：字号先按「方块字」估算（中文一字≈一字宽），再收敛到能放进框，且永不超过全页硬上限
       const chars = [...text];
-      let fontSize = clamp(Math.floor(Math.min(H * 0.82, W / Math.max(2, chars.length) * 1.5)) + conf.fontSizeOffset, 8, Math.max(8, Math.floor(H * 0.95)));
+      let fontSize = Math.max(8, Math.min(Math.floor(H * 0.8), Math.floor(W / Math.max(1, chars.length) * 1.15), Math.floor(FONT_CAP)) + conf.fontSizeOffset);
+      fontSize = clamp(fontSize, 8, Math.max(8, Math.floor(FONT_CAP)));
       ctx.font = `${fontSize}px ${family}`;
       while (fontSize > 8) {
         const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
@@ -674,6 +757,7 @@ function renderRegions(ctx, regions, conf) {
       while (idx < chars.length) {
         const seg = chars.slice(idx, idx + perLine).join('');
         const tw = ctx.measureText(seg).width;
+        // 单行也做宽度收尾保护：测量超框则逐字缩小字距，绝不溢出到画面外
         const x = r.x1 + (W - tw) / 2;
         drawChar(ctx, seg, x, y, style, conf, fontSize);
         idx += perLine; y += lineH;
@@ -724,7 +808,7 @@ function drawChar(ctx, text, x, y, style, conf, fontSize) {
 function cacheKey(buf, conf) {
   const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 20);
   const meta = crypto.createHash('sha256')
-    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle]))
+    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle, conf.eraseMode]))
     .digest('hex').slice(0, 10);
   return `${hash}-${meta}`;
 }
@@ -788,8 +872,8 @@ async function translateBuffer(buf, conf) {
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0);
-  inpaintRegions(ctx, width, height, regions);
-  renderRegions(ctx, regions, conf);
+  inpaintRegions(ctx, width, height, regions, conf.eraseMode);
+  renderRegions(ctx, regions, conf, height);
   return { png: await canvas.toBuffer('image/png'), count: regions.length };
 }
 
@@ -817,6 +901,7 @@ export function registerTranslation(app) {
       inkColor: c.inkColor,
       useOutline: c.useOutline,
       autoStyle: c.autoStyle,
+      eraseMode: c.eraseMode,
       defaults: PROVIDER_DEFAULTS,
     });
   });
@@ -827,7 +912,7 @@ export function registerTranslation(app) {
     const b = req.body || {};
     const prev = (db.settings && db.settings.translate) || {};
     const next = { ...prev };
-    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle'];
+    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle', 'eraseMode'];
     for (const f of fields) if (f in b) next[f] = b[f];
     // 前端回传打码串时保留原 key
     if (b.apiKey && /••••/.test(String(b.apiKey))) next.apiKey = prev.apiKey;

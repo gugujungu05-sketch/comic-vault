@@ -3140,7 +3140,14 @@
           <input class="input" id="trSize" type="number" min="-6" max="12" value="${Number(t.fontSizeOffset) || 0}" /></label>
         <label class="field" style="flex:0 0 90px"><span>文字颜色</span>
           <input class="input" id="trInk" type="color" value="${esc(t.inkColor || '#ffffff')}" style="width:64px;padding:2px" /></label>
+        <label class="field" style="flex:1 1 160px"><span>AI 修复补图（消字）</span>
+          <select class="input" id="trErase">
+            <option value="smart" ${(t.eraseMode || 'smart') === 'smart' ? 'selected' : ''}>智能修复（还原气泡底色/网点，推荐）</option>
+            <option value="solid" ${t.eraseMode === 'solid' ? 'selected' : ''}>色块遮盖（快，边界略硬）</option>
+            <option value="off" ${t.eraseMode === 'off' ? 'selected' : ''}>不消字（仅供对照）</option>
+          </select></label>
       </div>
+      <p class="muted" style="font-size:11px;margin:6px 0 0">译文乱码/巨字多因文字框识别错位；已内置框过滤与字号硬上限，个别页仍错乱可「重新翻译」刷新。</p>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
         <button class="btn primary" data-action="tr-save">保存翻译设置</button>
         <button class="btn" data-action="tr-test">测试连接</button>
@@ -3614,6 +3621,7 @@
           fontSizeOffset: Number($('#trSize')?.value) || 0,
           inkColor: $('#trInk')?.value || '#ffffff',
           autoStyle: $('#trAutoStyle') ? $('#trAutoStyle').checked : true,
+          eraseMode: $('#trErase')?.value || 'smart',
         };
         try {
           await api('POST', '/api/translate/config', { body });

@@ -490,6 +490,21 @@ export function SettingsPage() {
                     style={{ width: 64, padding: 2 }}
                   />
                 </label>
+                <label className="field" style={{ flex: '1 1 180px' }}>
+                  <span>AI 修复补图（消字）</span>
+                  <select
+                    className="input"
+                    value={trCfg.eraseMode || 'smart'}
+                    onChange={(e) => setTrCfg({ ...trCfg, eraseMode: e.target.value as 'smart' | 'solid' | 'off' })}
+                  >
+                    <option value="smart">智能修复（还原气泡底色/网点，推荐）</option>
+                    <option value="solid">色块遮盖（快，边界略硬）</option>
+                    <option value="off">不消字（仅供对照）</option>
+                  </select>
+                </label>
+              </div>
+              <div className="muted sm-text" style={{ marginTop: -2 }}>
+                提示：译文乱码/巨字多因文字框识别错位。已内置框过滤与字号硬上限；若个别页仍错乱，可「重新翻译」该页刷新。
               </div>
               <div className="row wrap" style={{ gap: 8 }}>
                 <button className="btn primary" disabled={trBusy} onClick={() => saveTranslate({
@@ -498,7 +513,7 @@ export function SettingsPage() {
                   decoupled: trCfg.decoupled, textModel: trCfg.textModel, sourceLang: trCfg.sourceLang,
                   terms: trCfg.terms, translatePrompt: trCfg.translatePrompt,
                   targetLang: trCfg.targetLang, fontSizeOffset: trCfg.fontSizeOffset, inkColor: trCfg.inkColor,
-                  autoStyle: trCfg.autoStyle,
+                  autoStyle: trCfg.autoStyle, eraseMode: trCfg.eraseMode || 'smart',
                 })}>
                   {trBusy ? '处理中…' : '保存翻译设置'}
                 </button>

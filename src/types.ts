@@ -261,6 +261,8 @@ export interface TranslateConfig {
   useOutline: boolean;
   /** 译文样式跟随原文（颜色/粗细），默认开启；关闭则用上面的固定字号与颜色 */
   autoStyle: boolean;
+  /** AI 修复补图（消字）模式：smart=智能修复 / solid=色块遮盖 / off=不消字 */
+  eraseMode?: 'smart' | 'solid' | 'off';
   defaults: Record<'gemini' | 'openai' | 'custom' | 'google', { baseUrl: string; model: string }>;
 }
 
