@@ -272,3 +272,18 @@
   - `desktop/app/app.js` `srcAccount()` 验证码 src 用 `asset()` 补全后端域名与 sharecode；提到变量避免 `esc()` 把 `&` 转义破坏 URL。刷新逻辑原本用 `new URL(el.src)` 保留绝对地址，无需改。同步 mobile。
 - 实测：后端接口本地+线上均返回 `image/png` 200×62；浏览器模拟 Pages 域名加载「后端域名+sharecode」URL，图片 `naturalWidth=200` 正常渲染，RESULT=PASS。
 - 版本 web 2.7.0.85.0 / desktop 3.4.0.76.0 / android 3.4.0.77.0(code91)，SW v105；Pages/后端均已核验。
+
+## 源登录成功却不显示已登录 / 验证码预热误报（v106 / SW v106 / 2026-12-05）
+- 用户反馈：「源登录失败，就算显示成功，也还是没有登录上的状态」。
+- 根因（cookieMap key 空间分裂）：
+  - 沙箱 `buildSandbox('js:manwa')` 的 `Network.get/post` 把 Set-Cookie 存进 `cookieMap['js:manwa']`（带 js: 前缀）；
+  - 但 `jsSourceLoginStatus` / `jsSetSourceCookies` / `jsClearSourceLogin` 都先 `replace(/^js:/,'')` 用裸 key 查 `cookieMap['manwa']`（空）→ 会话 Cookie 永远查不到 → cookieCount 恒为 0 → 显示未登录。
+  - 粘贴 Cookie 同理存到裸 key，真实请求（带前缀查罐）带不上，等于没登录。
+  - dataMap 的 key 规范不同：saveData 用裸 key `dataMap[ctor.key]`，不能一起改。
+- 修复 `server/js-sources.js`（同步 desktop/host/server）：
+  1) 三个函数统一：cookieMap 用 `'js:'+key`，dataMap 用裸 key；粘贴 Cookie 写入端也修对。
+  2) `jsAccountLogin` 登录成功后写 `accountLoginAt` 明确登录标记（裸 key dataMap）。
+  3) `jsSourceLoginStatus` 的 loggedIn 改为只看明确凭据键（token/cookie/phpsessid/authorization/username/accountLoginAt/password/passwd，排除下划线开头的 _base/_device 等缓存），不再仅凭 cookieCount——避免验证码预热塞的 PHPSESSID 让未登录误报为已登录。
+  4) `jsSetSourceCookies` 保存时写 accountLoginAt、清空时删该标记；`jsClearSourceLogin` 同步清理。
+- 实测：状态查询修复前 `cookieCount=0`，修复后 `cookieCount=1`（读到真实 PHPSESSID）；单测粘贴Cookie→loggedIn=true、清除→false、验证码预热单独 cookieCount=1 但 loggedIn=false（不误报）。线上接口核验 loggedIn=False cookieCount=1。
+- 版本 web 2.7.0.86.0 / desktop 3.4.0.77.0 / android 3.4.0.78.0(code92)，SW v106；后端已上线。
