@@ -75,9 +75,37 @@
   根因：详情接口曾只返回 ETag 无 Cache-Control，浏览器缓存了修复前《怪谈上班》串台海贼王的旧响应，后端改好后用户仍一直命中旧缓存。
 - Service Worker 中 `/api/` 永不缓存（`public/sw.js`）。
 
+- **漫蛙站内账密登录（2026-12-05，SW v94）**：用户绕过官网直接登录诉求。书源 `server/js-sources/manwa.js`
+  的 `account` 增加 `captcha()`/`login()`：先 GET `/login.html` 建立 `PHPSESSID`，再 GET `/captcha` 取图，
+  POST `/login` 提交 `username/password/captcha`，`err==0` 视为成功，登录态写回源隔离 cookie jar。
+  沙箱 `server/js-sources.js`：`Network.get()` 返回 `contentType`，新增 `jsSourceCaptcha()`，
+  `jsAccountLogin()` 支持第三参 `extra.captcha`。API `server/sources.js`：`GET /:id/captcha` 后端代理验证码图
+  （`no-store`）、cookies 状态新增 `hasCaptcha`、`account-login` 透传 captcha。前端 React `SourcesPage.tsx`
+  与桌面/移动 `app.js` 增加「站内直接登录」+ 验证码（点击刷新），官网登录降为备用。
+  验证：`/api/sources/js:manwa/cookies` 返回 `canPasswordLogin:true/hasCaptcha:true`，验证码接口 200 image/png。
+  限制：无真实漫蛙账号+验证码，真实登录后书架同步未实测。
+- **角色主题场景全量扩展（2026-12-05，SW v94）**：不再只按大类粗分（用户「怪谈上班不只有探员」）。
+  `SearchPage.tsx` 的 `THEME_SCENES` 从 3 个 motif 扩到 32 个（影视/游戏/音乐/古典小说/各原作），
+  `charSceneVariant()` 按角色身份/团体/描述在同一作品内再细分（怪谈上班分 anomaly/management/field/staff，
+  另有 rival/center/contract）。`renderCharScene()` 统一生成场景层，`.scene-thematic` 骨架 + 每 motif 独立色系纹样动效。
+  `motifClass()` 白名单含全部新 motif。三端 CSS/JS 同步，`scene-thematic` 关键类名勿删。
+- **检索全品类中文补齐 + 新分类（2026-12-05，SW v94）**：内置中文包 15→33 条，新增影视/游戏/音乐/
+  中国古典小说本地真实中文条目（每条含 `contentGuide/characters/platforms/motif/palette`）；`UNI_CATEGORIES`
+  新增 `classic`（中国古典小说，搜索参数用 `type` 不是 `category`）。影视/游戏/音乐走本地中文条目优先+
+  外部正版入口补充；`all` 混入四类本地条目。平台语言用 `packLanguage()` 按站点判定，杜绝外网硬标中文、
+  正版标免费。清理可见外文（AniList→公开动画资料库、Bangumi→番组计划等）。
+  **关键坑**：`loadZhPack()` 按 `[DATA_DIR/unisearch-zh-pack.json, 模块同目录/unisearch-zh-pack.json]` 顺序读，命中即停。
+  扩包脚本 `scripts/expand_unisearch_pack.py` 的 `PACKS` 必须同时写四份：
+  `data/`、`server/`、`desktop/host/server/`、`desktop/host/data/`，否则桌面端从 host/data 回退启动时会读旧包。
+  当前四份均 33 条 / version=3 / MD5 一致。另一个坑：旧的 `host/data` 包不走字段补全脚本，含 KakaoPage/Bangumi 等外文，
+  必须用 `data/` 最新包直接覆盖，不能只跑增量脚本。
+
 ## 用户核心诉求
 
 - 全站中文优先、真实数据、不实时翻译、不跳外链、不破图
 - 网页 / 桌面 / APK 三端一致
-- 检索分漫画/轻小说/小说/动画/影视/游戏/音乐，按《怪谈上班》规格做全
+- 检索分漫画/轻小说/小说/动画/影视/游戏/音乐/中国古典小说(classic)，按《怪谈上班》规格做全
+- 全品类站内中文内容沉淀（简介/角色/内容导览/平台入口），不只跳外链；来源标注准确（正版不标免费、外网不乱标中文）
+- 角色介绍界面按作品题材+角色身份做差异化主题动效，所有作品所有角色都要覆盖，不只三套示例
+- 漫蛙等站点支持站内账密直接登录（含验证码代理），登录后同步书架/收藏/阅读记录
 - 每本书详情页显示原网站真实题材标签（剔除作者/时间/状态/书名等元数据），可多选、可屏蔽、可搜同类

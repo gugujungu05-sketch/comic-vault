@@ -14,6 +14,9 @@ PACKS = [
     ROOT / "data" / "unisearch-zh-pack.json",
     ROOT / "server" / "unisearch-zh-pack.json",
     ROOT / "desktop" / "host" / "server" / "unisearch-zh-pack.json",
+    # DATA_DIR 回退路径（ROOT/data 存在于随应用发布的 host/data 内），也必须同步，
+    # 否则桌面端从 CV_DATA_DIR 外部启动时可能命中旧包导致新分类/新条目缺失。
+    ROOT / "desktop" / "host" / "data" / "unisearch-zh-pack.json",
 ]
 
 ENTRIES = [
