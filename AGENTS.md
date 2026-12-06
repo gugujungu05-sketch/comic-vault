@@ -366,3 +366,11 @@
 - 三端同步：server + desktop/host/server 的 universal-search.js 同改（md5 一致），桌面 asar.unpacked 副本同步；web SearchPage.tsx + desktop/mobile app.js 加映射函数与卡片徽章；三端 CSS 加 .rel-kind-tag 样式。
 - 验证：浏览器实测银魂THE FINAL相关作品徽章正确、动画分类搜怪谈上班无结果；线上后端 type=anime 怪谈上班=0 条、版本 3.4.0.85.0/86.0；线上 Pages SW v114 + hash 一致。
 - 版本：web 2.7.0.94.0 / desktop 3.4.0.85.0 / android 3.4.0.86.0(code100)，SW v113→v114。
+
+## 排版与内容齐全大修（v96 / SW v116 / 2026-12-06）
+- 用户反馈：「排版设计有问题，年龄血型这种贴在其他后再空很多格；连十八岁的床资料都找不到、观看地址也没有，韩漫原版在蓝先生(Mr.Blue)发布、有小说；补全内容找多点网站；B站还有一些网站搬来的都没有封面」。
+- 根因1（字段错位）：`.char-facts-line` 基础样式是 `display:flex;flex-wrap:wrap;gap:6px 18px`（生日/血型/年龄挤成一行、gap 18px 造成空很多格），逐行修复只写在 `@media (max-width:560px)` 内，华为等手机浏览器视口未命中该断点 → 错位。修复：把 `display:flex;flex-direction:column` 每字段独占一行 + label 左值右对齐 + `.char-info-k::after{content:none!important}` 提到**基础样式**（三端 src/styles.css、desktop/app/app.css、mobile CSS 同源），不依赖断点。Playwright 真机视口(412px)实测三笠弹窗：原名/生日/年龄各占一行、对齐清晰。
+- 根因2（十八岁的床没资料/观看地址）：数据包虽有条目但 platforms 只有 2 个"搜索页"链接，角色仅 2 人 97 字。补全（scripts/enrich_bed_v3.py，四副本同源）：5 个真实直达正版——**Mr.Blue 蓝先生（韩漫原版，https://www.mrblue.com/webtoon/wt_000063186，用户指定）**、Lezhin 英文、Bomtoon 繁中、Ridi Books 原作小说、NovelUpdates；角色扩到 4 人（姜俊227/高曜翰181/韩俊宇119/韩泰山117字）+生日血型年龄；简介补真实作者 청담/자태/문슬로。
+- 根因3（搬来的没封面，核心 bug）：`doubanBookSearch()` 已返回 `normalizeDoubanBook` 归一化对象（含 cover），但下游 2601/2684/2730 行又二次 `.map(normalizeDoubanBook)`，二次归一化只认 `x.pic` 不认 `x.cover` → cover 全空。修复：`normalizeDoubanBook` 加幂等判断（`x.source==='豆瓣读书' && x.cover!==undefined` 直接返回），同时过滤无封面的 `[丛书]/[系列]` 聚合占位条目与 `search_more`。实测三体/芙莉莲/时光代理人/诡秘之主无封面=0（修复前每词 4-16 条无封面）；豆瓣封面代理 `/api/unisearch/cover` 实测返回真实 JPEG。
+- 验证：线上后端详情 5 个链接首个为 Mr.Blue、角色 4 人；线上 Pages SW v116 + 新 hash(index-DLzgH7Lw.js/index-_m25V0po.css) + CSS 含修复、release.json 版本正确；Playwright 真浏览器实测角色弹窗排版正确。
+- 版本：web 2.7.0.96.0 / desktop 3.4.0.87.0 / android 3.4.0.88.0(code102)，SW v115→v116；AppImage 首次构建卡住(kill 后重试成功)、APK 已重打包。
