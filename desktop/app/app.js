@@ -1109,11 +1109,12 @@ function relCatZh(r) {
   }
   function uniNovelSub(m) {
     switch (m.subCategory) {
+      case 'visual-novel': return '视觉小说';
       case 'lightnovel': return '轻小说';
       case 'chinese': return '中文小说';
       case 'ebook': return '正版电子书';
       case 'book': return '实体 / 网络小说';
-      default: return m.format === 'NOVEL' ? '轻小说' : '小说';
+      default: return m.format === 'VISUAL_NOVEL' ? '视觉小说' : m.format === 'NOVEL' ? '轻小说' : '小说';
     }
   }
   function uniCatBadge(m) {

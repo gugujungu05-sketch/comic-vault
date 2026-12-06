@@ -424,3 +424,21 @@
 - 角色描述方向原本正确，但两处措辞错误：① 柳建佑 aliasStd 写「化名朴炆旲」（化名=自己起的假名，错；朴炆旲是原主之名、魂穿后顶替的身份）→ 改「柳建佑（魂穿后顶替朴炆旲的身份）」；② charRelations label「附身同一身体」易误解成两个独立角色 → 改「同一人·前世今生」。
 - 同步范围：scripts/enrich_characters.py + scripts/gen-char-relations.py（防重跑覆盖），数据包四副本 md5=e154dbf2... 全一致（server/data/desktop host/desktop release asar.unpacked）。前端三端不硬编码角色数据、由服务端 API 实时下发，故前端 JS/CSS 与 SW 均无需改动（SW 本就不缓存 /api/）。
 - 生效验证：重启本地后端（启动时把数据包缓存进 zhPackCache，必须重启），线上两个入口（trycloudflare 隧道 + 固定 WorkBuddy 后端 a3375579...）详情 API 均返回新措辞 PASS。AppImage 用 npm run dist:linux 重打包并替换交付物，重建后内嵌副本 md5 仍一致。APK 内无数据包/无旧措辞（纯靠 API），内容无需重打。版本保持 v101（纯数据热修、前端零改动，不 bump 避免版本提示与界面不符）。
+
+## ACGN 多源资料库搭建（2026-12-06）
+- 用户要求搭建覆盖 10 品类（动画/日漫/韩漫/条漫/美漫/欧美独立/国漫/轻小说/韩国网文/视觉小说）的多源资料库，输出完整档案+缺失清单+暂无简中清单，禁止非法资源/瞎编。
+- 源可达性实测（38 源并发）：可用 16——内置中文包/AniList/B站/豆瓣/Apple/VNDB/MAL/腾讯动漫/MyWaifuList/Naver Webtoon/Tapas/WEBTOON/MANGA Plus/VIZ 等；不可达 22——中文维基(SSL超时)/萌娘(403)/巴哈姆特/Namuwiki/DC/Marvel Wiki(网络不可达)/Comic Vine/ANN/Crunchyroll/Netflix(403)/快看(空壳79B)/晋江(ERR)/起点(202反爬)/NovelList/Syosetu 等。**连不上的源不硬接**。
+- VNDB Kana API 正确用法（踩坑记录）：POST https://api.vndb.org/kana/vn，body 用 {filters:["id","=","v4"], fields:"id,title,released,rating,description,va.character.name,va.character.original,va.staff.name", results:1}；不是 query/limit；子字段用点号不用 []。视觉小说角色+声优靠 va.character.name + va.staff.name 配对。
+- 构建脚本 artifact/acgn/build_library.py（检索 API 选主条目+中文包 PACK_MAP 补原名/作者+VNDB 视觉小说独立抓取+链接合规过滤），文档脚本 artifact/acgn/gen_docs.py。数据产物：/workspace/ACGN资料库-完整作品档案.md、-缺失资料清单.md、-暂无简体正版清单.md、-完整档案.json。
+- 合规过滤硬规则：剔除 mangadex/freewebnovel/nova资料站/百科/搜索页/机翻站，只留官方正版域名；136→125 条链接、0 不合规残留。同名冲突/错配（药屋少女误归国漫、带季号卷号条目、无敌少侠命中动画季）生成待人工复核记录。
+- 统计：25 部档案（24-25 成功）、17 有简中/4-5 无简中有其他正版/3-4 暂无任何正版。本次为本地资料库报告，未改线上检索系统代码/数据包（角色措辞热修已另行同步）。
+
+## ACGN 多源资料库真正落地系统 + VNDB 视觉小说接入（v102 / SW v122 / 2026-12-06）
+- 用户强烈反馈「我都给你这么详细的网站了，你为什么都不行动呢」——上一轮只交付报告、没落地系统。本轮把资料库做成真实可查的系统能力。
+- 后端新增 `server/vndb.js`：VNDB Kana API 真实抓取（search/detail，角色+声优 va.character.name+va.staff.name 配对）+ 持久化资料库读取 + 中文→VNDB标题映射（vnTitleRaw/vnTitleMap）。
+- `universal-search.js` 三处接入：① search 的 novel 分支与 all 分支在标题精确匹配时补入 VNDB（归 subCategory=visual-novel / format=VISUAL_NOVEL）；同名去重只挡 VNDB 自己，豆瓣书/画册/AniList动画是不同媒介不能吞掉视觉小说原作；VNDB 条目带 `_dedupeKey=vndb:<id>` 独立去重。② detail 支持 `?id=vndb:v4`。③ 新增 `/api/unisearch/library?category=&q=` 资料库查询端点。
+- 资料库持久化到 `data/acgn-library.json`（生成脚本 scripts/build-acgn-library.py，35 部覆盖 10 品类、33 成功、302→角色、简中三态 22/4/7），文档脚本 scripts/gen-acgn-docs.py 输出三份清单到 /workspace。合规过滤沿用（只留官方正版域名）。
+- 视觉小说独立存放不混普通条目：6 部（CLANNAD/命运石之门/Fate/Little Busters/AIR/Kanon）走 VNDB，中文名仅作检索映射键。
+- 三端同步：vndb.js+universal-search.js 同步 desktop/host/server 及 win/linux asar.unpacked（md5 一致）；资料库 JSON 同步 desktop/host/data；前端角标 novelSubLabel 加 visual-novel→「视觉小说」（web TSX + desktop/mobile app.js），新 JS hash index-DF46VKyH.js；SW v121→v122。
+- 验证：本地+线上固定后端（a3375579…workbuddy.host）资料库 API 返回 6 部视觉小说、CLANNAD 搜索命中 vndb:v4 主作并前置、detail 含 23 角色+声优；浏览器实测 Pages 小说品类搜 CLANNAD 首位为 VNDB 视觉小说、零 JS 错误。trycloudflare 调试隧道本轮 HTTP000 不可达（备用入口，不影响用户）。
+- 版本：web 2.7.0.102.0 / desktop 3.4.0.93.0 / android 3.4.0.94.0(code108)。

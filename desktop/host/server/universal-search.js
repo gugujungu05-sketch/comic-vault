@@ -16,6 +16,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.js';
+import { vndbSearch, vndbDetail, vndbTitleMatch, loadVndbCatalog, queryLibrary } from './vndb.js';
 
 const ANILIST = 'https://graphql.anilist.co';
 const UA_DEFAULT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
@@ -2633,7 +2634,17 @@ export function registerUniversalSearch(app) {
           ? [...books, ...lightNovels, ...ebooks]
           : [...lightNovels, ...ebooks, ...books]);
         // 命中中文包时，过滤仅撞个别字的弱相关小说条目（如「怪兽上班」撞「怪谈上班」）
-        const merged = [...zhNovelItems, ...filterWeakMatchesWhenZhHit(mergedRaw, q, zhHitNovel)];
+        let merged = [...zhNovelItems, ...filterWeakMatchesWhenZhHit(mergedRaw, q, zhHitNovel)];
+        // VNDB 视觉小说：标题精确匹配时补入（CLANNAD/命运石之门等，原本完全搜不到）
+        if (q && !customFilter) {
+          try {
+            const vrows = await vndbSearch(q, 5);
+            // 同名去重只挡 VNDB 自己；豆瓣书/画册/iTunes 与视觉小说是不同媒介，不能挡掉原作
+            const vndbHits = vrows.filter((v) => vndbTitleMatch(q, v)
+              && !merged.some((it) => it.vndb && normKey(it.title || '') === normKey(v.title || '')));
+            if (vndbHits.length) merged = [...vndbHits, ...merged];  // 视觉小说前置
+          } catch { /* VNDB 失败不影响主检索 */ }
+        }
         return res.json({
           results: merged, page: 1, hasNextPage: false, total: merged.length,
           query: q, category: cat,
@@ -2825,6 +2836,21 @@ export function registerUniversalSearch(app) {
           }
         }
       }
+      /* VNDB 视觉小说补入（真实源）：视觉小说在线上检索原本完全搜不到（CLANNAD/命运石之门等）。
+         当查询与 VNDB 标题精确匹配时补入，归入 novel 品类。只服务 all/novel，避免污染其它分类。
+         上游超时/失败静默跳过，绝不影响主检索。 */
+      const VNDB_CATS = new Set(['all', 'novel']);
+      if (q && VNDB_CATS.has(cat) && !customFilter) {
+        try {
+            const vrows = await vndbSearch(q, 5);
+            for (const v of vrows) {
+              if (!vndbTitleMatch(q, v)) continue;
+              // 同名去重只挡 VNDB 自己；豆瓣书/画册/AniList动画与视觉小说是不同媒介，不能挡掉原作
+              if (normalizedResults.some((it) => it.vndb && normKey(it.title || '') === normKey(v.title || ''))) continue;
+              normalizedResults.push(v);
+            }
+        } catch { /* VNDB 失败不影响主检索 */ }
+      }
       // 跨源聚合难免重名（如同一部剧场版同时来自 AniList 与豆瓣），按标题去重保证每部只出现一次
       const seenTitle = new Set();
       const deduped = normalizedResults.filter((it) => {
@@ -2953,6 +2979,13 @@ export function registerUniversalSearch(app) {
     };
     try {
       const id = String(req.query.id || '');
+
+      /* VNDB 视觉小说详情：?id=vndb:v4 —— 独立源，角色+声优真实抓取 */
+      if (id.startsWith('vndb:')) {
+        const v = await vndbDetail(id);
+        if (!v) return res.status(404).json({ error: 'VNDB 无此条目或暂不可达' });
+        return res.json(v);
+      }
 
       /* 内置中文数据包条目详情：?id=zhpack:<归一化key> 或 zhpack:novel:<key>
          用于展示 AniList 没有的条目（如《怪谈上班》原作小说）。完全读本地，无网络无翻译。 */
@@ -3528,6 +3561,27 @@ export function registerUniversalSearch(app) {
       res.json({ sections, results: sections[0]?.results || [], source: hasNovel ? 'AniList + 豆瓣读书 + 豆瓣电影 多源聚合' : 'AniList 多品类多榜单聚合', mixed: cat === 'all' });
     } catch (err) {
       res.status(502).json({ error: err?.message || '获取排行失败' });
+    }
+  });
+
+  /* ACGN 多源资料库查询：?category=视觉小说&q=关键词
+     返回持久化资料库 data/acgn-library.json 的档案（已过滤合规正版链接）。 */
+  router.get('/library', async (req, res) => {
+    try {
+      const category = String(req.query.category || '').trim();
+      const q = String(req.query.q || '').trim();
+      const lib = loadVndbCatalog();
+      const rows = queryLibrary({ category, q });
+      res.json({
+        archives: rows,
+        total: rows.length,
+        stats: lib.stats,
+        generatedAt: lib.generatedAt,
+        categories: [...new Set(lib.archives.map((r) => r.品类))],
+        source: 'ACGN 多源资料库（中文优先 · 可达源真实采集）',
+      });
+    } catch (err) {
+      res.status(502).json({ error: err?.message || '资料库查询失败' });
     }
   });
 
