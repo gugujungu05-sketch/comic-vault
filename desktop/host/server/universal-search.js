@@ -1278,6 +1278,11 @@ async function doubanBookSearch(q, limit = 10) {
   const pageItems = await doubanSearchPage(q, 'book', Math.max(30, limit * 2));
   const fromPage = pageItems.map((x) => {
     if (!x.title) return null; // 过滤掉搜索页里的 None 标题占位
+    // 过滤无封面的聚合占位条目（[丛书]/[系列]/"搜索更多"等），它们没有 cover_url，
+    // 混进结果只会显示字母占位块，用户体感就是"搬来的都没封面"。宁缺毋滥。
+    if (x.tpl_name === 'search_more') return null;
+    if (/^\[(丛书|系列|套装|全集)\]/.test(String(x.title))) return null;
+    if (!x.cover_url && !x.cover) return null;
     const rating = x.rating && typeof x.rating === 'object' ? x.rating : null;
     return normalizeDoubanBook({
       id: x.id, title: x.title, url: x.url,
@@ -1306,6 +1311,9 @@ async function doubanBookSearch(q, limit = 10) {
 
 function normalizeDoubanBook(x) {
   if (!x || !x.title) return null;
+  // 幂等：doubanBookSearch 已返回归一化对象，下游多处又二次调用本函数。
+  // 二次归一化时不再重新解析 pic（此时只剩 cover），直接原样返回，避免封面丢失。
+  if (x.__normalized || (x.source === '豆瓣读书' && x.cover !== undefined)) return x;
   const id = String(x.id || '').match(/\d+/)?.[0] || '';
   const url = x.url || `https://book.douban.com/subject/${id}/`;
   const title = x.title || '';

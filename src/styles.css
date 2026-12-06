@@ -3395,9 +3395,16 @@ html, body, #root { overscroll-behavior-x: none; }
   .char-head-info p.sm-text > :not(.char-info-k) { font-size: 13.5px; }
 }
 .char-short-line b { color: var(--char-accent, var(--ch-deep)); font-size: 13px; letter-spacing: .5px; }
-.char-short-line, .char-facts-line { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.char-facts-line span { white-space: nowrap; font-size: 13px; }
-.char-facts-line > span { display: inline-flex; align-items: baseline; gap: 6px; }
+.char-short-line { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+/* 生日/血型/年龄：每个字段独占一行、label 左值右对齐。
+   基础样式即生效（不依赖 560px 断点），根治手机浏览器视口未命中导致挤成一行、空很多格的问题。 */
+.char-head-info p.char-facts-line, .char-facts-line {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+}
+.char-facts-line > span { display: block; white-space: normal; font-size: 13px; }
+.char-facts-line > span:not(:first-child)::before { content: none; }
+.char-facts-line .char-info-k { display: inline-block; min-width: 60px; margin-right: 6px; }
+.char-facts-line .char-info-k::after { content: none !important; }
 .char-animal-pill, .char-group-pill {
   display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
   animation: traitFlyIn .5s cubic-bezier(.22,1,.36,1) both;

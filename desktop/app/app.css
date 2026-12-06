@@ -645,9 +645,13 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .char-desc-lines p { font-size:15px; line-height:1.9; margin:0 0 10px; color:var(--text); white-space:pre-line; animation:charFadeUp .55s cubic-bezier(.22,1,.36,1) both; }
 .sm-text { display:block; font-size:13px; line-height:1.65; margin:6px 0; }
 .char-info-k { display:inline-block; width:auto; min-width:78px; color:var(--ch-deep,#888); opacity:.92; font-size:13px; font-weight:600; margin-right:8px; white-space:nowrap; }
-.char-short-line, .char-facts-line { display:flex; flex-wrap:wrap; gap:6px 18px; }
-.char-facts-line span { white-space:nowrap; font-size:13px; }
-.char-facts-line > span { display:inline-flex; align-items:baseline; gap:6px; }
+.char-short-line { display:flex; flex-wrap:wrap; gap:6px 18px; }
+/* 生日/血型/年龄：每个字段独占一行（基础样式即生效，不依赖断点） */
+.char-facts-line { display:flex; flex-direction:column; align-items:flex-start; gap:3px; }
+.char-facts-line > span { display:block; white-space:normal; font-size:13px; }
+.char-facts-line > span:not(:first-child)::before { content:none; }
+.char-facts-line .char-info-k { display:inline-block; min-width:60px; margin-right:6px; }
+.char-facts-line .char-info-k::after { content:none !important; }
 .char-cv { color:var(--ch-primary); }
 @media (max-width:560px){
   .sm-text{display:flex;flex-direction:column;align-items:flex-start;gap:1px;margin:7px 0;}
