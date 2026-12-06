@@ -409,3 +409,12 @@
 - Playwright 真机验证：怪谈上班金率音弹窗出现 7 个关联节点（白思勋/高英恩/朴敏成/银河代理/白赦贤/崔耀元/布朗），点击「白思勋」节点成功切换到其角色弹窗并刷新关系图；线上详情 API 返回 12 条关系。
 - 线上验证：后端 `/api/unisearch/detail?id=anilist:212562` 返回 charRelations 12 条；Pages SW v119 + 新 hash(index-DXcgKLWD.js/index-DEb1O9oH.css) + JS 含「角色关系图」代码。
 - 版本：web 2.7.0.99.0 / desktop 3.4.0.90.0 / android 3.4.0.91.0(code105)，SW v118→v119；APK/AppImage 均重打包并验证含关系图代码。
+
+## 十八岁的床事实纠正（v100 / SW v120 / 2026-12-06）
+- 用户强烈批评：「小说漫画都用漫画封面，角色没图？韩俊宇多贱的一个人你给他介绍成那样，不要再瞎编」。
+- 核对真实性后确认三点全错：① 小说条目 relations[].cover 为空 → universal-search.js 的 mainNovel.cover||hit.cover fallback 到漫画封面；② 角色介绍把韩俊宇洗白成"开朗挚友"，且把姜俊暗恋对象写错（实为韩俊宇，非高曜翰）；③ 关系图基于错误介绍（"初中好友/故事线搭档"）生成。
+- 真实资料来源：namu.wiki 角色条目（机翻）+ 原作第一章中文译文（微信公众号）+ 新浪BL指南 + 微信公众号剧情透。事实：姜俊单恋韩俊宇；韩俊宇=家境好/打架强/外表成熟的混混(양아치)，私生活混乱、霸凌韩泰山、使唤姜俊、后被高曜翰K.O.；高曜翰自称虔诚天主教徒实则斗狠傲慢、欺负弱者为乐、把姜俊从韩俊宇手里抢走；韩泰山=家境普通的新转学生、被韩俊宇霸凌至口吃、姜俊暗中帮他。
+- 修复脚本 scripts/fix_bed_v4.py（幂等）：写入真实小说封面 base64（NovelUpdates/CHIC NOVEL 官方封面 480x702，取自 https://cdn.novelupdates.com/images/2024/06/Eighteens-Bed.jpg）到 relations[novel].cover；四角色 desc/traits 按真实剧情重写；charRelations 6 条按真实关系重做。gen-char-relations.py 的十八岁的床条目同步更正（防止重跑覆盖）。
+- 角色图：外部图源（namu.wiki/Fandom/Mr.Blue/Lezhin）在本环境全部超时或需登录，无法拿到可靠官方单人角色图；严格遵守"不瞎编"原则，不用 AI 生成脸或错图冒充，保持空缺。这是明确的能力边界，非遗漏。
+- 四副本 md5 一致(884da54a...)。线上后端 API 验证：小说详情封面长 107163、韩俊宇介绍含"混混"、关系 6 条；Playwright 实测网页端 4 角色卡+关系图 3 节点正常。
+- 版本：web 2.7.0.100.0 / desktop 3.4.0.91.0 / android 3.4.0.92.0(code106)，SW v119→v120；Pages/后端/AppImage/APK 全端发布。

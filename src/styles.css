@@ -3079,6 +3079,9 @@ html, body, #root { overscroll-behavior-x: none; }
 /* 角色介绍站内弹窗 */
 .backdrop-char { z-index: 1200; }
 .char-detail { position: relative; max-width: 560px; width: calc(100% - 32px); max-height: 86vh; overflow-y: auto; padding: 22px; }
+/* 根治手机「划不动」：.char-reveal 的 overflow:hidden（裁切光晕）会覆盖上面的 overflow-y:auto，
+   导致弹窗内容超高时触摸无法滚动。这里显式恢复纵向滚动 + 触摸惯性 + 滚动链隔离。 */
+.char-detail.char-reveal { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
 .char-head { display: flex; gap: 16px; align-items: flex-start; padding-right: 30px; }
 .char-avatar, .char-avatar-ph { width: 92px; height: 128px; object-fit: cover; border-radius: 10px; flex: none; background: var(--surface-2, rgba(127,127,127,.08)); }
 .char-avatar-ph { display: flex; align-items: center; justify-content: center; color: var(--muted, #888); }

@@ -618,6 +618,8 @@ body.mobile .field-row { grid-template-columns: 1fr; }
 .char-detail-modal.char-reveal {
   --ch-hue:210; --ch-primary:#5b8def; --ch-deep:#3a6ad0; --ch-glow:#6c9cff; --ch-soft:#eef4ff;
   overflow:hidden;
+  /* 触摸滚动：父 .modal 负责滚动，这里允许纵向手势穿透并隔离滚动链 */
+  -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y;
   border:1px solid color-mix(in srgb,var(--ch-primary) 35%,var(--border));
   background:radial-gradient(120% 90% at 0% 0%,color-mix(in srgb,var(--ch-glow) 14%,transparent),transparent 55%),
              radial-gradient(120% 90% at 100% 100%,color-mix(in srgb,var(--ch-deep) 12%,transparent),transparent 55%),var(--surface);
