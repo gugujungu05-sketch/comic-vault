@@ -386,3 +386,16 @@
 - 三端同步：server/js-sources.js + server/js-sources/manwa.js 复制到 desktop/host、desktop/release/linux-unpacked & win-x64-unpacked 的 asar.unpacked 副本，md5 一致。
 - 线上验证：后端版本 2.7.0.97.0、未登录同步返回 needLogin、源发现页正常(45条)；Pages SW v117、release.json 版本正确。
 - 版本：web 2.7.0.97.0 / desktop 3.4.0.88.0 / android 3.4.0.89.0(code103)，SW v116→v117；AppImage/APK 已重打包。
+
+## 翻译大修 + 角色纠错 + 放大阅读（v98 / SW v118 / 2026-12-06）
+- 用户反馈：「翻译补图不如VeneraX、直接糊上去划不动、基本识别不出原文、明明是中文读不懂」「出道死角色介绍参差/不全/有错误，裴世振原来姓李才和李世振用AB区分，别瞎造」「几乎所有作品角色介绍不详细、排版不好看、界面特效丑」「角色介绍和作品详细加个放大，框太小看不全」「搭建ACGN资料库覆盖10+品类20+源」。
+- 翻译读不懂根因（实测确认）：用户配置 `model=glm-5.3-flash`（纯文本强模型）被 cfg() 当视觉模型→BAD_VISION 降级 glm-4.5v；真正做翻译的 textModel 却是默认弱模型 glm-4-flash，逐条孤立直译出「监视和追踪，自律式发射机」机翻腔。实测模型：glm-4-plus 最佳（「监视、追踪，还有自律信标」）、glm-5.3-flash 40s超时、glm-4.6 截断、glm-4.5-air 空。
+- 修复（server/translate.js，四副本同源）：①cfg() 无显式 textModel 时 bigmodel 默认 glm-4-plus；②translateTexts 候选 [textModel, glm-4-plus, glm-4-flash, glm-4]、超时60s；③新增 PAGE_CONTEXT_RULES（整页上下文翻译+禁止日文汉字词硬搬+病句识别），PROMPT_VERSION v12→v13；④cacheKey 纳入 bubbleBackdrop/revision；⑤新增 POST /api/translate/clear 自增 revision+物理删65张旧缓存图；⑥inpaintRegions 纹理底色权重 0.5→0.8（不再拉丝糊）；⑦新增 drawBubbleBackdrops 给译文框铺贴合底色的半透明圆角底（conf.bubbleBackdrop 默认true）。前端：ReaderView 加「重翻」按钮（调 clearCache+clearTranslations+重译当前页），translateStore 加 clearTranslations，api.ts 加 translation.clearCache。
+- 角色纠错（scripts/fix_character_facts.py，四副本同源）：确凿事实错误——裴世珍原名李世珍(Lee Sejin A)，为切断与犯罪父亲关系改随母姓裴，「裴世珍」原是粉丝昵称；李世珍是 Lee Sejin B(大世珍)。原数据写「因与李世珍同名」因果颠倒，已改正（来源 TV Tropes/Bangumi/MitsuHub）。移除全部 24 处无来源的 followUp「后续登场」编造字段（用户「后续登场什么鬼/别瞎造」）。
+- 放大阅读（三端）：web SearchPage 角色/作品弹窗加 modal-zoom-btn + is-zoomed 态（max-width 560→1080/860→1240、字号同步放大）；desktop/mobile app.js 加 modal-zoom data-action + CSS。⚠️踩坑：web `.char-detail > *:not(.char-aura):not(.char-scene)` 通用规则会把放大按钮 position 覆盖成 relative 导致被 backdrop 挡住点不到——修复为排除 `.modal-zoom-btn/.media-detail-close`；desktop 同理排除 `.modal-zoom/.modal-close`。Playwright 真机412px验证放大按钮位置正确的、is-zoomed 生效。
+- 排版：角色字段改 `.char-info-grid` 两列 grid（label 88px 固定列 + value 弹性列），值再长也整齐悬挂对齐，根治参差不齐（三端）。
+- 配色：出道死 palette 由艳粉 #ff7ab8 改冷调青紫 #7c8cff/#8fd4ff；neonFlicker 闪烁从大幅忽明忽暗改轻微呼吸；stage-neon/stage-beam 硬编码艳粉改青蓝（保留 rival/center 变体色区分）。
+- 简中正版判定（v98 低风险派生，不新增网络）：server/universal-search.js 加 simplifiedStatusOf()，detail 路由包装 res.json 统一注入三态——有简体正版/无简体正版有其他正版/暂未查到正版。十八岁的床正确判为「无简体正版，有其他正版」（Bomtoon繁中不算法简中）。
+- 多源诚实评估：实测中文维基/萌娘/巴哈姆特/Bangumi/Namuwiki 超时(000)，ANN/Comic Vine 403，仅 B站/MAL/VNDB 可达——用户列的20+源大部分物理连不上，无法真正接入（硬接=瞎造）。现有已接 AniList/Bangumi/MangaDex/豆瓣/B站 + 完整正版站名映射，本轮在可达范围内做简中正版判定增强，已如实告知用户限制。
+- 线上验证：后端 v2.7.0.98.0 textModel=glm-4-plus、简中判定生效、裴世珍纠错生效(followUp空不再显示)；Pages SW v118 + 新hash(index-CICtDpkT.js/index-CumrYQzG.css) + grid对齐CSS生效 + release.json版本正确；Playwright 真机验证放大按钮/两列对齐/无后续登场。
+- 版本：web 2.7.0.98.0 / desktop 3.4.0.89.0 / android 3.4.0.90.0(code104)，SW v117→v118；APK/AppImage 均重打包（AppImage 首次卡住 kill 后重试27s成功）。
