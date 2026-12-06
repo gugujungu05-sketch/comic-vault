@@ -357,3 +357,12 @@
   - 修复（web src/styles.css）：给这批 motif 的 `.char-reveal` 补深色渐变底（用 `--scene-a`/`--scene-b` 意象色兜底），并让 `.char-trait` 用深色半透明底 + 亮字。桌面/移动 CSS 无此矛盾规则（正文跟随主题色），未改背景避免破坏。
 - 浏览器实测：浅色主题下达米安弹窗——弹窗深色底、正文两行完整清晰、标签清晰、无编造文案；怪谈上班金率音弹窗黑暗记录风格（档案记录报头/红色强调/蓝灰字段表）完好且无串台文案。
 - 版本：web 2.7.0.93.0 / desktop 3.4.0.84.0 / android 3.4.0.85.0(code99)，SW v112→v113；Pages 首次 Deployment failed + artifact metadata 失败，重跑成功；AppImage/APK 已重打包。
+
+## 分类错乱修复：中文包按品类过滤 + 相关作品加关系徽章（v94 / SW v114 / 2026-12-06）
+- 用户反馈「怪谈上班在动画分类，银魂电影在漫画分类？？」（明确：在**详情页相关作品**看到，银魂电影=银魂 THE FINAL）。
+- 排查定位两个独立问题：
+  1) **检索后端品类污染**：`server/universal-search.js` 的通用搜索分支里「内置中文数据包补充」块（`if (q)` 无差别执行）把命中包的主条目写死 `kind:'manga'` 塞进结果。韩漫《怪谈上班》AniList 搜不到时，`type=anime` 会返回 `zhpack:怪谈上班`（category=manga）→ 动画分类出现漫画。修复：加 `ZH_SUPPLEMENT_CATS = Set(['all','manga','novel','classic'])` 品类守卫，`if (q && ZH_SUPPLEMENT_CATS.has(cat))`，动画/影视/游戏/音乐不再补漫画包。实测 type=anime 搜怪谈上班从 1 条(manga)→0 条，manga/novel/all 保持正常。
+  2) **相关作品无分类标识造成误解**：银魂 THE FINAL(category=movie) 的 AniList relations 官方含 `ADAPTATION→银魂(MANGA)` 与 `PREQUEL→THE SEMI-FINAL(SPECIAL)`，本是正确的「电影改编自漫画」，但卡片只显示名称，用户误以为电影被归到漫画。修复：三端加 `relKindZh()` 关系中文映射（改编自/前传/续作/同作者等）+ `relCatZh()` 分类判定（漫画/动画/影视/小说/游戏/音乐），卡片下方加 `.rel-kind-tag` 徽章。实测显示「改编自·漫画」「前传·动画」，排版清晰。
+- 三端同步：server + desktop/host/server 的 universal-search.js 同改（md5 一致），桌面 asar.unpacked 副本同步；web SearchPage.tsx + desktop/mobile app.js 加映射函数与卡片徽章；三端 CSS 加 .rel-kind-tag 样式。
+- 验证：浏览器实测银魂THE FINAL相关作品徽章正确、动画分类搜怪谈上班无结果；线上后端 type=anime 怪谈上班=0 条、版本 3.4.0.85.0/86.0；线上 Pages SW v114 + hash 一致。
+- 版本：web 2.7.0.94.0 / desktop 3.4.0.85.0 / android 3.4.0.86.0(code100)，SW v113→v114。
