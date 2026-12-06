@@ -374,3 +374,15 @@
 - 根因3（搬来的没封面，核心 bug）：`doubanBookSearch()` 已返回 `normalizeDoubanBook` 归一化对象（含 cover），但下游 2601/2684/2730 行又二次 `.map(normalizeDoubanBook)`，二次归一化只认 `x.pic` 不认 `x.cover` → cover 全空。修复：`normalizeDoubanBook` 加幂等判断（`x.source==='豆瓣读书' && x.cover!==undefined` 直接返回），同时过滤无封面的 `[丛书]/[系列]` 聚合占位条目与 `search_more`。实测三体/芙莉莲/时光代理人/诡秘之主无封面=0（修复前每词 4-16 条无封面）；豆瓣封面代理 `/api/unisearch/cover` 实测返回真实 JPEG。
 - 验证：线上后端详情 5 个链接首个为 Mr.Blue、角色 4 人；线上 Pages SW v116 + 新 hash(index-DLzgH7Lw.js/index-_m25V0po.css) + CSS 含修复、release.json 版本正确；Playwright 真浏览器实测角色弹窗排版正确。
 - 版本：web 2.7.0.96.0 / desktop 3.4.0.87.0 / android 3.4.0.88.0(code102)，SW v115→v116；AppImage 首次构建卡住(kill 后重试成功)、APK 已重打包。
+
+## 源同步书架0本修复（v97 / SW v117 / 2026-12-06）
+- 用户反馈：「源同步不了书架，我漫蛙同步0本」。
+- 根因（影响所有源的通用 bug）：`server/js-sources.js` 的 `httpRequest()` 里 HTTP 缓存 key 用**原始 headers** 计算（`httpCacheKey(url, headers, sourceKey)`），但 Cookie 是**之后**才从 cookie 罐注入到 `head.Cookie`。于是缓存 key 永远不含 Cookie → 未登录时请求 `/bookshelf` 拿到登录页被缓存 5 分钟，用户登录漫蛙后 5 分钟内同步仍命中登录页缓存 → `shelf()` 判定是登录页跳过所有路径 → 返回 0 本。
+- 修复：
+  1) Cookie 注入提前到缓存 key 计算之前，key 用带真实 Cookie 的 `head` 算 → 登录态真正区分（写了 /tmp/test_cache_fix.mjs 验证：修复前 key 相同=串号，修复后不同）。
+  2) 新增 `clearHttpCacheForSource()`，在 `jsSetSourceCookies`(粘贴Cookie+清空)、`jsAccountLogin`(账密登录)、`jsClearSourceLogin`(退出) 三个登录态变更点主动清该源缓存，避免残留登录态内容。
+  3) 漫蛙 `account.shelf()` 重写：真实书架路径 `/bookshelf` 优先（实测分类页 `<a href="/bookshelf" title="最爱">`）；登录检测改看 `<title>` 与登录表单特征，不再用 `slice(0,400)` 含"登录"就跳过（登录后导航/JS 也可能有"登录"字样）；解析加宽松 `<a href="/book/\d+">` 正则兜底。
+- 对比：拷贝漫画用真 API(`/api/v3/users/favorites`) 不受缓存 bug 影响路径，但同样受益于 key 修复。
+- 三端同步：server/js-sources.js + server/js-sources/manwa.js 复制到 desktop/host、desktop/release/linux-unpacked & win-x64-unpacked 的 asar.unpacked 副本，md5 一致。
+- 线上验证：后端版本 2.7.0.97.0、未登录同步返回 needLogin、源发现页正常(45条)；Pages SW v117、release.json 版本正确。
+- 版本：web 2.7.0.97.0 / desktop 3.4.0.88.0 / android 3.4.0.89.0(code103)，SW v116→v117；AppImage/APK 已重打包。
