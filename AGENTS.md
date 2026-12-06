@@ -442,3 +442,13 @@
 - 三端同步：vndb.js+universal-search.js 同步 desktop/host/server 及 win/linux asar.unpacked（md5 一致）；资料库 JSON 同步 desktop/host/data；前端角标 novelSubLabel 加 visual-novel→「视觉小说」（web TSX + desktop/mobile app.js），新 JS hash index-DF46VKyH.js；SW v121→v122。
 - 验证：本地+线上固定后端（a3375579…workbuddy.host）资料库 API 返回 6 部视觉小说、CLANNAD 搜索命中 vndb:v4 主作并前置、detail 含 23 角色+声优；浏览器实测 Pages 小说品类搜 CLANNAD 首位为 VNDB 视觉小说、零 JS 错误。trycloudflare 调试隧道本轮 HTTP000 不可达（备用入口，不影响用户）。
 - 版本：web 2.7.0.102.0 / desktop 3.4.0.93.0 / android 3.4.0.94.0(code108)。
+
+## ACGN 资料库扩充至125部（2026-12-06 下午）
+- 用户质问「你到底有没有认真看我发的话，有让你用来搬内容的网站，检索作品缺失非常多」。复盘确认三个真问题：① 上一版只有35部，覆盖严重不足；② MAL 只取英文标题、角色没抓（角色单薄根源）；③ 把大量可达中文源直接标不可达跳过。
+- 源可达性重新实测（多方式带浏览器UA）：可达17/39——本地API/B站/哔哩漫画/快看/腾讯动漫/SF轻小说/MAL网页/MyWaifuList/豆瓣/MANGA Plus/VIZ/WEBTOON/Tapas/Tappytoon/Naver/晋江/起点。物理不可达——中文维基(网络不可达)/萌娘(403)/巴哈姆特/Namuwiki/Comic Vine(403)/DC+Marvel Fandom/ANN/Anime-Planet(403)/Jikan(网络不可达)/Crunchyroll(403)/KakaoPage/Syosetu。Jikan 不可达但 **AniList GraphQL 直连 POST 可用**（绕开本地聚合API限流）。
+- 关键突破：AniList GraphQL 直连 `https://graphql.anilist.co` POST `{query,variables}`，DETAIL_QUERY 取 characters(perPage:30) + voiceActors(language:JAPANESE)，单部25角色+日配声优齐全。用 i18n-v2.metaMap + native汉字 中文化角色名。MAL 网页角色区服务端渲染可稳定解析（`/anime/{id}/x` 的 h3_characters_voice_actors），补动画日配声优兜底；漫画页角色区是JS动态加载抓不到（漫画本无配音）。VNDB Kana API 扩到15部视觉小说。
+- 构建策略（build-acgn-final.py）：**本地中文包优先**（保留柳建佑/朴炆旲/韩俊宇/金率音等手工校正中文角色+关系）——`from_local()` 走本地API detail，无角色才 `from_anilist()` 兜底；MAL 补声优；VNDB 独立。踩坑：一度用纯 AniList 直连(v3)把中文包作品冲成罗马音空壳，已回退为混合策略。
+- 脚本：scripts/anilist_direct.py（直连+缓存+中文化）、mal_scrape.py（MAL角色抓取）、build-acgn-final.py（最终构建）、build-acgn-library.py（PICKS 161部+公共函数）、build-acgn-v3.py/retry_v3.py/retry_missing.py（迭代中间产物，保留可复现）。修正 i18n-v2 词典「独后藤→后藤独」等4处错译。
+- 数据成果：档案125部（成功124/缺失1），10品类——动画22/日漫19/韩漫11/条漫8/美漫8/欧美独立1/国漫20/轻小说16/韩国网文5/视觉小说15；有日配声优角色1193个；简中三态 77有/2无简中有其他/45暂未查到。交付：/workspace/ACGN资料库-完整作品档案.md(187KB)/-缺失清单.md/-暂无简中清单.md/-完整档案.json(1MB)。
+- 同步：本地后端重启加载125部（/api/unisearch/library 返回 total=125）；资料库 JSON 三副本(项目data/desktop host/linux asar) md5=ed7c575f... 一致，win host data 补入；AppImage 用 desktop `npm run dist:linux` 重打包内嵌新数据并替换交付物；APK 内无数据包(纯靠API)无需重打；**纯数据热修前端零改动，版本不 bump**（保持 2.7.0.102.0/3.4.0.93.0/3.4.0.94.0）。GitHub commit cb1a9dd 经 api-push.py 推送(13f4129)。
+- 线上固定后端 a3375579...app.workbuddy.host 需平台sharecode鉴权，直连返回403「链接不完整」(既有访问机制，非本次引入)。
