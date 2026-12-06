@@ -1034,3 +1034,9 @@ body.mobile .field-row { grid-template-columns: 1fr; }
   .motif-ghost-office .char-desc-lines p { font-size: 13.5px; padding: 7px 9px 7px 26px; }
   .motif-ghost-office .char-desc-lines p:first-child { padding: 10px 10px 10px 28px; }
 }
+
+/* 相关作品卡片：关系类型 + 分类徽章（让用户看清「改编自·漫画」而非误以为分类错乱） */
+.rel-kind-tag { display: inline-block; margin-top: 3px; padding: 1px 5px; border-radius: 4px;
+  font-size: 9px; font-style: normal; line-height: 1.5; white-space: nowrap;
+  color: var(--accent, #5b8def); background: color-mix(in srgb, var(--accent, #5b8def) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #5b8def) 30%, transparent); }

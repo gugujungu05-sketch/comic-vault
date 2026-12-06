@@ -2725,7 +2725,12 @@ export function registerUniversalSearch(app) {
       /* 内置中文数据包补充：查询命中本地包时，把其中 AniList 没有的关联条目（原作小说/同作者作品）
          作为可点开的独立结果补进搜索，解决「怪谈上班只有漫画没有原作小说」「相关作品没关联」。
          仅当搜索词与包别名/标题强相关时补入，避免污染无关查询。 */
-      if (q) {
+      // 品类守卫：内置中文包补充只服务「全部 / 漫画 / 小说 / 古典小说」。
+      // 动画(anime)/影视(movie)/游戏/音乐 分类绝不能补入漫画包条目——
+      // 否则韩漫《怪谈上班》AniList 搜不到时，会被写死 kind:manga 的 zhpack 主条目
+      // 硬塞进动画结果，用户切到「动画」就看到漫画（用户反馈「怪谈上班在动画分类」）。
+      const ZH_SUPPLEMENT_CATS = new Set(['all', 'manga', 'novel', 'classic']);
+      if (q && ZH_SUPPLEMENT_CATS.has(cat)) {
         loadZhPack();
         const qk = normKey(q);
         // 用统一匹配：作品名/别名 OR 角色名/角色别名，搜角色也能命中作品

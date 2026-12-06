@@ -937,6 +937,32 @@
   }
   // 相关作品详情预热去重：同一 id 只后台拉一次，避免重复触发服务端 GLM 翻译。
   const warmedRelatedIds = new Set();
+  /** 相关作品关系类型中文：让用户一眼看懂「电影改编自漫画」而非误以为电影被归到漫画分类 */
+function relKindZh(relation) {
+  const map = {
+    ADAPTATION: '改编自', MANGA_ADAPTATION: '改编自', ORIGIN: '原作',
+    PREQUEL: '前传', SEQUEL: '续作', SIDE_STORY: '番外',
+    SPIN_OFF: '衍生', ALTERNATIVE: '平行世界', SUMMARY: '总集篇',
+    COMPILATION: '合集', CONTAINS: '收录', PART_OF: '属于',
+    CHARACTER: '角色关联', OTHER: '关联', PARENT: '前作',
+    '原作': '原作', '同作者作品': '同作者', '前传': '前传', '续作': '续作',
+  };
+  return map[String(relation || '')] || '';
+}
+/** 相关作品分类中文：kind/format → 漫画 / 动画 / 影视 / 小说 / 游戏 / 音乐 */
+function relCatZh(r) {
+  if (/小说|novel|NOVEL/.test(String(r.relation || ''))) return '小说';
+  const k = String(r.kind || '').toLowerCase();
+  const f = String(r.format || '').toUpperCase();
+  if (k === 'movie' || f === 'MOVIE') return '影视';
+  if (k === 'novel' || f === 'NOVEL') return '小说';
+  if (k === 'game' || f === 'GAME') return '游戏';
+  if (k === 'music' || f === 'MUSIC') return '音乐';
+  if (f === 'MANGA' || f === 'ONE_SHOT' || k === 'manga') return '漫画';
+  if (f === 'TV' || f === 'OVA' || f === 'ONA' || f === 'SPECIAL' || f === 'TV_SHORT' || k === 'anime') return '动画';
+  return k ? (k === 'manga' ? '漫画' : k === 'anime' ? '动画' : '') : '';
+}
+
   function warmRelatedDetails(relations) {
     (relations || []).forEach((r, i) => {
       const rid = r && r.id;
@@ -1214,7 +1240,7 @@
           ${eps.length ? `<div class="uni-links"><h3>▶ 分集观看（${eps.length} 集）</h3><div class="uni-eps">${eps.slice(0, 30).map((e, i) => `<a class="uni-ep" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.site)} · ${esc(e.title)}"><b>${i + 1}</b>${esc(e.title)}</a>`).join('')}</div></div>` : ''}
           ${social.length ? `<div class="uni-links"><h3>🔗 官方社交</h3><div>${social.map((l) => `<a class="uni-link social" href="${esc(l.url)}" target="_blank" rel="noreferrer">🔗 ${esc(l.site)}</a>`).join('')}</div></div>` : ''}
           ${d.zhPack ? `<span class="btn sm ghost detail-source-local" title="内容已完整收录在本地中文资料包，无需跳转外部网站">🌐 资料来源：${esc(d.zhPackSource || '本地中文资料库')}（站内已完整收录）</span>` : `<a class="btn sm ghost" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">🌐 在 ${esc(d.source)} 查看完整资料</a>`}
-          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击封面或名称站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item uni-rel-item-nav" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击封面或名称站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span></button>`; }).join('')}</div></div>` : ''}
+          ${rel.length ? `<div class="uni-rel"><h3>相关作品（${rel.length}）· 点击封面或名称站内看详情</h3><div>${rel.slice(0, 10).map((r) => { const hint = encodeURIComponent(JSON.stringify({ title: r.title })); return `<button type="button" class="uni-rel-item uni-rel-item-nav" data-action="uni-related" data-id="${esc(r.id || '')}" data-hint="${hint}" title="${esc(r.titleOriginal && r.titleOriginal !== r.title ? r.title + ' · ' + r.titleOriginal : r.title)}（点击封面或名称站内看详情）">${r.cover ? `<img src="${esc(asset(r.cover))}" />` : '📖'}<span>${esc(r.title)}</span>${(relKindZh(r.relation)||relCatZh(r))?`<em class="rel-kind-tag">${esc([relKindZh(r.relation),relCatZh(r)].filter(Boolean).join('·'))}</em>`:''}</button>`; }).join('')}</div></div>` : ''}
           ${chars.length ? `<div class="uni-rel"><h3>主要角色${d.zhPack ? '<span class="rel-local-tag">· 站内中文介绍</span>' : ''}</h3><div>${chars.map((ch, ci) => { const cv = ch.cv || (ch.voiceActors && ch.voiceActors[0] && ch.voiceActors[0].name); const label = ch.description ? (ch.description.length > 90 ? ch.description.slice(0, 90) + '…' : ch.description) : (ch.name + (cv ? ' · CV ' + cv : '')); const th = charTheme(ch.name, ch.role, d.palette); return `<button type="button" class="rel-item rel-item-btn char-card ${motifClass(d.motif)}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-glow:${th.glow};--ch-i:${ci}" data-action="uni-char" data-idx="${ci}" title="${esc(label)}（点击查看角色介绍）"><span class="char-card-ph">${ch.image ? `<img src="${esc(asset(ch.image))}" />` : '<span class="rel-ph">👤</span>'}<span class="char-card-shine"></span>${ch.role ? `<em class="char-card-badge">${esc(charRoleTag(ch.role))}</em>` : ''}</span><span class="char-card-name">${esc(ch.name)}</span>${cv ? `<em class="rel-cv">CV ${esc(cv)}</em>` : ''}</button>`; }).join('')}</div></div>` : ''}
         </div>
       </div>

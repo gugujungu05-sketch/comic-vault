@@ -4107,3 +4107,9 @@ html, body, #root { overscroll-behavior-x: none; }
   background: color-mix(in srgb, var(--scene-b, #2f6d75) 26%, rgba(8, 14, 22, .72));
   border-color: color-mix(in srgb, var(--scene-ink, #d9f6ff) 34%, transparent);
 }
+
+/* 相关作品卡片：关系类型 + 分类徽章（让用户看清「改编自·漫画」而非误以为分类错乱） */
+.rel-kind-tag { display: inline-block; margin-top: 3px; padding: 1px 5px; border-radius: 4px;
+  font-size: 9px; font-style: normal; line-height: 1.5; white-space: nowrap;
+  color: var(--accent, #5b8def); background: color-mix(in srgb, var(--accent, #5b8def) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #5b8def) 30%, transparent); }

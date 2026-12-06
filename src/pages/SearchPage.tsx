@@ -31,6 +31,32 @@ function pushHistory(q: string): string[] {
 
 // 相关作品详情预热去重：同一 id 只后台拉一次，避免重复触发服务端 GLM 翻译。
 const warmedRelatedIds = new Set<string>();
+/** 相关作品关系类型中文：让用户一眼看懂「电影改编自漫画」而非误以为电影被归到漫画分类 */
+function relKindZh(relation?: string): string {
+  const map: Record<string, string> = {
+    ADAPTATION: '改编自', MANGA_ADAPTATION: '改编自', ORIGIN: '原作',
+    PREQUEL: '前传', SEQUEL: '续作', SIDE_STORY: '番外',
+    SPIN_OFF: '衍生', ALTERNATIVE: '平行世界', SUMMARY: '总集篇',
+    COMPILATION: '合集', CONTAINS: '收录', PART_OF: '属于',
+    CHARACTER: '角色关联', OTHER: '关联', PARENT: '前作',
+    '原作': '原作', '同作者作品': '同作者', '前传': '前传', '续作': '续作',
+  };
+  return map[String(relation || '')] || '';
+}
+/** 相关作品分类中文：kind/format → 漫画 / 动画 / 影视 / 小说 / 游戏 / 音乐 */
+function relCatZh(r: { kind?: string; format?: string; relation?: string }): string {
+  if (/小说|novel|NOVEL/.test(String(r.relation || ''))) return '小说';
+  const k = String(r.kind || '').toLowerCase();
+  const f = String(r.format || '').toUpperCase();
+  if (k === 'movie' || f === 'MOVIE') return '影视';
+  if (k === 'novel' || f === 'NOVEL') return '小说';
+  if (k === 'game' || f === 'GAME') return '游戏';
+  if (k === 'music' || f === 'MUSIC') return '音乐';
+  if (f === 'MANGA' || f === 'ONE_SHOT' || k === 'manga') return '漫画';
+  if (f === 'TV' || f === 'OVA' || f === 'ONA' || f === 'SPECIAL' || f === 'TV_SHORT' || k === 'anime') return '动画';
+  return k ? (k === 'manga' ? '漫画' : k === 'anime' ? '动画' : '') : '';
+}
+
 /** 后台预热相关作品详情译文：点开后直接命中服务端缓存、秒开中文，不再现场翻译。 */
 function warmRelatedDetails(relations: NonNullable<UniversalMedia['relations']>) {
   (relations || []).forEach((r, i) => {
@@ -963,6 +989,7 @@ export function SearchPage() {
                           {/* 封面与名称同属一个跳转按钮：点封面即站内打开作品详情，不再单独放大 */}
                           <CoverImage src={mediaUrl(r.cover)} title={r.title} className="rel-cover" />
                           <span>{r.title}</span>
+                          {(relKindZh(r.relation) || relCatZh(r)) && <em className="rel-kind-tag">{[relKindZh(r.relation), relCatZh(r)].filter(Boolean).join('·')}</em>}
                         </button>
                       ))}
                     </div>
