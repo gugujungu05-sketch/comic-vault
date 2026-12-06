@@ -1052,22 +1052,52 @@ function zhSiteLinks(title, category) {
 const MANGADEX_API = 'https://api.mangadex.org';
 const mdCache = new Map();          // key -> { url, title } | null
 const mdInFlight = new Map();
+/* 归一化标题用于严格比对：去空白/标点、全角转半角、假名/汉字保留、英文小写。
+   「进击的巨人」必须与 MangaDex altTitles 里的 zh 标题精确相等才算命中，
+   否则「進撃のえろ子さん(进击的小色女)」这类同人作会因包含「进击」被误当成正作。 */
+function normMdTitle(s) {
+  return String(s || '').normalize('NFKC').toLowerCase()
+    .replace(/[\s\u3000·:：・!！?？~～〜\-—_()（）\[\]【】《》「」『』,.，。]/g, '')
+    .trim();
+}
+/* 收集 MangaDex 条目所有语言标题（main + altTitles 各语种）。 */
+function mdAllTitles(attrs) {
+  const out = [];
+  const push = (v) => { if (typeof v === 'string' && v.trim()) out.push(v); };
+  const main = attrs?.title || {};
+  Object.values(main).forEach(push);
+  for (const alt of (attrs?.altTitles || [])) {
+    if (alt && typeof alt === 'object') Object.values(alt).forEach(push);
+  }
+  return out;
+}
 async function findFreeSource(titles) {
   const cand = [...new Set((titles || []).filter(Boolean).map((s) => String(s).trim()).filter((s) => s.length >= 3))].slice(0, 4);
   if (!cand.length) return null;
   const key = cand.join('|');
   if (mdCache.has(key)) return mdCache.get(key);
   if (mdInFlight.has(key)) return mdInFlight.get(key);
+  const normCand = new Set(cand.map(normMdTitle).filter(Boolean));
   const task = (async () => {
     for (const t of cand) {
       try {
-        const url = `${MANGADEX_API}/manga?title=${encodeURIComponent(t)}&limit=5`;
+        const url = `${MANGADEX_API}/manga?title=${encodeURIComponent(t)}&limit=8`;
         const r = await fetch(url, { headers: { 'User-Agent': 'ComicVault/1.0' }, signal: AbortSignal.timeout(9000) });
         if (!r.ok) continue;
         const j = await r.json();
-        const hit = (j?.data || [])[0];
-        if (hit?.id) {
-          const res = { url: `https://mangadex.org/title/${hit.id}`, title: hit.attributes?.title?.en || t };
+        // 严格校验：候选条目的任一语言标题与任一查询标题归一化后精确相等才接受。
+        // 模糊/包含匹配一律拒绝——宁可不补免费源，也不跳到同人/无关作品。
+        let matched = null;
+        for (const hit of (j?.data || [])) {
+          const allTitles = mdAllTitles(hit?.attributes);
+          const normed = allTitles.map(normMdTitle);
+          if (normed.some((n) => normCand.has(n))) { matched = hit; break; }
+        }
+        if (matched?.id) {
+          const res = {
+            url: `https://mangadex.org/title/${matched.id}`,
+            title: matched.attributes?.title?.en || mdAllTitles(matched.attributes)[0] || t,
+          };
           mdCache.set(key, res);
           return res;
         }
