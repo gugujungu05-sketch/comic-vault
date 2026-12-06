@@ -214,21 +214,29 @@ function httpCacheKey(url, headers, sourceKey) {
     .map(([k, v]) => `${k}=${v}`).join(';');
   return `${sourceKey}|${url}|${ck}`;
 }
+/** 清除某源的全部 GET 响应缓存。登录/退出后必须调用，
+ *  否则登录前缓存的登录页/未登录内容会在登录态变更后继续命中。 */
+function clearHttpCacheForSource(sourceKey) {
+  const key = 'js:' + String(sourceKey || '').replace(/^js:/, '');
+  for (const k of HTTP_CACHE.keys()) if (k.startsWith(key + '|')) HTTP_CACHE.delete(k);
+}
 
 async function httpRequest(method, url, headers = {}, body = undefined, sourceKey = '') {
-  /* GET 命中缓存直接返回（复制对象，避免调用方改写污染缓存） */
-  const cacheable = (!method || method.toUpperCase() === 'GET') && body == null;
-  const ckey = cacheable ? httpCacheKey(url, headers, sourceKey) : '';
-  if (cacheable) {
-    const hit = HTTP_CACHE.get(ckey);
-    if (hit && Date.now() - hit.t < HTTP_CACHE_TTL) return { ...hit.v };
-  }
-  // 请求头/正文提前准备一次，重试时复用。
+  /* 请求头提前准备：尤其 Cookie 必须在算缓存 key 之前注入。
+     历史 bug：缓存 key 用原始 headers（无 Cookie）计算，导致未登录时缓存的登录页
+     在登录后 5 分钟内仍被命中 → 漫蛙等源「同步书架 0 本」。现在 head 带真实 Cookie 后再算 key。 */
   const cookie = cookiesFor(sourceKey, url)
     .map((c) => `${c.name}=${c.value}`)
     .join('; ');
   const head = { 'User-Agent': UA_DEFAULT, ...headers };
   if (cookie && !Object.keys(head).some((k) => k.toLowerCase() === 'cookie')) head.Cookie = cookie;
+  /* GET 命中缓存直接返回（复制对象，避免调用方改写污染缓存） */
+  const cacheable = (!method || method.toUpperCase() === 'GET') && body == null;
+  const ckey = cacheable ? httpCacheKey(url, head, sourceKey) : '';
+  if (cacheable) {
+    const hit = HTTP_CACHE.get(ckey);
+    if (hit && Date.now() - hit.t < HTTP_CACHE_TTL) return { ...hit.v };
+  }
   let payload;
   if (body !== undefined && body !== null) {
     if (typeof body === 'string') payload = body;
@@ -959,6 +967,7 @@ export function jsSetSourceCookies(sourceKey, cookieString, domain) {
   const raw = String(cookieString || '').trim();
   if (!raw) {
     delete cookieMap[cookieKey];
+    clearHttpCacheForSource(key); // 退出后清缓存，避免残留登录态内容
     // 同步清除登录标记，确保「留空=清除」后状态真的变成未登录
     const dd = dataMap[key] || (dataMap[key] = {});
     delete dd.accountLoginAt;
@@ -979,6 +988,7 @@ export function jsSetSourceCookies(sourceKey, cookieString, domain) {
     return { name, value, domain: dm ? (dm.startsWith('.') ? dm : '.' + dm) : '', path: '/' };
   }).filter(Boolean);
   cookieMap[cookieKey] = cookies;
+  clearHttpCacheForSource(key); // 登录后清缓存，避免命中登录前缓存的登录页
   // 写明确登录标记：粘贴 Cookie 等同于已登录，供状态接口据此判定（cookieCount 在验证码预热时也可能 >0）
   const dd = dataMap[key] || (dataMap[key] = {});
   dd.accountLoginAt = Date.now();
@@ -1020,6 +1030,7 @@ export function jsClearSourceLogin(sourceKey) {
   const cookieKey = 'js:' + key;
   const hadCookie = !!(cookieMap[cookieKey] && cookieMap[cookieKey].length);
   delete cookieMap[cookieKey];
+  clearHttpCacheForSource(key); // 退出后清缓存
   const data = dataMap[key] || {};
   let cleared = 0;
   for (const k of Object.keys(data)) {
@@ -1041,6 +1052,7 @@ export async function jsAccountLogin(sourceKey, account, password, extra = {}) {
   }
   try {
     const msg = await s.account.login(String(account || '').trim(), String(password || ''), extra || {});
+    clearHttpCacheForSource(key); // 账密登录后清缓存，避免命中登录前缓存的登录页
     // 统一写登录标记（裸 key，与 saveData 一致）：无论源把凭据存成 token/username 还是只靠会话 Cookie，
     // 状态接口都能据此确认「已真正登录」，且不会被验证码预热的 PHPSESSID 误报。
     const dd = dataMap[key] || (dataMap[key] = {});

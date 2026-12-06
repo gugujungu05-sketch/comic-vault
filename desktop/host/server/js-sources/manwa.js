@@ -211,18 +211,49 @@ class ManWa extends ComicSource {
             const base = await this.resolveBase();
             const out = [];
             const seen = new Set();
-            for (const path of ["/ucenter", "/bookshelf", "/shelf", "/user/bookshelf", "/mybooks", "/bookcase"]) {
+            // 漫蛙站内「最爱/书架」真实路径是 /bookshelf（分类页 <a href="/bookshelf" title="最爱"> 可见），
+            // /ucenter 为登录后的用户中心（可能内嵌书架）。其余为历史/备用路径。
+            const paths = ["/bookshelf", "/ucenter", "/favorite", "/mybooks", "/shelf", "/bookcase"];
+            // 判断是否被重定向到登录页：看 <title> 与登录表单特征，不再用 slice(0,400)
+            // 误伤（登录后的页面导航/JS 里也可能出现"登录"字样）。
+            const isLoginPage = (html) => {
+                const title = (html.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || "";
+                return /登录|login/i.test(title) || /id=["']login-form|name=["']captcha|action=["'][^"']*\/login/i.test(html.slice(0, 8000));
+            };
+            // 兜底解析：匹配 /book/{id}（允许 .html / ? 后缀），比 parseCards 更宽松
+            const collect = (html) => {
+                const found = [];
+                // 优先用通用 parseCards（能拿 title/cover）
+                try {
+                    for (const c of this.parseCards(html, base)) {
+                        if (c && c.id) found.push({ id: String(c.id), title: String(c.title || ""), cover: String(c.cover || "") });
+                    }
+                } catch { /* ignore */ }
+                // 兜底：直接正则扫 <a href="/book/123...">，从 title 属性或 img alt 取名
+                const re = /<a[^>]+href=["']\/?book\/(\d+)[^"']*["'][^>]*>([\s\S]{0,400}?)<\/a>/gi;
+                let m;
+                while ((m = re.exec(html)) !== null) {
+                    const id = m[1];
+                    const chunk = m[2] || "";
+                    const titleAttr = (chunk.match(/title=["']([^"']+)["']/i) || [])[1]
+                        || (chunk.match(/alt=["']([^"']+)["']/i) || [])[1]
+                        || String(chunk.replace(/<[^>]+>/g, "")).trim();
+                    const coverM = chunk.match(/(?:data-original|data-src|src)=["']([^"']+)["']/i);
+                    found.push({ id, title: String(titleAttr || "").replace(/\s*\(完整版\)\s*/g, "").trim(), cover: coverM ? this.abs(coverM[1], base) : "" });
+                }
+                return found;
+            };
+            for (const path of paths) {
                 try {
                     const html = await this.get(base + path);
-                    if (!html || /登录|login/i.test(html.slice(0, 400))) continue;
-                    const cards = this.parseCards(html, base);
-                    for (const c of cards) {
+                    if (!html || isLoginPage(html)) continue; // 未登录/被跳登录页，换下一个
+                    for (const c of collect(html)) {
                         const k = c.id || c.title;
-                        if (!k || seen.has(k)) continue;
+                        if (!k || !c.title || seen.has(k)) continue;
                         seen.add(k);
-                        out.push({ id: k, title: c.title, cover: c.cover || "", url: c.url || `${base}/book/${k}`, category: "comic", updatedAt: Date.now() });
+                        out.push({ id: k, title: c.title, cover: c.cover, url: `${base}/book/${k}`, category: "comic", updatedAt: Date.now() });
                     }
-                    if (out.length) break;
+                    if (out.length) break; // 拿到书就停，避免用分类页污染
                 } catch { /* 换个路径再试 */ }
             }
             return out;
