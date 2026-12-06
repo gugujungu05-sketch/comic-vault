@@ -3158,7 +3158,8 @@ html, body, #root { overscroll-behavior-x: none; }
 .char-aura span:nth-child(2) { inset: 30px; animation-duration: 10s; animation-direction: reverse; border-style: dashed; }
 .char-aura span:nth-child(3) { inset: 60px; animation-duration: 7s; background: radial-gradient(circle, color-mix(in srgb, var(--ch-glow) 16%, transparent), transparent 70%); border: none; }
 @keyframes auraSpin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
-.char-detail > *:not(.char-aura):not(.char-scene) { position: relative; z-index: 1; }
+/* v13：放大/关闭按钮必须保持 absolute 定点，不能被这条通用规则拉进文档流（否则被 backdrop 挡住点不到） */
+.char-detail > *:not(.char-aura):not(.char-scene):not(.modal-zoom-btn):not(.media-detail-close) { position: relative; z-index: 1; }
 /* 主题场景层只做背景氛围，必须在内容之下，绝不能盖住角色名/介绍正文。
    （曾设 z-index:3 导致舞台聚光灯/档案印章压在文字上，手机端完全看不清） */
 .char-detail > .char-scene { z-index: 0; }
