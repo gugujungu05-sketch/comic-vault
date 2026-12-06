@@ -399,3 +399,13 @@
 - 多源诚实评估：实测中文维基/萌娘/巴哈姆特/Bangumi/Namuwiki 超时(000)，ANN/Comic Vine 403，仅 B站/MAL/VNDB 可达——用户列的20+源大部分物理连不上，无法真正接入（硬接=瞎造）。现有已接 AniList/Bangumi/MangaDex/豆瓣/B站 + 完整正版站名映射，本轮在可达范围内做简中正版判定增强，已如实告知用户限制。
 - 线上验证：后端 v2.7.0.98.0 textModel=glm-4-plus、简中判定生效、裴世珍纠错生效(followUp空不再显示)；Pages SW v118 + 新hash(index-CICtDpkT.js/index-CumrYQzG.css) + grid对齐CSS生效 + release.json版本正确；Playwright 真机验证放大按钮/两列对齐/无后续登场。
 - 版本：web 2.7.0.98.0 / desktop 3.4.0.89.0 / android 3.4.0.90.0(code104)，SW v117→v118；APK/AppImage 均重打包（AppImage 首次卡住 kill 后重试27s成功）。
+
+## 角色关系图（v99 / SW v119 / 2026-12-06）
+- 用户需求：「检索角色有角色关系图的加角色关系图」。
+- 数据来源严格不瞎造：全部取自中文包角色 desc/roleDetail 里**真实写明**的关系（师徒/室友/同期/搭档/亲属/宿敌/恋人等），共 24 部作品 161 条关系。脚本 `scripts/gen-char-relations.py`（可重跑幂等）写入中文包 `entries[].charRelations = [{a,b,label,type}]`，type 七类：family/romance/friend/mentor/colleague/rival/other 决定连线配色。
+- 中文包四副本同源 md5 一致（server/data/desktop/host/desktop/release asar.unpacked）。
+- 服务端映射（universal-search.js 两处：applyZhPack + 详情 base）：pack.charRelations → item.charRelations/base.charRelations；同步 desktop/host + release linux/win 的 asar.unpacked 副本。src/types.ts 给 UniversalMedia 加 charRelations 类型。
+- 三端渲染：web `SearchPage.tsx` 加 `CharRelationGraph` SVG 组件（当前角色居中、关联角色环形分布、连线带关系标签、节点可点击切换到对应角色，含七类图例）；desktop/app.js + mobile/build/assets/app/app.js 用 `charRelationSvg()` 原生 JS 生成同样 SVG，`data-action=uni-char + data-idx` 复用既有角色切换；三端 CSS 加 `.char-rel-section/.char-rel-svg/.char-rel-node/.char-rel-legend` 等样式（放大态自适应）。
+- Playwright 真机验证：怪谈上班金率音弹窗出现 7 个关联节点（白思勋/高英恩/朴敏成/银河代理/白赦贤/崔耀元/布朗），点击「白思勋」节点成功切换到其角色弹窗并刷新关系图；线上详情 API 返回 12 条关系。
+- 线上验证：后端 `/api/unisearch/detail?id=anilist:212562` 返回 charRelations 12 条；Pages SW v119 + 新 hash(index-DXcgKLWD.js/index-DEb1O9oH.css) + JS 含「角色关系图」代码。
+- 版本：web 2.7.0.99.0 / desktop 3.4.0.90.0 / android 3.4.0.91.0(code105)，SW v118→v119；APK/AppImage 均重打包并验证含关系图代码。
