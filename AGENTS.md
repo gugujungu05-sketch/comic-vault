@@ -338,3 +338,13 @@
 - 数据同步：三端角色介绍正文全部来自 `unisearch-zh-pack.json`（桌面/移动 app.js 只做场景样式判断，无介绍正文），改 1 份同步到 server/ + data/ + desktop/host/server/ + desktop/release/.../asar.unpacked/ 四处，md5 一致。
 - 验证：后端 detail 接口（anilist:154361）返回新介绍；浏览器实测主角弹窗正文完整、可滚动（1009px 内容 / 494px 视窗）、浅色主题文字清晰、动物标签与身份定位字段正常。
 - 版本：web 2.7.0.91.0 / desktop 3.4.0.82.0 / android 3.4.0.83.0，SW v110→v111 触发旧缓存刷新。
+
+## 观看地址跳错修复：MangaDex 免费源精确匹配（v92 / SW v112 / 2026-12-06）
+- 用户反馈「作品有的观看地址跳转的都不对」。排查定位到检索详情的「MangaDex（社区免费在线）」源：`findFreeSource()` 用标题模糊搜索后无条件取 `data[0]`，导致「进击的巨人」命中同人作《進撃のえろ子さん》(中文 alt=进击的小色女) 而非正作——点到免费在线源就跳错作品。
+- 根治（server/universal-search.js + desktop/host/server 同名文件，两处同源）：
+  1) 新增 `normMdTitle()`：NFKC 归一化 + 小写 + 去空白标点全半角差异。
+  2) 新增 `mdAllTitles()`：收集条目 main.title + 全部 altTitles 各语种（中/英/日/韩/罗马音）。
+  3) `findFreeSource()` 从「取 data[0]」改为「遍历 limit=8 的候选，任一语言标题归一化后与任一查询标题精确相等才接受」，宁缺毋滥不补源，也绝不跳到同人/无关作。调用处本来就传 `[中文名, english, romaji, native]`，英文/罗马音可精确命中。
+- 实测：进击的巨人→Shingeki no Kyojin(正作)、间谍过家家→SPY×FAMILY、电锯人→Chainsaw Man、海贼王→One Piece、AIが止まらない→A.I. Love You，全部指向正作；本地+线上 detail 接口均返回正确直达链接。
+- 关键坑：publish.js 探测到服务已在跑就复用旧进程（旧代码）。必须 kill 掉旧 node server/index.js 进程让守护机制重拉，线上才加载新代码。验证线上 /api/software 版本号变化确认。
+- 版本：web 2.7.0.92.0 / desktop 3.4.0.83.0 / android 3.4.0.84.0(code98)，SW v111→v112；AppImage/APK 已重打包并验证；线上 Pages 首次 Deployment failed，完整 rerun workflow 成功。
