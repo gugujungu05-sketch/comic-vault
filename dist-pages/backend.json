@@ -1,9 +1,8 @@
 {
-  "comment": "ComicVault 固定后端地址（app.workbuddy.host），不再依赖每次重启都换地址的临时隧道。credential 为网关访问凭据。",
+  "comment": "当前可用的漫画库服务器地址（本机服务探测失败时使用）。由发版流程自动更新。",
   "candidates": [
-    "https://a3375579f1d0038dc.app.workbuddy.host"
+    "https://asking-mind-jewish-deferred.trycloudflare.com"
   ],
-  "credential": "HDZTNNHTBW",
   "local": "http://127.0.0.1:8787",
-  "updatedAt": 1794663806080
+  "updatedAt": 1796523526000
 }
