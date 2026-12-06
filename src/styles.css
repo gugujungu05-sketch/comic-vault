@@ -3913,6 +3913,25 @@ html, body, #root { overscroll-behavior-x: none; }
   --char-dim: #cdd4e4;
   --char-accent: #ffe0ee;
 }
+
+/* 配套深色底：上面这批 motif 强制了亮字，必须同时给深色背景，
+   否则浅色主题下 var(--surface)=白 → 白底白字（用户截图反馈看不清）。
+   用 --scene-a（各作品意象深色）兜底深蓝灰，保证任何主题下高对比。 */
+:is(.motif-idol-stage, .motif-magical-girl, .motif-chainsaw-dark, .motif-curse-energy,
+   .motif-blue-prison, .motif-volleyball-court, .motif-spy-family, .motif-cosplay-craft,
+   .motif-apothecary, .motif-student-council, .motif-dungeon-cooking, .motif-titan-wall,
+   .motif-elf-magic, .motif-film-sci, .motif-film-fantasy, .motif-film-poetry, .motif-film-wuxia,
+   .motif-game-myth, .motif-game-openworld, .motif-game-moba, .motif-game-space,
+   .motif-music-pop, .motif-music-rock, .motif-music-ballad, .motif-music-festival,
+   .motif-classic-dream, .motif-classic-pilgrim, .motif-classic-war, .motif-classic-outlaw,
+   .motif-classic-ghost, .motif-classic-satire).char-reveal {
+  background:
+    radial-gradient(115% 85% at 78% 12%, color-mix(in srgb, var(--scene-b, #2f6d75) 42%, transparent), transparent 62%),
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--ch-glow) 14%, transparent), transparent 55%),
+    linear-gradient(150deg, var(--scene-a, #101c24) 0%, #0b1119 100%);
+  border-color: color-mix(in srgb, var(--scene-b, #2f6d75) 55%, transparent);
+  color: #f2f4fb;
+}
 /* 深色弹窗里字段值/生日行/后续登场统一亮色（覆盖之前漏掉的继承） */
 :is(.motif-idol-stage, .motif-magical-girl, .motif-chainsaw-dark, .motif-curse-energy,
    .motif-blue-prison, .motif-volleyball-court, .motif-spy-family, .motif-cosplay-craft,
@@ -4073,4 +4092,18 @@ html, body, #root { overscroll-behavior-x: none; }
   .motif-ghost-office .char-info-k { font-size: 10.5px; white-space: normal; word-break: break-all; line-height: 1.25; padding: 2px 1px !important; }
   .motif-ghost-office .char-desc-lines p { font-size: 13.5px; padding: 7px 9px 7px 26px; }
   .motif-ghost-office .char-desc-lines p:first-child { padding: 10px 10px 10px 28px; }
+}
+
+/* thematic 深色弹窗内的人设标签：避免浅粉字压近白底看不清（用户浅色主题实测） */
+:is(.motif-idol-stage, .motif-magical-girl, .motif-chainsaw-dark, .motif-curse-energy,
+   .motif-blue-prison, .motif-volleyball-court, .motif-spy-family, .motif-cosplay-craft,
+   .motif-apothecary, .motif-student-council, .motif-dungeon-cooking, .motif-titan-wall,
+   .motif-elf-magic, .motif-film-sci, .motif-film-fantasy, .motif-film-poetry, .motif-film-wuxia,
+   .motif-game-myth, .motif-game-openworld, .motif-game-moba, .motif-game-space,
+   .motif-music-pop, .motif-music-rock, .motif-music-ballad, .motif-music-festival,
+   .motif-classic-dream, .motif-classic-pilgrim, .motif-classic-war, .motif-classic-outlaw,
+   .motif-classic-ghost, .motif-classic-satire).char-reveal .char-trait {
+  color: #f4f7ff;
+  background: color-mix(in srgb, var(--scene-b, #2f6d75) 26%, rgba(8, 14, 22, .72));
+  border-color: color-mix(in srgb, var(--scene-ink, #d9f6ff) 34%, transparent);
 }

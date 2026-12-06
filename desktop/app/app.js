@@ -158,7 +158,7 @@
     if (motif === 'magical-girl') return `<div class="char-scene scene-magic ${v.cls}" aria-hidden="true"><span class="magic-circle"></span><span class="magic-ribbon"></span><span class="magic-star star-a">✦</span><span class="magic-star star-b">✧</span><span class="magic-star star-c">✦</span></div>`;
     const c = THEME_SCENES[motif];
     if (!c) return '';
-    return `<div class="char-scene scene-thematic ${v.cls}" data-scene="${esc(motif)}" aria-hidden="true"><span class="scene-halo"></span><span class="scene-glyph">${esc(c.glyph)}</span><span class="scene-label">${esc(c.label)}</span><span class="scene-prop prop-a">${esc(c.props[0])}</span><span class="scene-prop prop-b">${esc(c.props[1])}</span><span class="scene-prop prop-c">${esc(c.props[2])}</span><span class="scene-sweep"></span></div>`;
+    return `<div class="char-scene scene-thematic ${v.cls}" data-scene="${esc(motif)}" aria-hidden="true"><span class="scene-halo"></span><span class="scene-glyph">${esc(c.glyph)}</span><span class="scene-sweep"></span></div>`;
   }
   function readBlocks() {
     try { const raw = localStorage.getItem(BLOCK_KEY); const o = raw ? JSON.parse(raw) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }

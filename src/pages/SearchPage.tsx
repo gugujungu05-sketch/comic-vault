@@ -1195,10 +1195,6 @@ function renderCharScene(motif: string | undefined, char: NonNullable<UniversalM
     <div className={`char-scene scene-thematic ${variant.cls}`} data-scene={motif} aria-hidden="true">
       <span className="scene-halo" />
       <span className="scene-glyph">{conf.glyph}</span>
-      <span className="scene-label">{conf.label}</span>
-      <span className="scene-prop prop-a">{conf.props[0]}</span>
-      <span className="scene-prop prop-b">{conf.props[1]}</span>
-      <span className="scene-prop prop-c">{conf.props[2]}</span>
       <span className="scene-sweep" />
     </div>
   );
