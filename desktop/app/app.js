@@ -97,6 +97,59 @@
     if (/配角|support/i.test(role)) return '配角';
     return role;
   }
+  /* 角色关系类型 → 语义配色/中文名（与网页端一致） */
+  const REL_TYPE_META = {
+    family:{color:'#f08a6c',label:'亲属'}, romance:{color:'#e5639b',label:'恋人'},
+    friend:{color:'#5ec9a8',label:'好友'}, mentor:{color:'#8b9ff5',label:'师徒'},
+    colleague:{color:'#5aa9e6',label:'同伴'}, rival:{color:'#e05656',label:'对手'},
+    other:{color:'#a99bb8',label:'其他'},
+  };
+  function relShortName(name, chars) {
+    const c = (chars || []).find((x) => x.name === name);
+    const s = (c && c.short) || name || '';
+    return s.length > 5 ? s.slice(0, 5) : s;
+  }
+  /* 角色关系图 SVG：以当前角色为中心，环形分布所有有真实关系的角色；节点可点击切换 */
+  function charRelationSvg(current, relations, chars) {
+    const seen = new Map();
+    (relations || []).forEach((r) => {
+      const other = r.a === current ? r.b : (r.b === current ? r.a : '');
+      if (!other || other === current) return;
+      if (!seen.has(other)) seen.set(other, { labels:[], types:[] });
+      const s = seen.get(other);
+      if (r.label && s.labels.indexOf(r.label) < 0) s.labels.push(r.label);
+      if (r.type && s.types.indexOf(r.type) < 0) s.types.push(r.type);
+    });
+    const nodes = Array.from(seen.entries()).slice(0, 10).map(([name, s]) => ({ name, label:s.labels.join(' · '), type:s.types[0] || 'other' }));
+    if (!nodes.length) return '';
+    const cx = 300, cy = 190, rx = 210, ry = 128, n = nodes.length;
+    const placed = nodes.map((node, i) => {
+      const angle = (-90 + (360 / n) * i) * Math.PI / 180;
+      return Object.assign({}, node, { x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) });
+    });
+    const centerName = esc(relShortName(current, chars));
+    let out = '<svg class="char-rel-svg" viewBox="0 0 600 380" role="img">';
+    placed.forEach((node) => {
+      const meta = REL_TYPE_META[node.type] || REL_TYPE_META.other;
+      const mx = (cx + node.x) / 2, my = (cy + node.y) / 2;
+      const labelShort = node.label.length > 9 ? node.label.slice(0, 9) + '…' : node.label;
+      const idx = (chars || []).findIndex((c) => c.name === node.name);
+      const clickable = idx >= 0;
+      out += `<line x1="${cx}" y1="${cy}" x2="${node.x}" y2="${node.y}" stroke="${meta.color}" stroke-width="2" stroke-opacity="0.75"/>`;
+      out += `<g class="char-rel-node${clickable ? ' is-clickable' : ''}"${clickable ? ` data-action="uni-char" data-idx="${idx}"` : ''}>`;
+      out += `<title>${esc(node.name)} · ${meta.label}：${esc(node.label)}</title>`;
+      out += `<circle cx="${node.x}" cy="${node.y}" r="30" fill="var(--ch-deep,#1b1f2e)" stroke="${meta.color}" stroke-width="2.5"/>`;
+      out += `<circle cx="${node.x}" cy="${node.y}" r="30" fill="${meta.color}" fill-opacity="0.12"/>`;
+      out += `<text x="${node.x}" y="${node.y + 4}" text-anchor="middle" class="char-rel-node-t">${esc(relShortName(node.name, chars))}</text></g>`;
+      out += `<g class="char-rel-label"><rect x="${mx - labelShort.length * 6 - 6}" y="${my - 11}" width="${labelShort.length * 12 + 12}" height="19" rx="9" fill="var(--ch-soft,#232838)" stroke="${meta.color}" stroke-opacity="0.5"/>`;
+      out += `<text x="${mx}" y="${my + 3}" text-anchor="middle" class="char-rel-label-t" fill="${meta.color}">${esc(labelShort)}</text></g>`;
+    });
+    out += `<g class="char-rel-center"><circle cx="${cx}" cy="${cy}" r="38" fill="var(--ch-primary,#e5639b)" fill-opacity="0.2" stroke="var(--ch-primary,#e5639b)" stroke-width="3"/>`;
+    out += `<circle cx="${cx}" cy="${cy}" r="31" fill="var(--ch-deep,#1b1f2e)"/>`;
+    out += `<text x="${cx}" y="${cy + 5}" text-anchor="middle" class="char-rel-center-t">${centerName}</text></g>`;
+    out += '</svg>';
+    return out;
+  }
   const THEME_SCENES = {
     'elf-magic': { glyph:'✧', label:'精灵魔法 · 千年时光', props:['符文','苔痕','星尘'] },
     'curse-energy': { glyph:'呪', label:'咒力结算 · 领域展开', props:['咒印','屏障','业火'] },
@@ -3422,6 +3475,9 @@ function relCatZh(r) {
         const motifCls = motifClass(d0.motif);
         const variantCls = charSceneVariant(d0.motif, ch).cls;
         const isRecord = motifCls === 'motif-ghost-office';
+        const relations = (d0.charRelations || []).filter((r) => r.a === ch.name || r.b === ch.name);
+        const relSvg = relations.length ? charRelationSvg(ch.name, d0.charRelations, d0.characters) : '';
+        const relLegend = relations.length ? `<div class="char-rel-legend">${Object.keys(REL_TYPE_META).map((k) => `<span class="char-rel-leg"><i style="background:${REL_TYPE_META[k].color}"></i>${REL_TYPE_META[k].label}</span>`).join('')}</div>` : '';
         openModal(`<div class="char-detail-modal char-reveal ${motifCls} ${variantCls} fx-${d0.fx || 'default'}" style="--ch-hue:${th.hue};--ch-primary:${th.primary};--ch-deep:${th.deep};--ch-glow:${th.glow};--ch-soft:${th.soft}">
           <div class="char-aura" aria-hidden="true"><span></span><span></span><span></span></div>
           <div class="char-fx-field" aria-hidden="true">${Array.from({length:14},(_,i)=>`<i style="--p:${i}"></i>`).join('')}</div>
@@ -3455,6 +3511,7 @@ function relCatZh(r) {
           </div>
           <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${isRecord ? recordMarksHtml(p) : esc(p)}</p>`).join('')}</div>
           </div>
+          ${relations.length ? `<div class="char-rel-section"><h3><span class="char-body-dot"></span>角色关系图 <span class="char-rel-count">${relations.length} 条真实关系 · 点击查看角色</span></h3>${relSvg}${relLegend}</div>` : ''}
         </div>`, true);
       }
       else if (a === 'itb-open') {

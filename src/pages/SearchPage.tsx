@@ -1046,6 +1046,11 @@ export function SearchPage() {
         const motif = motifClass(detail?.motif);
         const variant = charSceneVariant(detail?.motif, charDetail).cls;
         const isRecord = motif === 'motif-ghost-office';
+        const relations = (detail?.charRelations || []).filter((r) => r.a === charDetail.name || r.b === charDetail.name);
+        const switchChar = (name: string) => {
+          const target = (detail?.characters || []).find((c) => c.name === name);
+          if (target) setCharDetail(target);
+        };
         return (
         <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
           <div className={`modal char-detail char-reveal ${motif} ${variant} fx-${detail?.fx || 'default'} ${charZoomed ? 'is-zoomed' : ''}`} onClick={(e) => e.stopPropagation()}
@@ -1114,6 +1119,15 @@ export function SearchPage() {
               </div>
               {charDetail.followUp && <div className="char-followup"><span className="char-followup-mark">↳</span><span className="char-info-k">后续登场</span>{charDetail.followUp}</div>}
             </div>
+            {relations.length > 0 && (
+              <div className="char-rel-section">
+                <h3><span className="char-body-dot" />角色关系图 <span className="char-rel-count">{relations.length} 条真实关系 · 点击查看角色</span></h3>
+                <CharRelationGraph current={charDetail.name} relations={detail?.charRelations || []} characters={detail?.characters || []} onSelect={switchChar} />
+                <div className="char-rel-legend">
+                  {Object.entries(REL_TYPE_META).map(([k, meta]) => <span key={k} className="char-rel-leg"><i style={{ background: meta.color }} />{meta.label}</span>)}
+                </div>
+              </div>
+            )}
           </div>
         </div>
         );
@@ -1128,6 +1142,88 @@ export function SearchPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** 角色关系线语义配色：不同关系类型一眼可辨 */
+const REL_TYPE_META: Record<string, { color: string; label: string }> = {
+  family: { color: '#f08a6c', label: '亲属' },
+  romance: { color: '#e5639b', label: '恋人' },
+  friend: { color: '#5ec9a8', label: '好友' },
+  mentor: { color: '#8b9ff5', label: '师徒' },
+  colleague: { color: '#5aa9e6', label: '同伴' },
+  rival: { color: '#e05656', label: '对手' },
+  other: { color: '#a99bb8', label: '其他' },
+};
+
+/** 关系图节点短名：优先用角色简称，过长则截断，避免环形排布时文字重叠 */
+function relShortName(name: string, characters?: NonNullable<UniversalMedia['characters']>): string {
+  const c = characters?.find((x) => x.name === name);
+  const s = c?.short || name;
+  return s.length > 5 ? s.slice(0, 5) : s;
+}
+
+/**
+ * 角色关系图（SVG）：以当前角色为中心，环形分布所有与之有真实关系的角色。
+ * 关系数据来自角色描述中写明的内容，非编造；点击关联节点可跳转到该角色详情。
+ */
+function CharRelationGraph({ current, relations, characters, onSelect }: {
+  current: string;
+  relations: NonNullable<UniversalMedia['charRelations']>;
+  characters?: NonNullable<UniversalMedia['characters']>;
+  onSelect: (name: string) => void;
+}) {
+  // 汇总与当前角色相关的关系，按对方名字去重（同一对方多条关系时合并标签）
+  const seen = new Map<string, { labels: string[]; types: string[] }>();
+  for (const r of relations) {
+    const other = r.a === current ? r.b : (r.b === current ? r.a : '');
+    if (!other || other === current) continue;
+    if (!seen.has(other)) seen.set(other, { labels: [], types: [] });
+    const s = seen.get(other)!;
+    if (r.label && !s.labels.includes(r.label)) s.labels.push(r.label);
+    if (r.type && !s.types.includes(r.type)) s.types.push(r.type);
+  }
+  const nodes = [...seen.entries()].slice(0, 10).map(([name, s]) => ({
+    name, label: s.labels.join(' · '), type: s.types[0] || 'other',
+  }));
+  if (!nodes.length) return null;
+
+  const cx = 300, cy = 190, rx = 210, ry = 128;
+  const n = nodes.length;
+  const placed = nodes.map((node, i) => {
+    const angle = (-90 + (360 / n) * i) * Math.PI / 180;
+    return { ...node, x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) };
+  });
+
+  return (
+    <svg className="char-rel-svg" viewBox="0 0 600 380" role="img" aria-label={`${current} 的角色关系图`}>
+      {placed.map((node) => {
+        const meta = REL_TYPE_META[node.type] || REL_TYPE_META.other;
+        const mx = (cx + node.x) / 2, my = (cy + node.y) / 2;
+        const labelShort = node.label.length > 9 ? node.label.slice(0, 9) + '…' : node.label;
+        const clickable = !!characters?.some((c) => c.name === node.name);
+        return (
+          <g key={node.name}>
+            <line x1={cx} y1={cy} x2={node.x} y2={node.y} stroke={meta.color} strokeWidth={2} strokeOpacity={0.75} />
+            <g className={clickable ? 'char-rel-node is-clickable' : 'char-rel-node'} onClick={() => clickable && onSelect(node.name)}>
+              <title>{node.name} · {meta.label}：{node.label}</title>
+              <circle cx={node.x} cy={node.y} r={30} fill="var(--ch-deep, #1b1f2e)" stroke={meta.color} strokeWidth={2.5} />
+              <circle cx={node.x} cy={node.y} r={30} fill={meta.color} fillOpacity={0.12} />
+              <text x={node.x} y={node.y + 4} textAnchor="middle" className="char-rel-node-t">{relShortName(node.name, characters)}</text>
+            </g>
+            <g className="char-rel-label">
+              <rect x={mx - labelShort.length * 6 - 6} y={my - 11} width={labelShort.length * 12 + 12} height={19} rx={9} fill="var(--ch-soft, #232838)" stroke={meta.color} strokeOpacity={0.5} />
+              <text x={mx} y={my + 3} textAnchor="middle" className="char-rel-label-t" fill={meta.color}>{labelShort}</text>
+            </g>
+          </g>
+        );
+      })}
+      <g className="char-rel-center">
+        <circle cx={cx} cy={cy} r={38} fill="var(--ch-primary, #e5639b)" fillOpacity={0.2} stroke="var(--ch-primary, #e5639b)" strokeWidth={3} />
+        <circle cx={cx} cy={cy} r={31} fill="var(--ch-deep, #1b1f2e)" />
+        <text x={cx} y={cy + 5} textAnchor="middle" className="char-rel-center-t">{relShortName(current, characters)}</text>
+      </g>
+    </svg>
   );
 }
 

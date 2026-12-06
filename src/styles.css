@@ -4146,3 +4146,19 @@ html, body, #root { overscroll-behavior-x: none; }
   font-size: 9px; font-style: normal; line-height: 1.5; white-space: nowrap;
   color: var(--accent, #5b8def); background: color-mix(in srgb, var(--accent, #5b8def) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent, #5b8def) 30%, transparent); }
+
+/* ===== 角色关系图：以当前角色为中心的关系网（SVG） ===== */
+.char-rel-section { margin-top: 18px; border-top: 1px solid color-mix(in srgb, var(--ch-primary) 28%, var(--border, rgba(127,127,127,.18))); padding-top: 14px; position: relative; z-index: 1; }
+.char-rel-section h3 { font-size: 14px; margin: 0 0 10px; color: var(--char-accent, var(--ch-deep)); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.char-rel-count { font-size: 11px; font-weight: 400; color: var(--muted, #889); letter-spacing: 0; }
+.char-rel-svg { display: block; width: 100%; height: auto; max-height: 340px; border-radius: 12px;
+  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--ch-glow) 12%, transparent), transparent 70%); }
+.char-rel-node-t { fill: var(--char-fg, #f4f7ff); font-size: 13px; font-weight: 600; }
+.char-rel-center-t { fill: var(--char-fg, #fff); font-size: 14px; font-weight: 700; }
+.char-rel-label-t { font-size: 10.5px; font-weight: 600; }
+.char-rel-node.is-clickable { cursor: pointer; }
+.char-rel-node.is-clickable circle { transition: stroke-width .18s ease, fill-opacity .18s ease; }
+.char-rel-node.is-clickable:hover circle { stroke-width: 4; fill-opacity: 0.28; }
+.char-rel-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; }
+.char-rel-leg { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted, #889); }
+.char-rel-leg i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }

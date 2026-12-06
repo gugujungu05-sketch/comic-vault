@@ -2018,6 +2018,12 @@ function applyZhPack(item, pack) {
     }));
     item.relations = [...(item.relations || []), ...rels];
   }
+  // 角色关系图：取自角色描述中真实写明的关系（师徒/室友/搭档/亲属等），不编造。
+  if (pack.charRelations?.length) {
+    item.charRelations = pack.charRelations.map((r) => ({
+      a: r.a || '', b: r.b || '', label: r.label || '', type: r.type || 'other',
+    }));
+  }
   // 观看平台：数据包的中文正版 + 免费网址，置顶到 links
   if (pack.platforms?.length) {
     const plinks = pack.platforms.map((p) => ({
@@ -3035,6 +3041,10 @@ export function registerUniversalSearch(app) {
         base.relations = (pack.relations || []).map((r) => ({
           id: `zhpack:${normKey(r.title)}`, title: r.displayTitle || r.title, titleOriginal: '',
           relation: r.relation || '', kind: r.kind || '', note: r.note || '', cover: r.cover || '', sourceUrl: r.url || '', fromZhPack: true,
+        }));
+        // 角色关系图：作品详情同样带上，供角色弹窗渲染关系网
+        base.charRelations = (pack.charRelations || []).map((r) => ({
+          a: r.a || '', b: r.b || '', label: r.label || '', type: r.type || 'other',
         }));
         base.links = (pack.platforms || []).map((p) => ({
           site: p.site, rawSite: p.site, url: p.url, note: p.note || '',

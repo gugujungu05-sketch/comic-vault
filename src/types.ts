@@ -324,6 +324,8 @@ export interface UniversalMedia {
   streamingEpisodes?: { site: string; title: string; titleOriginal?: string; url: string; thumbnail: string }[];
   relations?: { relation: string; id: string; title: string; titleOriginal?: string; cover: string; format?: string; kind: string; sourceUrl: string; note?: string; fromZhPack?: boolean }[];
   characters?: { name: string; nameOriginal?: string; nativeName?: string; alias?: string; short?: string; aliasStd?: string; birthday?: string; bloodType?: string; age?: string; animal?: string; group?: string; roleDetail?: string; followUp?: string; role?: string; cv?: string; description?: string; traits?: string[]; image: string; sourceUrl: string; voiceActors?: { name: string; nameOriginal?: string; image: string }[] }[];
+  /** 角色关系图：取自角色描述中真实写明的关系，供角色弹窗渲染关系网 */
+  charRelations?: { a: string; b: string; label: string; type: 'family' | 'romance' | 'friend' | 'mentor' | 'colleague' | 'rival' | 'other' | string }[];
   staff?: { name: string; nameOriginal?: string; image: string; sourceUrl: string }[];
   /** 内置中文数据包命中：内容来自本地离线中文资料，不现翻译、角色介绍站内可看 */
   zhPack?: boolean;
