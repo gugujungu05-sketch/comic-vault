@@ -38,7 +38,7 @@ DEEP = {
                    followUp="『深渊／Braun』篇章的核心角色，与主角有关键互动，读者人气极高。"),
     },
     "不出道就完蛋了": {
-        "柳建佑": dict(short="建佑", aliasStd="柳建佑（化名朴炆旲）", birthday="", bloodType="",
+        "柳建佑": dict(short="建佑", aliasStd="柳建佑（魂穿后顶替朴炆旲的身份）", birthday="", bloodType="",
                     animal="", group="偶像股份公司 → TeSTAR", roleDetail="29岁公务员考生穿越者，占朴炆旲之身",
                     followUp="凭状态栏一路冲击出道，逐步揭开『成为朴炆旲』的谜团；第二、三季持续担任核心。"),
         "朴炆旲": dict(short="炆旲", aliasStd="朴炆旲", animal="", group="TeSTAR（出道后）", roleDetail="柳建佑所占身体的原主人，选秀练习生", followUp=""),
