@@ -997,6 +997,22 @@ const LANG_ZH = {
   French: '法语', German: '德语', Indonesian: '印尼语', Vietnamese: '越南语',
 };
 function langZh(s) { return LANG_ZH[s] || s || ''; }
+
+/* v98 简中正版判定（用户要求三：✅有简中正版 / ❌无简中正版但有其他正版 / ⚠️未查到任何正版）。
+   只依据已聚合的 links（站点名/语言标注）派生，不新增网络请求、不臆造。
+   简中正版基准站：哔哩哔哩、哔哩漫画、快看、腾讯动漫、起点、QQ阅读、晋江，及明确标注简中的站点。 */
+const SIMPLIFIED_SITES = /哔哩哔哩|哔哩漫画|快看|腾讯动漫|起点|QQ阅读|晋江|阅文|bilibili comics|webtoon（中文|中文·正版|简体中文|zh-hans/i;
+function simplifiedStatusOf(item) {
+  const links = (item && item.links) || [];
+  const readable = links.filter((l) => /watch|read|zh/i.test(String(l.type || '')) && l.url);
+  const simplified = readable.filter((l) =>
+    SIMPLIFIED_SITES.test(String(l.site || '')) || /简体|zh-hans/i.test(String(l.language || '')),
+  );
+  const anyOfficial = readable.filter((l) => !/社区免费|MangaDex/i.test(String(l.site || '')));
+  if (simplified.length) return { key: 'yes', label: '有简体正版', sites: [...new Set(simplified.map((l) => l.site))].slice(0, 6) };
+  if (anyOfficial.length) return { key: 'other', label: '无简体正版，有其他正版', sites: [...new Set(anyOfficial.map((l) => l.site))].slice(0, 6) };
+  return { key: 'unknown', label: '暂未查到正版链路', sites: [] };
+}
 /** 中文包平台语言如实标注：国内站=中文，海外站按地区标注，绝不给外网硬标“中文”。 */
 function packLanguage(site) {
   const s = String(site || '');
@@ -2921,6 +2937,14 @@ export function registerUniversalSearch(app) {
 
   // 详情：?id=anilist:12345
   router.get('/detail', async (req, res) => {
+    // v98 统一注入简中正版判定：包装 res.json，覆盖所有详情分支（zhpack/AniList/豆瓣/B站…）
+    const _json = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body === 'object' && !Array.isArray(body) && body.links && !body.simplifiedStatus) {
+        try { body.simplifiedStatus = simplifiedStatusOf(body); } catch { /* 忽略 */ }
+      }
+      return _json(body);
+    };
     try {
       const id = String(req.query.id || '');
 

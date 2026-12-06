@@ -356,6 +356,7 @@
   function openModal(html, wide = false) {
     $('#modal').innerHTML = html;
     $('#modal').classList.toggle('wide', wide);
+    $('#modal').classList.remove('zoomed'); // 每次打开重置放大态
     $('#modalMask').classList.add('show');
     // 弹窗打开时锁定底层页面滚动，避免滚轮/触摸穿透到背后的列表
     document.body.style.overflow = 'hidden';
@@ -1219,6 +1220,7 @@ function relCatZh(r) {
       ${d.rankings?.length ? `<div><b>榜单排名</b><span>${esc(d.rankings.slice(0, 3).map((r) => `第 ${r.rank} 名 · ${r.context}`).join('；'))}</span></div>` : ''}
     </div>` : '';
     openModal(`<div class="uni-detail-modal">
+      <button class="modal-zoom" data-action="modal-zoom" aria-label="放大阅读" title="放大阅读">⤢</button>
       <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
       ${d.banner ? `<div class="uni-banner uni-zoomable" data-action="uni-lightbox" data-src="${esc(d.banner)}" data-title="${esc(main)}" title="点击放大横幅" style="background-image:url('${esc(d.banner)}')"></div>` : ''}
       <div class="uni-detail-body">
@@ -3394,6 +3396,11 @@ function relCatZh(r) {
         openLightbox(el.dataset.src || '', el.dataset.title || '');
       }
       else if (a === 'lightbox-close') { closeLightbox(); }
+      else if (a === 'modal-zoom') {
+        // 放大阅读：角色介绍/作品详情弹窗一键放大到接近全屏，解决「小框框看不全」
+        e.preventDefault(); e.stopPropagation();
+        $('#modal').classList.toggle('zoomed');
+      }
       else if (a === 'uni-related') {
         // 相关作品站内打开：用列表项做 hint 兜底，避免跳英文 AniList
         e.preventDefault();
@@ -3420,6 +3427,7 @@ function relCatZh(r) {
           <div class="char-fx-field" aria-hidden="true">${Array.from({length:14},(_,i)=>`<i style="--p:${i}"></i>`).join('')}</div>
           ${charSceneHtml(d0.motif, ch, d0.characters || [])}
           ${isRecord ? `<div class="rec-masthead"><span class="rec-emblem"><i>录</i></span><div class="rec-masthead-text"><div class="rec-title"><b>档案</b><span>记录</span></div><div class="rec-crumb">${esc(d0.title || '角色资料')} / ${esc(ch.group || '登场人物')} / ${esc(ch.name)}</div></div><span class="rec-searchline">REC · ${esc(ch.short || ch.name)}</span></div>` : ''}
+          <button class="modal-zoom" data-action="modal-zoom" aria-label="放大阅读" title="放大阅读">⤢</button>
           <button class="modal-close" data-action="close-modal" aria-label="关闭">×</button>
           <div class="char-head">
             <div class="char-avatar-wrap">
@@ -3432,13 +3440,17 @@ function relCatZh(r) {
                 ${ch.role ? `<span class="char-role-pill">${esc(charRoleTag(ch.role))}</span>` : ''}
                 ${traits.map((t, ti) => `<span class="char-trait" style="animation-delay:${260 + ti * 110}ms">${esc(t)}</span>`).join('')}
               </div>
-              ${ch.short && ch.short !== ch.name ? `<p class="sm-text"><span class="char-info-k">常用简称</span><b>${esc(ch.short)}</b></p>` : ''}
-              ${ch.aliasStd && ch.aliasStd !== ch.name ? `<p class="sm-text"><span class="char-info-k">圈内通用译名</span>${esc(ch.aliasStd)}</p>` : ''}
-              ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted sm-text"><span class="char-info-k">原名</span>${esc(ch.nameOriginal)}</p>` : ''}
-              ${ch.alias ? `<p class="muted sm-text"><span class="char-info-k">别名</span>${esc(ch.alias)}</p>` : ''}
-              ${(ch.birthday || ch.bloodType || ch.age) ? `<p class="sm-text char-facts-line">${ch.birthday ? `<span><span class="char-info-k">生日</span>${esc(ch.birthday)}</span>` : ''}${ch.bloodType ? `<span><span class="char-info-k">血型</span>${esc(ch.bloodType)}</span>` : ''}${ch.age ? `<span><span class="char-info-k">年龄</span>${esc(ch.age)}</span>` : ''}</p>` : ''}
-              ${ch.roleDetail ? `<p class="sm-text"><span class="char-info-k">身份定位</span>${esc(ch.roleDetail)}</p>` : ''}
-              ${cv ? `<p class="sm-text"><span class="char-info-k">声优 / CV</span><b class="char-cv">${esc(cv)}</b></p>` : ''}
+              <div class="char-info-grid">
+              ${ch.short && ch.short !== ch.name ? `<p class="sm-text"><span class="char-info-k">常用简称</span><span class="char-info-v"><b>${esc(ch.short)}</b></span></p>` : ''}
+              ${ch.aliasStd && ch.aliasStd !== ch.name ? `<p class="sm-text"><span class="char-info-k">圈内通用译名</span><span class="char-info-v">${esc(ch.aliasStd)}</span></p>` : ''}
+              ${ch.nameOriginal && ch.nameOriginal !== ch.name ? `<p class="muted sm-text"><span class="char-info-k">原名</span><span class="char-info-v">${esc(ch.nameOriginal)}</span></p>` : ''}
+              ${ch.alias ? `<p class="muted sm-text"><span class="char-info-k">别名</span><span class="char-info-v">${esc(ch.alias)}</span></p>` : ''}
+              ${ch.birthday ? `<p class="sm-text"><span class="char-info-k">生日</span><span class="char-info-v">${esc(ch.birthday)}</span></p>` : ''}
+              ${ch.bloodType ? `<p class="sm-text"><span class="char-info-k">血型</span><span class="char-info-v">${esc(ch.bloodType)}</span></p>` : ''}
+              ${ch.age ? `<p class="sm-text"><span class="char-info-k">年龄</span><span class="char-info-v">${esc(ch.age)}</span></p>` : ''}
+              ${ch.roleDetail ? `<p class="sm-text"><span class="char-info-k">身份定位</span><span class="char-info-v">${esc(ch.roleDetail)}</span></p>` : ''}
+              ${cv ? `<p class="sm-text"><span class="char-info-k">声优 / CV</span><span class="char-info-v"><b class="char-cv">${esc(cv)}</b></span></p>` : ''}
+              </div>
             </div>
           </div>
           <div class="char-body"><h3><span class="char-body-dot"></span>角色介绍</h3><div class="char-desc-lines">${paras.map((p, i) => `<p style="animation-delay:${180 + i * 90}ms">${isRecord ? recordMarksHtml(p) : esc(p)}</p>`).join('')}</div>

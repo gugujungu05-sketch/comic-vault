@@ -5,7 +5,7 @@ import { PageEditor } from './PageEditor';
 import { saveImageToDevice } from '../lib/util';
 import { translation } from '../lib/api';
 import {
-  comicKeyOf, pageKey, readTranslations, subscribeTranslations, writeTranslation, jobsFromComic,
+  comicKeyOf, pageKey, readTranslations, subscribeTranslations, writeTranslation, clearTranslations, jobsFromComic,
 } from '../lib/translateStore';
 import { pretranslate, type PretranslateState } from '../lib/pretranslate';
 import { THEMES, normalizeTheme } from '../lib/themes';
@@ -629,6 +629,27 @@ export function ReaderView({
     if (ok) toast(`已翻译当前页 ${ok} 张（译文在原位显示，可切换原文/译文）`);
   }
 
+  /** v13 重新翻译：作废服务端译文缓存 + 清空本地译文，让用户对新版本译文真正重跑一次。 */
+  async function retranslateCurrent() {
+    try {
+      const r = await translation.clearCache();
+      clearTranslations(comicId, title);
+      setTranslated({});
+      setTranslateOn(true);
+      setTranslateView('auto');
+      toast(`已清除旧译文缓存（${r.removed} 张），正在重新翻译当前页…`);
+      // 直接重译当前可见页
+      const pages = visibleSourcePages();
+      setTranslating(new Set(pages.map((x) => tkey(x.ci, x.idx))));
+      let ok = 0;
+      for (const { ci, idx, p } of pages) if (await translateOne(ci, idx, p)) ok += 1;
+      setTranslating(new Set());
+      if (ok) toast(`已用新引擎重新翻译 ${ok} 页`);
+    } catch (err) {
+      toast(`重新翻译失败：${(err as Error)?.message || ''}`, 'err');
+    }
+  }
+
   /** 预翻译本章：交给全局管理器后台翻译，进度在全局浮窗实时显示，可继续阅读、可取消。 */
   function pretranslateChapter() {
     if (!chapter) return;
@@ -1029,6 +1050,14 @@ export function ReaderView({
             title="AI 翻译正在看的这一页（生肉→中文，译文排回原位）"
           >
             <Icon name="globe" size={15} /> {translating.size > 0 ? `翻译中 ${translating.size}` : '翻本页'}
+          </button>
+          <button
+            className="btn sm ghost"
+            onClick={retranslateCurrent}
+            disabled={translating.size > 0}
+            title="作废旧译文缓存，用最新翻译引擎重新翻译当前页（译文读不懂时用这个）"
+          >
+            <Icon name="refresh" size={14} /> 重翻
           </button>
           <button
             className="btn sm ghost"

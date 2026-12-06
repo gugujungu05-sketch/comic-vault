@@ -238,6 +238,9 @@ export function SearchPage() {
   const [total, setTotal] = useState(0);
   const [detail, setDetail] = useState<UniversalMedia | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // 放大阅读：作品详情 / 角色介绍弹窗可一键放大到接近全屏，解决「小框框看不全」
+  const [detailZoomed, setDetailZoomed] = useState(false);
+  const [charZoomed, setCharZoomed] = useState(false);
   // 角色介绍站内弹窗：点击角色卡片直接在本站看中文介绍，不跳外站
   const [charDetail, setCharDetail] = useState<NonNullable<UniversalMedia['characters']>[number] | null>(null);
   // 图片放大灯箱：点击作品封面/横幅/角色图全屏查看
@@ -789,8 +792,11 @@ export function SearchPage() {
 
       {detail && (
         <div className="backdrop" onClick={() => setDetail(null)}>
-          <div className="modal media-detail" onClick={(e) => e.stopPropagation()}>
-            <button className="media-detail-close" onClick={() => setDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
+          <div className={`modal media-detail ${detailZoomed ? 'is-zoomed' : ''}`} onClick={(e) => e.stopPropagation()}>
+            <button className="modal-zoom-btn" onClick={() => setDetailZoomed((z) => !z)} title={detailZoomed ? '还原大小' : '放大阅读'} aria-label={detailZoomed ? '还原大小' : '放大阅读'}>
+              <Icon name={detailZoomed ? 'zoom' : 'fullscreen'} size={17} />
+            </button>
+            <button className="media-detail-close" onClick={() => { setDetail(null); setDetailZoomed(false); }} aria-label="关闭"><Icon name="close" size={18} /></button>
             {detailLoading && <div className="detail-loading">加载完整信息…</div>}
             {detail.banner && <div className="detail-banner zoomable" title="点击放大横幅" onClick={() => setLightbox({ src: detail.banner!, title: displayTitle(detail, langPref) })} style={{ backgroundImage: `url(${detail.banner})` }} />}
             <div className="detail-body">
@@ -1042,7 +1048,7 @@ export function SearchPage() {
         const isRecord = motif === 'motif-ghost-office';
         return (
         <div className="backdrop backdrop-char" onClick={() => setCharDetail(null)}>
-          <div className={`modal char-detail char-reveal ${motif} ${variant} fx-${detail?.fx || 'default'}`} onClick={(e) => e.stopPropagation()}
+          <div className={`modal char-detail char-reveal ${motif} ${variant} fx-${detail?.fx || 'default'} ${charZoomed ? 'is-zoomed' : ''}`} onClick={(e) => e.stopPropagation()}
             style={{ ['--ch-hue' as string]: th.hue, ['--ch-primary' as string]: th.primary, ['--ch-deep' as string]: th.deep, ['--ch-glow' as string]: th.glow, ['--ch-soft' as string]: th.soft } as React.CSSProperties}>
             {/* 作品意象层：光环 + 专属粒子场（按 motif/fx 切换纹样与节奏） */}
             <div className="char-aura" aria-hidden="true"><span /><span /><span /></div>
@@ -1062,7 +1068,10 @@ export function SearchPage() {
                 <span className="rec-searchline">REC · {charDetail.short || charDetail.name}</span>
               </div>
             )}
-            <button className="media-detail-close" onClick={() => setCharDetail(null)} aria-label="关闭"><Icon name="close" size={18} /></button>
+            <button className="modal-zoom-btn" onClick={() => setCharZoomed((z) => !z)} title={charZoomed ? '还原大小' : '放大阅读'} aria-label={charZoomed ? '还原大小' : '放大阅读'}>
+              <Icon name={charZoomed ? 'zoom' : 'fullscreen'} size={17} />
+            </button>
+            <button className="media-detail-close" onClick={() => { setCharDetail(null); setCharZoomed(false); }} aria-label="关闭"><Icon name="close" size={18} /></button>
             <div className="char-head">
               <div className="char-avatar-wrap">
                 <CoverImage src={charDetail.image} title={charDetail.name} className="char-avatar" badge={charRoleTag(charDetail.role) || charDetail.group || ''} hue={th.hue} />
@@ -1077,23 +1086,25 @@ export function SearchPage() {
                   {charDetail.group && <span className="char-group-pill">{charDetail.group}</span>}
                   {traits.map((t, ti) => <span key={ti} className="char-trait" style={{ animationDelay: `${260 + ti * 110}ms` }}>{t}</span>)}
                 </div>
+                <div className="char-info-grid">
                 {charDetail.short && charDetail.short !== charDetail.name && (
-                  <p className="sm-text char-short-line"><span className="char-info-k">常用简称</span><b>{charDetail.short}</b></p>
+                  <p className="sm-text char-short-line"><span className="char-info-k">常用简称</span><span className="char-info-v"><b>{charDetail.short}</b></span></p>
                 )}
                 {charDetail.aliasStd && charDetail.aliasStd !== charDetail.name && (
-                  <p className="sm-text"><span className="char-info-k">圈内通用译名</span>{charDetail.aliasStd}</p>
+                  <p className="sm-text"><span className="char-info-k">圈内通用译名</span><span className="char-info-v">{charDetail.aliasStd}</span></p>
                 )}
-                {charDetail.nameOriginal && <p className="muted sm-text"><span className="char-info-k">原名</span>{charDetail.nameOriginal}</p>}
-                {charDetail.alias && <p className="muted sm-text"><span className="char-info-k">别名</span>{charDetail.alias}</p>}
+                {charDetail.nameOriginal && <p className="muted sm-text"><span className="char-info-k">原名</span><span className="char-info-v">{charDetail.nameOriginal}</span></p>}
+                {charDetail.alias && <p className="muted sm-text"><span className="char-info-k">别名</span><span className="char-info-v">{charDetail.alias}</span></p>}
                 {(charDetail.birthday || charDetail.bloodType || charDetail.age) && (
-                  <p className="sm-text char-facts-line">
-                    {charDetail.birthday && <span><span className="char-info-k">生日</span>{charDetail.birthday}</span>}
-                    {charDetail.bloodType && <span><span className="char-info-k">血型</span>{charDetail.bloodType}</span>}
-                    {charDetail.age && <span><span className="char-info-k">年龄</span>{charDetail.age}</span>}
-                  </p>
+                  <>
+                    {charDetail.birthday && <p className="sm-text"><span className="char-info-k">生日</span><span className="char-info-v">{charDetail.birthday}</span></p>}
+                    {charDetail.bloodType && <p className="sm-text"><span className="char-info-k">血型</span><span className="char-info-v">{charDetail.bloodType}</span></p>}
+                    {charDetail.age && <p className="sm-text"><span className="char-info-k">年龄</span><span className="char-info-v">{charDetail.age}</span></p>}
+                  </>
                 )}
-                {charDetail.roleDetail && <p className="sm-text"><span className="char-info-k">身份定位</span>{charDetail.roleDetail}</p>}
-                {cv && <p className="sm-text"><span className="char-info-k">声优 / CV</span><b className="char-cv">{cv}</b></p>}
+                {charDetail.roleDetail && <p className="sm-text"><span className="char-info-k">身份定位</span><span className="char-info-v">{charDetail.roleDetail}</span></p>}
+                {cv && <p className="sm-text"><span className="char-info-k">声优 / CV</span><span className="char-info-v"><b className="char-cv">{cv}</b></span></p>}
+                </div>
               </div>
             </div>
             <div className="char-body">

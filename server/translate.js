@@ -47,6 +47,7 @@ async function getCanvas() {
   return _canvas;
 }
 import { DATA_DIR, STORE_DIR, loadDb, saveDbSoon } from './store.js';
+const saveDb = saveDbSoon; // v13 清缓存接口自增 revision 后立即落盘
 import { getJsSource, jsImageHeaders, jsImageDecode } from './js-sources.js';
 import { looksLikeImage, normalizeSourceImage } from './media.js';
 
@@ -54,7 +55,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v12-merge3-ocr';
+const PROMPT_VERSION = 'v13-context-quality';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -143,6 +144,21 @@ const MANGA_QUALITY_RULES = `
 - 敬称："-sama/様"→"大人"，"-kun/くん"→按亲疏译作"同学"或"小X"，"chan/ちゃん"→"小X"。
 - 只输出 JSON 数组，不要任何解释。`;
 
+/* v13 质量守则（用户实测「明明是中文却读不懂」「监视和追踪自律式发射机」这类机翻腔）：
+   1) 整页上下文：下面是同一页漫画的连续台词/旁白，必须结合彼此理解——上一句的「它」指什么、
+      下一句在解释什么，都要读通再翻。禁止把每一条当作孤立句子逐字硬译。
+   2) 禁止把日文汉字词原样当中文：「発信機」不是「发射机」而是「信号发射器/信标」，
+      「自律式」是「自动」不是「自律式」，「未インストール」是「还没装」不是「未安装」，
+      「絶滅した種」是「灭绝的物种」，「現象」是「现象」。要用中文读者一看就懂的话。
+   3) 术语要还原成自然说法：把直译腔（X式的Y、未Z的、进行A和B）改成中文惯用表达。
+   4) 语气连贯：同一角色前后语气一致，旁白用书面叙述、对白用口语。 */
+const PAGE_CONTEXT_RULES = `
+【整页上下文·必须遵守（否则读者看不懂）】
+- 下面这些是【同一页漫画的连续台词与旁白】，请先通读全部、理解上下文（谁在说话、指代什么、因果逻辑），再逐条翻译。绝不允许把每条当孤立句子逐字硬翻。
+- 禁止把日文汉字词机械照搬成中文：例如「発信機」应译「信号发射器/信标」而非「发射机」；「自律式」译「自动」而非「自律式」；「未インストール」译「还没装」；「絶滅した種」译「灭绝的物种」。凡直译出来中文读者读不懂的，一律改写成通顺中文。
+- 识别病句：如果译出来像「监视和追踪，自律式发射机」这种不通顺的短语，说明你在逐字硬译，必须重写成「这是用于监视和追踪的自动信号装置」这类人话。
+- 专有名词仍严格按【术语表】统一；术语表没有的，用中文通用译名，绝不残留日文假名或日文汉字词硬搬。`;
+
 /** 源语言代码 → 中文名（用于解耦翻译提示词）。
     auto 绝不能写死成「日文」：实测英文台词页（VeneraX 对比图）会因模型认定「源是日文→没日文可翻」
     而原样返回，整页不翻译。auto 时让模型自动识别任意源语言并翻译。 */
@@ -157,6 +173,7 @@ function cfg() {
   let provider = PROVIDER_DEFAULTS[t.provider] ? t.provider : 'gemini';
   const def = PROVIDER_DEFAULTS[provider];
   let model = String(t.model || def.model || '');
+  const userModelRaw = model; // 保留用户原始配置：降级视觉模型后仍要用它判断能否当文本翻译模型
   const isBigmodel = /bigmodel\.cn/i.test(String(t.baseUrl || ''));
   // 视觉识别模型选择（实测 2026-12-05 真实漫画页）：
   //  - glm-4.6v：真实页 120s 超时无响应（"翻译本章只翻一两页"的真凶）——不再作为默认。
@@ -167,11 +184,21 @@ function cfg() {
   // 解耦模式下 model 用于视觉识别；只把「已知不可用」的模型修到 glm-4.5v，保留用户自定义的有效模型。
   const BAD_VISION = /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-4v-plus|glm-5\.3-flash|glm-5\.4|glm-5)$/i;
   if (isBigmodel && BAD_VISION.test(model)) model = 'glm-4.5v';
-  // 文本翻译模型（解耦模式专用）：实测 2026-12-05 真实台词：
-  //  - glm-4.5-air：返回空内容（模型已下线/异常）→ 译文大面积缺失，"翻了等于没翻"。
-  //  - glm-4-flash：6/6 句全部正确翻译成中文，快且稳——当前默认。
-  let textModel = String(t.textModel || 'glm-4-flash');
-  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-5\.3-flash|glm-4\.5v|glm-4\.5-air)$/i.test(textModel)) textModel = 'glm-4-flash';
+  // 文本翻译模型（解耦模式专用）——修复「用户配了强模型却没用在翻译上」：
+  //  实测用户配置 model=glm-5.3-flash（纯文本强模型）被当成视觉模型→降级 glm-4.5v，
+  //  而真正做翻译的 textModel 仍是默认弱模型 glm-4-flash → 机翻腔「监视和追踪自律式发射机」。
+  //  规则：用户 model 若是「纯文本模型」(glm-5.x / glm-4.x 非 -v)，直接作为文本翻译模型；
+  //        视觉永远交给稳定的 glm-4.5v。textModel 显式配置优先。
+  let textModel = String(t.textModel || '');
+  if (!textModel) {
+    // 文本翻译模型实测（2026-12-06 真实台词「监视と追跡、自律式発信機」）：
+    //  - glm-4-plus  ：「监视、追踪，还有自律信标，我们各有所长」——通顺、像人话，最佳。
+    //  - glm-4-flash ：「关注和追踪，自发的发射器」——机翻腔，用户吐槽的读不懂。
+    //  - glm-5.3-flash：40s 超时；glm-4.6：截断；glm-4.5-air：空返回——均不可用。
+    // 用户显式配置 textModel 时尊重其选择；否则 bigmodel 默认用实测最佳的 glm-4-plus。
+    textModel = isBigmodel ? 'glm-4-plus' : (userModelRaw || 'glm-4-flash');
+  }
+  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-5\.3-flash)$/i.test(textModel)) textModel = 'glm-4-plus';
   // 谷歌免费后端需要一个视觉模型来识别文字框（参考 Venera：本机 OCR，这里用视觉模型代替本机 OCR）。
   let detectorModel = String(t.detectorModel || 'glm-4.5v');
   if (isBigmodel && BAD_VISION.test(detectorModel)) detectorModel = 'glm-4.5v';
@@ -199,6 +226,10 @@ function cfg() {
     autoStyle: t.autoStyle !== false,
     // 消字（AI 修复补图）模式：smart=智能修复（默认，还原气泡底色/网点）/ solid=色块遮盖（快但硬）/ off=不消字
     eraseMode: ['smart', 'solid', 'off'].includes(String(t.eraseMode || '')) ? String(t.eraseMode) : 'smart',
+    // v13 译文可读性兜底：给译文框铺贴合底色的半透明圆角底，避免译文与残留纹理糊在一起
+    bubbleBackdrop: t.bubbleBackdrop !== false,
+    // v13 强制重翻：每次提交自增，使缓存 key 变化，用户「重新翻译」真正生效
+    revision: Number(t.revision) || 0,
   };
 }
 
@@ -496,10 +527,11 @@ async function translateTexts(conf, texts, sourceName) {
     .replaceAll('{TERMS}', conf.terms || '无')
     .replaceAll('{TEXTS}', JSON.stringify(list))
     + MANGA_QUALITY_RULES  // 内置口语/人名守则，追加在用户 prompt 之后确保优先级
+    + PAGE_CONTEXT_RULES   // 整页上下文 + 禁止日文汉字词硬搬（v13，用户实测「明明是中文读不懂」）
     + (force ? '\n\n【强制】上面的每一条都必须翻译成' + conf.targetLang + '；英文、日文假名、韩文台词一个字都不能原样保留！只输出 JSON 数组。' : '');
-  // 文本模型候选：用户配置优先，失败时依次降级（都是纯文本、极快）。
+  // 文本模型候选：用户配置优先（可能是他特意选的强模型），失败时依次降级。
   // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
-  const candidates = [...new Set([conf.textModel, 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  const candidates = [...new Set([conf.textModel, 'glm-4-plus', 'glm-4-flash', 'glm-4'].filter(Boolean))];
   const callBatch = async (list, force) => {
     let lastErr;
     for (const m of candidates) {
@@ -507,8 +539,8 @@ async function translateTexts(conf, texts, sourceName) {
         const raw = await chatCompletion(conf, {
           model: m,
           messages: [{ role: 'user', content: buildPrompt(list, force) }],
-          maxTokens: 2048,
-          timeoutMs: 45000,
+          maxTokens: 3072,
+          timeoutMs: 60000,
         });
         let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
         const a = s.indexOf('['), b = s.lastIndexOf(']');
@@ -995,10 +1027,12 @@ function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 
           const ty = clamp((y - y1) / H, 0, 1);
           const top = at(x, y1 - pad), bottom = at(x, y2 + pad);
           const left = at(x1 - pad, y), right = at(x2 + pad, y);
+          // v13：纹理背景若从四边跨整框插值，跨度大时会把网点/衣纹拉成条纹（用户「糊成一坨/直接糊上去」）。
+          // 提高中位底色权重到 0.8，只保留 0.2 邻域过渡——底更干净、译文不再叠在拉丝纹理上看不清。
           c = [0, 1, 2].map((k) => {
             const vert = top[k] * (1 - ty) + bottom[k] * ty;
             const horiz = left[k] * (1 - tx) + right[k] * tx;
-            return base[k] * 0.5 + ((vert + horiz) / 2) * 0.5;
+            return base[k] * 0.8 + ((vert + horiz) / 2) * 0.2;
           });
         } else {
           // 纯色气泡：边缘中位色 + 轻微双线性过渡
@@ -1018,6 +1052,39 @@ function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 
     }
   }
   ctx.putImageData(img, 0, 0);
+}
+
+/** v13 译文可读性兜底：给每个译文框铺一层贴合原气泡底色的柔和圆角底。
+    采样框外一圈估计底色（浅底→半透明白、深底→半透明黑），让译文不与残留纹理糊在一起。
+    拟声/爆炸特效字不铺底（否则破坏原画冲击感）。 */
+function drawBubbleBackdrops(ctx, width, height, regions, conf) {
+  const img = ctx.getImageData(0, 0, width, height).data; // 只取一次全图，避免每框重复 getImageData
+  ctx.save();
+  for (const r of regions) {
+    if (['sound', 'explosion', 'speed'].includes(r.effect)) continue;
+    const x1 = clamp(Math.floor(r.x1), 0, width - 1), y1 = clamp(Math.floor(r.y1), 0, height - 1);
+    const x2 = clamp(Math.ceil(r.x2), 0, width - 1), y2 = clamp(Math.ceil(r.y2), 0, height - 1);
+    const W = x2 - x1, H = y2 - y1;
+    if (W < 8 || H < 8) continue;
+    // 从框外左右各取一条估计底色明暗
+    let lum = 0, n = 0;
+    const sx = Math.max(0, x1 - 3), ex = Math.min(width - 1, x2 + 3);
+    for (let y = y1; y <= y2; y += Math.max(1, Math.floor(H / 5))) {
+      for (const xx of [sx, ex]) {
+        const i = (y * width + xx) * 4;
+        lum += (0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2]); n++;
+      }
+    }
+    const isDarkBg = n > 0 && (lum / n) < 128;
+    ctx.fillStyle = isDarkBg ? 'rgba(0,0,0,0.30)' : 'rgba(255,255,255,0.42)';
+    const pad = 2, rad = Math.min(8, H / 4);
+    ctx.beginPath();
+    const bx = x1 - pad, by = y1 - pad, bw = W + pad * 2, bh = H + pad * 2;
+    if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, rad);
+    else ctx.rect(bx, by, bw, bh);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 /** 相对亮度：>0.5 视为浅色字（配深色描边），否则深色字（配浅色描边）。 */
@@ -1171,7 +1238,7 @@ function drawChar(ctx, text, x, y, style, conf, fontSize) {
 function cacheKey(buf, conf) {
   const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 20);
   const meta = crypto.createHash('sha256')
-    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle, conf.eraseMode]))
+    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle, conf.eraseMode, conf.bubbleBackdrop, conf.revision]))
     .digest('hex').slice(0, 10);
   return `${hash}-${meta}`;
 }
@@ -1253,6 +1320,9 @@ async function translateBuffer(buf, conf) {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0);
   inpaintRegions(ctx, width, height, regions, conf.eraseMode);
+  // v13：译文可读性兜底——消字后给每个文字框铺一层「贴合原气泡底色的半透明圆角底」。
+  // 解决用户「译文直接糊上去、明明是中文读不懂」：即使识别框略偏/纹理没擦净，译文也落在干净底上。
+  if (conf.bubbleBackdrop !== false) drawBubbleBackdrops(ctx, width, height, regions, conf);
   renderRegions(ctx, regions, conf, height);
   return { png: await canvas.toBuffer('image/png'), count: regions.length };
 }
@@ -1336,6 +1406,28 @@ export function registerTranslation(app) {
       });
     } catch (err) {
       res.status(502).json({ error: err?.message || '测试失败' });
+    }
+  });
+
+  // v13「重新翻译」：自增 revision 使全部译文缓存 key 失效 + 物理删除旧缓存图，让下一次翻译真正重跑。
+  router.post('/clear', async (_req, res) => {
+    try {
+      const db = loadDb();
+      db.settings = db.settings || {};
+      db.settings.translate = db.settings.translate || {};
+      const next = (Number(db.settings.translate.revision) || 0) + 1;
+      db.settings.translate.revision = next;
+      await saveDb();
+      // 删除旧译文图（保留 novel- 小说译文，小说由自身缓存键管理）
+      let removed = 0;
+      try {
+        for (const f of await fsp.readdir(CACHE_DIR)) {
+          if (/\.png$/i.test(f)) { await fsp.unlink(path.join(CACHE_DIR, f)).catch(() => {}); removed++; }
+        }
+      } catch { /* 目录不存在忽略 */ }
+      res.json({ ok: true, revision: next, removed });
+    } catch (err) {
+      res.status(502).json({ error: err?.message || '清除缓存失败' });
     }
   });
 

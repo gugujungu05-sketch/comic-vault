@@ -62,6 +62,13 @@ export function writeTranslation(
   return map;
 }
 
+/** v13 清空整本漫画的本地译文缓存（配合服务端「重新翻译」使用） */
+export function clearTranslations(comicId?: string, title?: string) {
+  const key = transKey(comicId, title);
+  try { localStorage.removeItem(key); } catch { /* 忽略 */ }
+  emit(comicKeyOf(comicId, title));
+}
+
 /** 某章已翻译页数 */
 export function chapterTranslatedCount(comicId: string | undefined, title: string | undefined, ch: Chapter) {
   const map = readTranslations(comicId, title);

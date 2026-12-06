@@ -1177,6 +1177,10 @@ export const translation = {
   test: () => request<{ ok: boolean; regions: number; model: string; provider: string }>('/api/translate/test', {
     method: 'POST',
   }),
+  /** v13 重新翻译：作废服务端全部译文缓存，使下一次翻译真正重跑 */
+  clearCache: () => request<{ ok: boolean; revision: number; removed: number }>('/api/translate/clear', {
+    method: 'POST',
+  }),
   page: (url: string) =>
     request<TranslateResult>('/api/translate/page', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
