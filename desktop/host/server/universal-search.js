@@ -2161,9 +2161,13 @@ function zhPackCategoryItems(cat, q = '') {
 function filterWeakMatchesWhenZhHit(items, q, hit) {
   if (!hit || !q || !Array.isArray(items)) return items || [];
   const qn = normKey(q);
+  // 弱相关过滤：标题含完整查询 → 真相关；标题只是查询的一小段子串（如「十八岁」撞
+  // 「十八岁的床」）→ 剔除。子串匹配要求标题长度接近查询长度（≥查询-1），宁缺毋滥。
   const strong = (t) => {
     const n = normKey(t);
-    return n === qn || (n.length >= 3 && (n.includes(qn) || qn.includes(n)));
+    if (!n) return false;
+    if (n === qn || n.includes(qn)) return true;
+    return qn.includes(n) && n.length >= Math.max(3, qn.length - 1);
   };
   return items.filter((it) => strong(it?.title) || strong(it?.chineseTitle) || it?.zhPack);
 }
@@ -2374,6 +2378,7 @@ export function registerUniversalSearch(app) {
         seen.add(k);
         out.push({ text, ...item });
       };
+      // 内置中文包条目：作品名 + 别名 + 角色名
       for (const e of zhPackCache) {
         const cat = e.category || 'manga';
         const workBase = { type: 'work', title: e.titleZh, category: cat, cover: e.cover || '' };
@@ -2400,6 +2405,17 @@ export function registerUniversalSearch(app) {
               break;
             }
           }
+        }
+      }
+      // 中文常用译名 / 角色名映射表（ZH_ALIAS）：覆盖内置包以外的海量译名与角色名。
+      // 这些词没有对应中文包条目，点击后直接用该词搜索（expandQuery 会展开成罗马音召回 AniList）。
+      for (const alias of Object.keys(ZH_ALIAS)) {
+        const ak = normKey(alias);
+        if (!ak || ak.length < 2) continue;
+        if (ak === qk || ak.startsWith(qk) || (qk.length >= 2 && ak.includes(qk))) {
+          // 跳过已在中文包里出现过的同名建议，避免重复
+          if (out.some((x) => normKey(x.text) === ak)) continue;
+          push(alias, { type: 'work', title: alias, category: '', cover: '' });
         }
       }
       // 前缀匹配排前、按长度短者优先（更贴近输入词），限 12 条
@@ -2823,15 +2839,58 @@ export function registerUniversalSearch(app) {
         const zhHit = zhPackHitForQuery(q);
         if (zhHit) {
           const qn = normKey(q);
+          // 命中是否来自「角色名/角色别名」：搜「车唯辰」这类角色词时，
+          // 不应把同作者作品（如怪谈上班）等无关关联条目一并带出。
+          const packFind0 = findZhPackByQuery(q);
+          const hitByRole = !!(packFind0 && packFind0.byRole);
+          // 作品主标题/别名是否与查询「精确」相等（相对包含匹配更强）
+          const exactWork = !!packFind0 && !packFind0.byRole
+            && [...(zhHit.keys || []), zhHit.titleZh].some((k) => normKey(k) === qn);
+          const relationKeys = new Set((zhHit.relations || []).map((r) => normKey(r.displayTitle || r.title)));
           const strong = (it) => {
             const n = normKey(it?.title || '');
             const c = normKey(it?.chineseTitle || '');
+            const isPack = it?.zhPack || /^zhpack:/.test(String(it?.id || ''));
+            // 内置包主条目（作品本体）永远保留
+            if (isPack && (n === normKey(zhHit.titleZh) || c === normKey(zhHit.titleZh))) return true;
+            // 角色命中：只保留主条目 + 标题确实含查询的条目，剔除同作者等无关关联作品
+            if (hitByRole) {
+              return !!(n && (n === qn || (n.length >= 3 && n.includes(qn))))
+                || !!(c && (c === qn || (c.length >= 3 && c.includes(qn))));
+            }
+            // 作品精确命中：剔除「标题只是查询子串」的弱相关（如「十八岁」撞「十八岁的床」）。
+            // 要求标题长度达到查询长度的合理比例，避免短标题抢占首位。
+            if (exactWork) {
+              const titleStrong = (s) => {
+                const v = normKey(s || '');
+                if (!v) return false;
+                if (v === qn) return true;
+                if (v.includes(qn)) return true;                    // 标题含完整查询：真相关
+                if (qn.includes(v) && v.length >= Math.max(3, qn.length - 1)) return true; // 近似等长才保留
+                return false;
+              };
+              return titleStrong(it?.title) || titleStrong(it?.chineseTitle)
+                || (isPack && relationKeys.has(n));
+            }
             return (n && (n === qn || (n.length >= 3 && (n.includes(qn) || qn.includes(n)))))
               || (c && (c === qn || (c.length >= 3 && (c.includes(qn) || qn.includes(c)))))
-              || it?.zhPack || /^zhpack:/.test(String(it?.id || ''))
-              || (zhHit && (zhHit.relations || []).some((r) => normKey(r.title) === n || (r.displayTitle && normKey(r.displayTitle) === n)));
+              || isPack
+              || relationKeys.has(n);
           };
           results = results.filter(strong);
+          // 作品/角色精确命中：把中文包主条目顶到第一位，不让豆瓣「十八岁」这类子串弱相关占位。
+          if (exactWork || hitByRole) {
+            const mainIdx = results.findIndex((it) => {
+              const n = normKey(it?.title || '');
+              const c = normKey(it?.chineseTitle || '');
+              return (it?.zhPack || /^zhpack:/.test(String(it?.id || '')))
+                && (n === normKey(zhHit.titleZh) || c === normKey(zhHit.titleZh));
+            });
+            if (mainIdx > 0) {
+              const main = results.splice(mainIdx, 1)[0];
+              results.unshift(main);
+            }
+          }
         }
       }
       // 后台预热未翻译条目的中文（不阻塞响应）
