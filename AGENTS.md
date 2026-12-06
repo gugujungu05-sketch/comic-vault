@@ -348,3 +348,12 @@
 - 实测：进击的巨人→Shingeki no Kyojin(正作)、间谍过家家→SPY×FAMILY、电锯人→Chainsaw Man、海贼王→One Piece、AIが止まらない→A.I. Love You，全部指向正作；本地+线上 detail 接口均返回正确直达链接。
 - 关键坑：publish.js 探测到服务已在跑就复用旧进程（旧代码）。必须 kill 掉旧 node server/index.js 进程让守护机制重拉，线上才加载新代码。验证线上 /api/software 版本号变化确认。
 - 版本：web 2.7.0.92.0 / desktop 3.4.0.83.0 / android 3.4.0.84.0(code98)，SW v111→v112；AppImage/APK 已重打包并验证；线上 Pages 首次 Deployment failed，完整 rerun workflow 成功。
+
+## 角色弹窗界面修正：移除编造场景文案 + 修浅色主题白底白字（v93 / SW v113 / 2026-12-06）
+- 用户反馈（附手机截图）：「你这黄昏特工家庭档案是个啥，你有的角色介绍界面真的做的很奇怪」。截图为间谍过家家·达米安·德斯蒙德角色弹窗：左下黑胶囊「黄昏特工 · 家庭档案」压在正文上、右侧竖排「合影/密函/眼线」水印、正文第二行白底白字几乎看不清。
+- 根因1（编造文案）：`renderCharScene()` 的 scene-thematic 分支给每部作品内置一批噱头文案（THEME_SCENES 的 label + 三个 props），作为 `scene-label` 胶囊 + `scene-prop` 竖排水印硬套在角色弹窗。达米安只是伊甸学院学生，与「黄昏特工·家庭档案」毫无关系。
+  - 修复：移除 scene-label 与三个 scene-prop 渲染（三端：src/pages/SearchPage.tsx、desktop/app/app.js、mobile/build/assets/app/app.js），仅保留抽象星光 glyph + halo + sweep。ghost-office 黑暗记录 / idol-stage / magical-girl 为独立分支不受影响。
+- 根因2（白底白字）：CSS 有一段给 thematic motif 强制 `--char-fg:#f2f4fb`（亮字），却没设深色背景；浅色主题下 `.char-reveal` 底为 `var(--surface)`=白色 → 白底白字。同理 `.char-trait` 用浅色 `var(--ch-soft)` 底 + 浅粉字。
+  - 修复（web src/styles.css）：给这批 motif 的 `.char-reveal` 补深色渐变底（用 `--scene-a`/`--scene-b` 意象色兜底），并让 `.char-trait` 用深色半透明底 + 亮字。桌面/移动 CSS 无此矛盾规则（正文跟随主题色），未改背景避免破坏。
+- 浏览器实测：浅色主题下达米安弹窗——弹窗深色底、正文两行完整清晰、标签清晰、无编造文案；怪谈上班金率音弹窗黑暗记录风格（档案记录报头/红色强调/蓝灰字段表）完好且无串台文案。
+- 版本：web 2.7.0.93.0 / desktop 3.4.0.84.0 / android 3.4.0.85.0(code99)，SW v112→v113；Pages 首次 Deployment failed + artifact metadata 失败，重跑成功；AppImage/APK 已重打包。
