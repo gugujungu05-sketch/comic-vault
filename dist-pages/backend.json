@@ -1,10 +1,10 @@
 {
   "comment": "当前可用的漫画库服务器地址（本机服务探测失败时使用）。由发版流程自动更新。",
   "candidates": [
-    "https://idol-hunting-sell-random.trycloudflare.com"
+    "https://diesel-participate-dramatically-set.trycloudflare.com"
+    , "https://idol-hunting-sell-random.trycloudflare.com"
     , "https://retro-holder-participant-jungle.trycloudflare.com"
-    , "https://classifieds-viruses-genetic-reason.trycloudflare.com"
   ],
   "local": "http://127.0.0.1:8787",
-  "updatedAt": 1796566425000
+  "updatedAt": 1796566789000
 }
