@@ -115,13 +115,18 @@ def inpaint_route():
                     total = hist.sum()
                     otsu_thr = 38.0
                     if total > 0:
-                        w = np.cumsum(hist)
+                        # ★修复致命变量名冲突：这里的累计权重局部变量绝不能叫 w，
+                        #   否则会覆盖函数顶部的「图片宽度 w」(h,w=bgr.shape[:2])，
+                        #   导致 glyph 循环处理第 2 个框时 min(w-1, int(box[2])) 拿到 numpy 数组
+                        #   → ValueError: truth value of an array ... is ambiguous → 整页 LaMa 消字失败、
+                        #   全部降级成色块遮挡（用户「底图没补/色块直接挡」的真正根因）。
+                        w0 = np.cumsum(hist)
                         wb = hist * np.arange(128)
                         msum = np.cumsum(wb)
                         mT = msum[-1]
-                        denom = w * (128 - w)
+                        denom = w0 * (128 - w0)
                         denom[denom == 0] = 1
-                        varBetween = (mT * w - msum) ** 2 / denom
+                        varBetween = (mT * w0 - msum) ** 2 / denom
                         k = int(np.argmax(varBetween))
                         otsu_thr = (k + 0.5) * 2.0  # 128 bin / 256 量程 → 每 bin=2
                     thr = max(34.0, min(otsu_thr, 110.0))  # 保底防误擦、封顶防漏擦

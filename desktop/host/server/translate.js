@@ -65,7 +65,9 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v111-glyph-otsu-consistency';
+// v112：纯 JS 字形级消字（线上无 LaMa 也能补底图）+ 黑字不加白描边（根治空心字/白线）。
+// 升级版本号使所有旧译文缓存 key 失效——否则用户仍看到旧的色块/空心字译文。
+const PROMPT_VERSION = 'v112-js-glyph-nostroke';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -1188,6 +1190,155 @@ function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 
   ctx.putImageData(img, 0, 0);
 }
 
+/* ============================================================================
+ * v112 纯 JS 字形级消字（glyph-level inpaint）
+ * ----------------------------------------------------------------------------
+ * 背景：线上后端是纯 Node 部署，没有 Python LaMa 服务（模型 619MB 无法随应用部署），
+ *       所以线上翻译 100% 走纯算法降级路径。旧 inpaintRegions 用「整框中位色覆盖」，
+ *       把气泡的渐变/网点/纹理全盖成矩形色块——这正是线上用户「色块遮挡、底图没补」的根因。
+ *
+ * 新算法（无需任何 ML/Python，纯像素运算，线上立即可用）：
+ *   ① 白气泡（框内近白像素≥55%）→ 整框纯白填充（比 AI 更干净，零噪点）。
+ *   ② 彩色/纹理气泡 → 不整框重绘，而是「只擦文字笔画、保留真实底图」：
+ *      a. 取框内像素各通道中位数作为「底色」；
+ *      b. 逐像素算到底色的色差，用 Otsu 自适应阈值分离「文字笔画」与「背景」；
+ *      c. 形态学膨胀笔画（连笔画、并描边、吃抗锯齿灰边）；
+ *      d. 对每个笔画像素，用「最近的非笔画邻居颜色」多轮迭代侵蚀填补——
+ *         气泡原有的渐变走向、网点、彩色纹理都从笔画四周传播进来，底图被真正"补"回来；
+ *      e. 若笔画占比过高（>58%，判为整框彩色而非文字），退回中位色兜底，避免毁图。
+ *   这样线上不再出现「色块直接挡」，白色/彩色气泡都能保住原底。
+ * ========================================================================== */
+function glyphInpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 3) {
+  if (eraseMode === 'off' || !regions.length) return;
+  const img = ctx.getImageData(0, 0, width, height);
+  const data = img.data;
+  const cidx = (x, y) => (y * width + x) * 4;
+  const cl = (v, a, b) => v < a ? a : (v > b ? b : v);
+
+  for (const r of regions) {
+    if (r.keepOriginal) continue;
+    const x1 = cl(Math.floor(r.x1) - pad, 0, width - 1);
+    const y1 = cl(Math.floor(r.y1) - pad, 0, height - 1);
+    const x2 = cl(Math.ceil(r.x2) + pad, 0, width - 1);
+    const y2 = cl(Math.ceil(r.y2) + pad, 0, height - 1);
+    const W = x2 - x1 + 1, H = y2 - y1 + 1;
+    if (W < 6 || H < 6) continue;
+    const N = W * H;
+
+    // 读框内 RGB 到紧凑数组
+    const px = new Uint8ClampedArray(N * 3);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const s = cidx(x1 + x, y1 + y), t = (y * W + x) * 3;
+        px[t] = data[s]; px[t + 1] = data[s + 1]; px[t + 2] = data[s + 2];
+      }
+    }
+    // 中位底色 + 近白占比（框内判定，与 classifyRegion 一致）
+    const med = [0, 0, 0];
+    let nearWhite = 0;
+    for (let k = 0; k < 3; k++) {
+      const vals = new Uint8Array(N);
+      for (let i = 0; i < N; i++) vals[i] = px[i * 3 + k];
+      vals.sort();
+      med[k] = vals[N >> 1];
+    }
+    for (let i = 0; i < N; i++) {
+      const R = px[i * 3], G = px[i * 3 + 1], B = px[i * 3 + 2];
+      if (R > 206 && G > 206 && B > 206 && Math.max(R, G, B) - Math.min(R, G, B) < 30) nearWhite++;
+    }
+    if (nearWhite / N >= 0.55) {
+      // 白气泡：整框纯白（保留 base 的近白值，避免灰边）
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const d = cidx(x1 + x, y1 + y);
+        data[d] = 255; data[d + 1] = 255; data[d + 2] = 255;
+      }
+      continue;
+    }
+
+    // 逐像素到底色的欧氏色差
+    const dist = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const dR = px[i * 3] - med[0], dG = px[i * 3 + 1] - med[1], dB = px[i * 3 + 2] - med[2];
+      dist[i] = Math.sqrt(dR * dR + dG * dG + dB * dB);
+    }
+    // Otsu 自适应阈值分离「背景」与「文字笔画」
+    const BINS = 64, MAXD = 256;
+    const hist = new Float32Array(BINS);
+    for (let i = 0; i < N; i++) hist[cl(Math.floor(dist[i] / MAXD * BINS), 0, BINS - 1)]++;
+    let sumAll = 0;
+    for (let b = 0; b < BINS; b++) sumAll += b * hist[b];
+    let wB = 0, sumB = 0, best = -1, bestB = 0;
+    for (let b = 0; b < BINS; b++) {
+      wB += hist[b];
+      if (!wB) continue;
+      const wF = N - wB;
+      if (!wF) break;
+      sumB += b * hist[b];
+      const mB = sumB / wB, mF = (sumAll - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; bestB = b; }
+    }
+    let thr = cl(bestB / BINS * MAXD, 30, 120);
+    // 膨胀笔画 2 轮（连笔画、并描边、吃灰边）
+    let ink = new Uint8Array(N);
+    for (let i = 0; i < N; i++) ink[i] = dist[i] > thr ? 1 : 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const out = new Uint8Array(N);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        let on = 0;
+        for (let dy = -1; dy <= 1 && !on; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const yy = y + dy, xx = x + dx;
+          if (yy >= 0 && yy < H && xx >= 0 && xx < W && ink[yy * W + xx]) { on = 1; break; }
+        }
+        out[y * W + x] = on;
+      }
+      ink = out;
+    }
+    let inkCount = 0;
+    for (let i = 0; i < N; i++) inkCount += ink[i];
+    if (inkCount / N > 0.58) {
+      // 整框几乎都是"非底色"（大面积彩色插画被误框）：中位色兜底，不硬擦
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const d = cidx(x1 + x, y1 + y);
+        data[d] = med[0]; data[d + 1] = med[1]; data[d + 2] = med[2];
+      }
+      continue;
+    }
+
+    // 距离传播：笔画像素用最近「非笔画」邻居颜色多轮侵蚀填补
+    let cur = new Float32Array(N * 3);
+    for (let i = 0; i < N * 3; i++) cur[i] = px[i];
+    const ITER = 14;
+    for (let it = 0; it < ITER; it++) {
+      const nxt = new Float32Array(cur);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (!ink[i]) continue;
+        let sr = 0, sg = 0, sb = 0, cnt = 0;
+        // 上下左右 + 四对角，取非笔画邻居
+        const NX = [x - 1, x + 1, x, x, x - 1, x + 1, x - 1, x + 1];
+        const NY = [y, y, y - 1, y + 1, y - 1, y - 1, y + 1, y + 1];
+        for (let k = 0; k < 8; k++) {
+          const xx = NX[k], yy = NY[k];
+          if (xx >= 0 && xx < W && yy >= 0 && yy < H && !ink[yy * W + xx]) {
+            const j = (yy * W + xx) * 3;
+            sr += cur[j]; sg += cur[j + 1]; sb += cur[j + 2]; cnt++;
+          }
+        }
+        if (cnt) { nxt[i * 3] = sr / cnt; nxt[i * 3 + 1] = sg / cnt; nxt[i * 3 + 2] = sb / cnt; }
+      }
+      cur = nxt;
+    }
+    // 写回：只改笔画像素，其余保持原图（渐变/纹理原样保留）
+    for (let i = 0; i < N; i++) {
+      if (!ink[i]) continue;
+      const x = i % W, y = (i / W) | 0, d = cidx(x1 + x, y1 + y);
+      data[d] = cur[i * 3]; data[d + 1] = cur[i * 3 + 1]; data[d + 2] = cur[i * 3 + 2];
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 /** v13 译文可读性兜底：给每个译文框铺一层贴合原气泡底色的柔和圆角底。
     采样框外一圈估计底色（浅底→半透明白、深底→半透明黑），让译文不与残留纹理糊在一起。
     拟声/爆炸特效字不铺底（否则破坏原画冲击感）。 */
@@ -1243,8 +1394,14 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     if (r.keepOriginal) continue; // 翻译失败保留原文：不渲染
     // 跟随原文：主体色、描边色都优先用模型识别到的原文字样；关闭或识别不到时回退全局设置
     const ink = conf.autoStyle && r.color ? r.color : conf.inkColor;
-    // 描边色：优先识别到的原文描边；否则按主体色明暗自动配对比色（浅字深边、深字浅边）
-    const outline = conf.autoStyle && r.stroke ? r.stroke : (isLightColor(ink) ? '#000000' : '#ffffff');
+    // 描边色（v112 根治「空心字/乱加白线」）：
+    //   旧逻辑机械地给「深色字配白边」——白边在白底气泡上居中描边会把黑字笔画侵蚀变细，
+    //   远看就是空心字/白线框，正是用户说的「特效字乱加白线」。新规则：
+    //   ① 原文识别到 stroke → 用它（忠于原作，特效字靠这个还原）；
+    //   ② 浅色字(白字) → 配深色描边增强对比（深底气泡必须）；
+    //   ③ 深色字(黑字)且原文无描边 → 不加描边（黑字在白底本就清晰，加白边纯属破坏）。
+    const hasStroke = !!(conf.autoStyle && r.stroke && /^#([0-9a-f]{6})$/i.test(String(r.stroke)));
+    const outline = hasStroke ? r.stroke : (isLightColor(ink) ? '#1a1a1a' : '');
     // 字重：原文粗体或拟声/爆炸/速度特效字 → 加粗
     const heavy = !!((r.bold || ['sound', 'explosion', 'speed'].includes(r.effect)) && conf.autoStyle);
     // ★致命bug修复：CSS font 语法必须是「bold <size>px <family>」，字重在最前。
@@ -1386,10 +1543,12 @@ function drawChar(ctx, text, x, y, style, conf, fontSize) {
     ctx.restore();
   }
 
-  if (conf.useOutline) {
-    // 单层对比描边（原文 stroke 优先）：白字黑边 / 黑字白边，特效字略粗。绝不叠加放射线/残影。
-    ctx.strokeStyle = outline && outline !== ink ? outline : contrast;
-    ctx.lineWidth = strokeW;
+  // v112：只有真的有描边色才描边。深色字在浅底气泡上 outline 为空 → 跳过，
+  // 杜绝「给黑字加白边 → 居中描边侵蚀笔画 → 空心字/白线框」（用户「特效字乱加白线」）。
+  // 白字(浅色)配的深边、原文识别到的 stroke、特效字描边都照常生效。
+  if (conf.useOutline && outline && outline !== ink) {
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = isFx ? strokeW : Math.max(1, strokeW - 1);
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
     ctx.strokeText(text, x, y);
@@ -1660,8 +1819,9 @@ async function translateBuffer(buf, conf) {
     }
   }
   if (!aiDone) {
-    // 降级路径：原有纯算法（白气泡纯白 + 纹理四边插值）
-    inpaintRegions(ctx, width, height, regions, conf.eraseMode);
+    // 降级路径（线上无 LaMa 时 100% 走这里）：v112 纯 JS 字形级消字。
+    // 旧 inpaintRegions 是「整框中位色块覆盖」= 用户看到的色块遮挡；新算法只擦笔画、保留气泡底图。
+    glyphInpaintRegions(ctx, width, height, regions, conf.eraseMode);
   }
   // 译文可读性兜底：消字后给文字框铺贴合底色的柔和圆角底（白底自动跳过）
   if (conf.bubbleBackdrop !== false) drawBubbleBackdrops(ctx, width, height, regions, conf);
