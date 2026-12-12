@@ -101,22 +101,36 @@ def inpaint_route():
                         continue
                     patch = rgb[y1:y2, x1:x2].astype(np.int32)
                     ph, pw = patch.shape[:2]
-                    # 从框边框（8px 环带）估底色中位值
-                    ring = np.concatenate([
-                        patch[:min(6, ph)].reshape(-1, 3),
-                        patch[-min(6, ph):].reshape(-1, 3),
-                        patch[:, :min(6, pw)].reshape(-1, 3),
-                        patch[:, -min(6, pw):].reshape(-1, 3),
-                    ], axis=0)
-                    bg = np.median(ring, axis=0)
+                    # v111 一致性修复：底色从「框内四边环带」改「框内整体中位色」。
+                    # 旧算法从边框估底色，但识别框紧贴文字时边框常压到笔画/背景，底色估错→阈值飘。
+                    # 框内中位色对「文字占少数、底色占多数」稳定，各类气泡一致。
+                    flat = patch.reshape(-1, 3)
+                    bg = np.median(flat, axis=0)
                     dist = np.sqrt(((patch - bg) ** 2).sum(axis=2))
-                    # 与底色差异大的像素 = 文字（含描边）；阈值自适应（取 dist 的 52 分位以上）
-                    thr = max(38.0, float(np.percentile(dist, 52)))
+                    # 阈值改用 Otsu 类间方差最大化：自动分离「底色像素」与「文字笔画」两个峰，
+                    # 不受文字占比影响（旧 percentile(52) 在小字/细长框取到背景色→擦不净又误擦）。
+                    # 缩放到 0-255 求 Otsu，再还原；dist 通常为 0~200，除以 1.6 覆盖量程。
+                    hist, _ = np.histogram(dist.ravel(), bins=128, range=(0, 256))
+                    hist = hist.astype(np.float64)
+                    total = hist.sum()
+                    otsu_thr = 38.0
+                    if total > 0:
+                        w = np.cumsum(hist)
+                        wb = hist * np.arange(128)
+                        msum = np.cumsum(wb)
+                        mT = msum[-1]
+                        denom = w * (128 - w)
+                        denom[denom == 0] = 1
+                        varBetween = (mT * w - msum) ** 2 / denom
+                        k = int(np.argmax(varBetween))
+                        otsu_thr = (k + 0.5) * 2.0  # 128 bin / 256 量程 → 每 bin=2
+                    thr = max(34.0, min(otsu_thr, 110.0))  # 保底防误擦、封顶防漏擦
                     glyph = (dist > thr).astype(np.uint8) * 255
-                    # 形态学：闭运算连笔画 + 较强膨胀，把粗白描边一起并进 mask，
-                    # 否则 LaMa 会把白边补成浅色残影（实测：擦不净→青白糊块）。
+                    # 形态学：闭运算连笔画 + 膨胀把描边并进 mask（擦不净→青白糊块的根因）。
+                    # 膨胀核随框尺寸自适应：小字圆圈用 5x5、大字用 9x9，避免小框被过度扩张毁底图。
+                    ksz = 5 if min(ph, pw) < 70 else 9
                     glyph = cv2.morphologyEx(glyph, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-                    glyph = cv2.dilate(glyph, np.ones((9, 9), np.uint8), iterations=2)
+                    glyph = cv2.dilate(glyph, np.ones((ksz, ksz), np.uint8), iterations=2)
                     mask[y1:y2, x1:x2] = np.maximum(mask[y1:y2, x1:x2], glyph)
             else:
                 draw(mask, boxes)

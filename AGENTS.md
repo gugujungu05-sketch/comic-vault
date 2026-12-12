@@ -533,3 +533,15 @@
 - **问题2 译文图裂开（前端跨域 URL + 无自愈）**：① `translateOne` 和 pretranslate 把译文图 URL 用 `new URL(r.url, location.origin)` 拼接——在 GitHub Pages 下 location.origin 是**静态站域名**，一旦 `request()` 的 transformResponse 绝对化被跳过，URL 就打到 Pages → 404 裂图。改为 `absoluteUrl(r.url)`（以 apiBase 后端域名补全，对已绝对化地址幂等）。② 译文图 URL 存 localStorage 后固定指向后端缓存图 hash，缓存被清（重翻/revision 变化/其他标签操作）后 `<img>` 404 裂图且无恢复。给 PageMedia img 加 onError：译文图裂时静默重译一次恢复，再失败则回退原图（每页每次挂载最多自愈 1 次防死循环）。
 - 验证：本地 8787 重启后普通在线图翻译回归成功(count=5)；TS 检查通过；新 JS index-Dn4Og05P.js 构建、浏览器实测正常挂载零 JS 错误；publish.js 发布后端 verified:true，线上 runtime 从 2.7.0.103.0 更新为 **2.7.0.104.0**，线上 /translate/test 通过。
 - 部署：后端 publish.js 发布；前端新产物 index-Dn4Og05P.js+index-ChX21ux4.css 同步 dist-pages、删旧 hash 资源、SW v122→v123 强制旧缓存用户刷新；version web→2.7.0.105.0（客户端不重打包）。
+
+## v111 气泡翻译三种效果不一致修复：消字判定统一（2026-12-12）—— 用户反馈「翻译的效果都不一样，一页有的气泡底图补了，有的直接小字放旁边，有的放原文上」
+- 复现：用真实韩漫彩色封面(959x1400) + 黑白海贼王页(1403x2048) 走 /api/translate/page 复现。开 CV_TRANS_DEBUG 抓每个框分类，发现**16 个框全部被判 textured**，全走 LaMa glyph mask 逐笔擦。
+- **根因链**：① `classifyRegion` 采样【框外一圈】估底色，但识别框紧贴文字、框外是彩色背景/人物 → 白气泡也被误判 textured → 走 glyph 逐笔擦而非整框纯白填充 → 擦不净 →「译文盖原文」。② glyph 阈值用 `percentile(dist,52)`，小字/细长框时 52 分位取到背景色 → 既擦不净细笔画又误擦背景，每个框表现随机 →「三种效果不一致」。③ 消字框无 padding，识别框略小于真实文字 → 边缘笔画残留（海贼王两行气泡第二行整行残留）。
+- **修复三处（server/translate.js + scripts/lama_server.py）**：
+  1. classifyRegion 底色采样改【框内整体】+ 近白像素占比判白气泡（阈值 0.55），白气泡正确走 whiteBoxes 整框纯白填充，同类气泡路径一致。
+  2. glyph 阈值改 **Otsu 类间方差最大化**（框内中位色为底色，128-bin 直方图求最佳分离点，保底34/封顶110），不受文字占比影响，所有框统一稳健擦除；膨胀核按框尺寸自适应(小字5x5/大字9x9)避免小框过度扩张毁底图。
+  3. 消字框按尺寸加 2~4px padding（渲染仍用原框不影响排版），覆盖识别框边缘漏掉的文字笔画。
+- 验证：韩漫封面——圆形单字(雪松清禍硯)擦净无重影、白卡「保管证/三」干净、彩色底图/logo 无损；海贼王页——底部两行气泡由「第二行原文整行残留+小字挤框」→ 两行译文正常显示、原文擦净、字号正常。耗时 27.7s→15.4s(Otsu 更快)。重复翻译确定性一致(框波动来自识别模型非消字)。
+- PROMPT_VERSION v16-font-gradient → **v111-glyph-otsu-consistency**（缓存失效，确保线上看到新效果）。translate.js 四副本 MD5=661f777f 一致。
+- 部署：后端 publish.js verified，线上固定后端已更新。纯后端热修，前端产物/SW 不变。version web→2.7.0.106.0。
+- 已知边界：模型识别框偏小导致个别竖排小字仍略糊（识别阶段固有问题，非消字算法可解）；Otsu 对极低对比度浅色字可能需人工微调阈值。

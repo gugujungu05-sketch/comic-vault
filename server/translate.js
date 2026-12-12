@@ -65,7 +65,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v16-font-gradient';
+const PROMPT_VERSION = 'v111-glyph-otsu-consistency';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -1421,19 +1421,26 @@ function classifyRegion(ctxData, width, height, r) {
   const W = Math.max(1, x2 - x1), H = Math.max(1, y2 - y1);
   const d = ctxData;
   const at = (x, y) => { const i = (y * width + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
-  // 从框外一圈采样底色（避开文字笔画）
+  // v111 一致性修复：底色必须采【框内】——识别框紧贴文字，框外是彩色背景/人物，
+  // 采框外会把白气泡误判 textured → 走 glyph 逐笔擦 → 擦不净 →「译文盖原文」。
+  // 框内取样用「亮度直方图」：白气泡=绝大多数像素接近纯白（文字笔画是少数暗像素）；
+  // 彩底/纹理气泡=框内近白像素占比低。这样同类气泡走同一路径，效果一致。
   const s = [];
-  const sx = Math.max(1, Math.floor(W / 8)), sy = Math.max(1, Math.floor(H / 8));
-  for (let x = x1; x <= x2; x += sx) { s.push(at(x, Math.max(0, y1 - 4))); s.push(at(x, Math.min(height - 1, y2 + 4))); }
-  for (let y = y1; y <= y2; y += sy) { s.push(at(Math.max(0, x1 - 4), y)); s.push(at(Math.min(width - 1, x2 + 4), y)); }
+  const sx = Math.max(1, Math.floor(W / 10)), sy = Math.max(1, Math.floor(H / 10));
+  for (let y = y1; y <= y2; y += sy) for (let x = x1; x <= x2; x += sx) s.push(at(x, y));
   if (!s.length) return 'solid';
-  let white = 0; const mean = [0, 0, 0];
-  for (const c of s) { if (c[0] > 225 && c[1] > 225 && c[2] > 225) white++; for (let k = 0; k < 3; k++) mean[k] += c[k]; }
+  let nearWhite = 0; const mean = [0, 0, 0];
+  for (const c of s) {
+    // 近白：三个通道都较高且彼此接近（纯白/浅灰气泡底），排除彩色高亮笔画
+    if (c[0] > 208 && c[1] > 208 && c[2] > 208 && Math.max(...c) - Math.min(...c) < 28) nearWhite++;
+    for (let k = 0; k < 3; k++) mean[k] += c[k];
+  }
   for (let k = 0; k < 3; k++) mean[k] /= s.length;
   let varr = 0;
   for (const c of s) for (let k = 0; k < 3; k++) varr += (c[k] - mean[k]) ** 2;
   varr /= s.length * 3;
-  if (white / s.length >= 0.55 && varr < 900) return 'white';
+  // 白底气泡：框内近白像素≥55% → 整框纯白填充（LaMa whiteBoxes），100%擦净、与同类一致。
+  if (nearWhite / s.length >= 0.55) return 'white';
   if (varr > 900) return 'textured';
   return 'solid';
 }
@@ -1615,8 +1622,13 @@ async function translateBuffer(buf, conf) {
         const ratio = (bw * bh) / pageArea;
         const kind = classifyRegion(full.data, width, height, r);
         if (process.env.CV_TRANS_DEBUG) console.log('[v16 debug] region', JSON.stringify({ box: [r.x1|0,r.y1|0,r.x2|0,r.y2|0], effect: r.effect, fontType: r.fontType, gradient: r.gradient, gColor: r.gradientColor, color: r.color, kind, ratio: +ratio.toFixed(3) }));
-        if (kind === 'white') whiteBoxes.push([Math.floor(r.x1), Math.floor(r.y1), Math.ceil(r.x2), Math.ceil(r.y2)]);
-        else aiBoxes.push([Math.floor(r.x1), Math.floor(r.y1), Math.ceil(r.x2), Math.ceil(r.y2)]);
+        // v111 一致性修复：消字框按尺寸加 2~4px padding，覆盖识别框边缘漏掉的文字笔画
+        //（实测气泡框常略小于真实文字，边缘笔画残留→译文盖原文）。渲染仍用原框，不影响排版。
+        const pad = Math.max(2, Math.min(4, Math.round(Math.min(bw, bh) * 0.04)));
+        const eb = [Math.max(0, Math.floor(r.x1 - pad)), Math.max(0, Math.floor(r.y1 - pad)),
+                    Math.min(width, Math.ceil(r.x2 + pad)), Math.min(height, Math.ceil(r.y2 + pad))];
+        if (kind === 'white') whiteBoxes.push(eb);
+        else aiBoxes.push(eb);
       }
       if (aiBoxes.length || whiteBoxes.length) {
         // 彩色/纹理框交给 LaMa AI 重绘；白气泡交给服务端纯白填充（一次搞定，零噪点）
