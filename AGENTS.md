@@ -526,3 +526,10 @@
 - **问题2 一直显示简称**：`SearchPage.tsx:1070` 角色卡主标题原 `{c.short||c.name}` 简称优先 → 改为 `{c.name}` 全名优先，简称移到副行 `简称 {c.short}`（原副行是"全称"）。实测角色卡主标题现为金率音/白思勋/高英恩全名，副行"简称 率音"。
 - **问题3 字体颜色不清楚**：`.char-reveal` 的 `--char-accent` 原为 `var(--ch-deep)`（按角色名 hash 生成的主题深色），某些角色生成的 deep 太暗/太灰，字段标签/小标题/trait 压在弹窗底上对比度不足。改为 `--char-accent: var(--char-fg)` 跟随主题前景，任何角色任何浅/深主题都有对比度；各 motif(ghost-office/idol-stage/magical-girl) 里专门配好的覆盖色不受影响。实测金率音黑暗记录弹窗标签(浅蓝底深字)/正文(白字深底)清晰。
 - 部署：universal-search.js 四副本 MD5 一致(b54b3c7c)；前端 npm run build 新产物 index-ZBGxL9Bw.js+index-ChX21ux4.css 同步 dist-pages 并替换 index.html 引用；本地 8787 重启加载新后端，Playwright 实测三问题均修复。
+
+## v110 翻译破图/在线来源翻译失败修复：取图中转 + 译文图裂图自愈（2026-12-12）—— 用户反馈「漫画翻译后都破图，在线来源里的翻译失败」
+- 用户定位（提问确认）：**网页在线版** + **译文图裂开/加载不出**。据此逐段复现，本地同源翻译全链路正常（在线 rawkuma 图翻译 count=5、结果图 1403x2048 有效、img 正确显示），根因锁定在跨域/取图两处真 bug。
+- **问题1 在线来源翻译失败（后端真 bug，确定性）**：翻译取图 `resolveImageBuffer` 对 `/api/online/img?sid=&u=` 直接 fetch 源站 `real`，**没有走阅读器 display 那样的 wsrv 中转**。NAVER/WEBTOON 韩漫图走 `pstatic.net`（国内 DNS 污染），服务端直连必超时 →「在线来源里的翻译失败」；而阅读器显示走 `/api/online/img` 有 `relayImageUrl()` 中转所以能显示，表现为「能看但翻不了」。修复：translate.js 在线分支补齐中转——`pstatic.net` 先替换 `swebtoon-phinf` 子域再经 `https://wsrv.nl/?url=`，Referer 相应改为 wsrv，与 online.js relayImageUrl 完全一致。四副本(server/host/win-x64/linux-unpacked) MD5=644344d2 一致。
+- **问题2 译文图裂开（前端跨域 URL + 无自愈）**：① `translateOne` 和 pretranslate 把译文图 URL 用 `new URL(r.url, location.origin)` 拼接——在 GitHub Pages 下 location.origin 是**静态站域名**，一旦 `request()` 的 transformResponse 绝对化被跳过，URL 就打到 Pages → 404 裂图。改为 `absoluteUrl(r.url)`（以 apiBase 后端域名补全，对已绝对化地址幂等）。② 译文图 URL 存 localStorage 后固定指向后端缓存图 hash，缓存被清（重翻/revision 变化/其他标签操作）后 `<img>` 404 裂图且无恢复。给 PageMedia img 加 onError：译文图裂时静默重译一次恢复，再失败则回退原图（每页每次挂载最多自愈 1 次防死循环）。
+- 验证：本地 8787 重启后普通在线图翻译回归成功(count=5)；TS 检查通过；新 JS index-Dn4Og05P.js 构建、浏览器实测正常挂载零 JS 错误；publish.js 发布后端 verified:true，线上 runtime 从 2.7.0.103.0 更新为 **2.7.0.104.0**，线上 /translate/test 通过。
+- 部署：后端 publish.js 发布；前端新产物 index-Dn4Og05P.js+index-ChX21ux4.css 同步 dist-pages、删旧 hash 资源、SW v122→v123 强制旧缓存用户刷新；version web→2.7.0.105.0（客户端不重打包）。

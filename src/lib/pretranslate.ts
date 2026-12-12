@@ -1,4 +1,4 @@
-import { translation } from './api';
+import { translation, absoluteUrl } from './api';
 import { pageKey, readTranslations, writeTranslation, type TransJob } from './translateStore';
 
 /**
@@ -89,7 +89,8 @@ class PretranslateManager {
       this.patch({ currentLabel: `${job.chapterTitle} · 第 ${job.pageIdx + 1} 页` });
       try {
         const r = await translation.page(job.url);
-        const url = r.url.startsWith('/') ? new URL(r.url, location.origin).href : r.url;
+        // ★跨域修复：译文图地址用后端域名补全（apiBase），不能用 location.origin（Pages 静态站会 404 裂图）
+        const url = absoluteUrl(r.url);
         writeTranslation(job.comicId, job.title, job.chapterId, job.pageIdx, url);
         this.patch({ done: this.state.done + 1 });
       } catch {

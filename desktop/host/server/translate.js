@@ -300,7 +300,18 @@ async function resolveImageBuffer(url) {
     if (!headers.Referer && !headers.referer) {
       headers.Referer = `${source?.baseUrl || ('https://' + new URL(real).host)}/`;
     }
-    let buf = await fetchBuffer(real, headers);
+    // ★在线来源翻译取图必须与阅读器显示走同一条中转链路：pstatic.net（NAVER/WEBTOON 韩漫）
+    //   在多数网络下被 DNS 污染，服务端直连必超时 → 「在线来源里的翻译失败」。
+    //   online.js 的 /api/online/img 已用 wsrv.nl 中转，这里翻译取图原先漏了，导致「能显示但翻译不了」。
+    //   补齐：被污染的 CDN 先替换 swebtoon-phinf 子域再走 wsrv，与 online.js relayImageUrl 完全一致。
+    let fetchUrl = real;
+    if (/^https?:\/\/[a-z0-9.-]*pstatic\.net\//i.test(real)) {
+      const fixed = real.replace('webtoon-phinf.pstatic.net', 'swebtoon-phinf.pstatic.net');
+      fetchUrl = 'https://wsrv.nl/?url=' + encodeURIComponent(fixed);
+      // 走 wsrv 中转时，Referer 应指向 wsrv 而非被污染的源站，否则中转请求可能被源站 403
+      if (!headers.Referer && !headers.referer) headers.Referer = 'https://wsrv.nl/';
+    }
+    let buf = await fetchBuffer(fetchUrl, headers);
     // 在线源图片常是 avif / 混淆字节，直接送模型会 Unsupported image type → 按源声明的解码方案归一化
     if (!looksLikeImage(buf) || /\.(avif|heif|heic)(\?|$)/i.test(real) || (source && jsImageDecode(source))) {
       try {

@@ -3,9 +3,9 @@ import type { Chapter, Page, ReaderFilter, ReaderPrefs } from '../types';
 import { Icon } from './Icon';
 import { PageEditor } from './PageEditor';
 import { saveImageToDevice } from '../lib/util';
-import { translation } from '../lib/api';
+import { translation, absoluteUrl } from '../lib/api';
 import {
-  comicKeyOf, pageKey, readTranslations, subscribeTranslations, writeTranslation, clearTranslations, jobsFromComic,
+  comicKeyOf, transKey, pageKey, readTranslations, subscribeTranslations, writeTranslation, clearTranslations, jobsFromComic,
 } from '../lib/translateStore';
 import { pretranslate, type PretranslateState } from '../lib/pretranslate';
 import { THEMES, normalizeTheme } from '../lib/themes';
@@ -74,13 +74,14 @@ function mediaIsWide(m: MediaPage | undefined): boolean {
 }
 
 /** 统一渲染一页媒体：完整页→img；拆出的左/右半→同一张图按背景定位裁一半。 */
-function PageMedia({ m, className, style, alt, loading, onLoad, draggable, overrideUrl }: {
+function PageMedia({ m, className, style, alt, loading, onLoad, onError, draggable, overrideUrl }: {
   m: MediaPage;
   className: string;
   style?: CSSProperties;
   alt?: string;
   loading?: 'eager' | 'lazy';
   onLoad?: () => void;
+  onError?: () => void;
   draggable?: boolean;
   overrideUrl?: string;
 }) {
@@ -93,6 +94,7 @@ function PageMedia({ m, className, style, alt, loading, onLoad, draggable, overr
         alt={alt}
         loading={loading}
         onLoad={onLoad}
+        onError={onError}
         draggable={draggable}
         style={style}
       />
@@ -605,7 +607,10 @@ export function ReaderView({
   async function translateOne(ci: number, idx: number, p: Page): Promise<boolean> {
     try {
       const r = await translation.page(p.url!);
-      const url = r.url.startsWith('/') ? new URL(r.url, location.origin).href : r.url;
+      // ★跨域修复：译文图地址必须用后端域名（absoluteUrl 以 apiBase 补全），
+      //   不能用 location.origin——那是 Pages 静态站域名，拼出来 404 裂图。
+      //   absoluteUrl 对已转换的绝对地址幂等，绝不重复拼接。
+      const url = absoluteUrl(r.url);
       writeTranslation(comicId, title, chapters[ci]?.id || String(ci), idx, url);
       return true;
     } catch (err) {
@@ -613,6 +618,22 @@ export function ReaderView({
       return false;
     }
   }
+
+  /** ★译文图裂图自愈：缓存图被清/URL 失效时 <img> 会 onError，这里静默重译一次恢复，
+   *   重译仍失败则回退原图（清掉该页译文缓存），绝不把裂图留给用户。每页每次挂载最多自愈 1 次，防死循环。 */
+  const transRetryRef = useRef<Record<string, number>>({});
+  const handleTranslatedImageError = useCallback((ci: number, idx: number) => {
+    const k = tkey(ci, idx);
+    const retried = transRetryRef.current[k] || 0;
+    const page = chapters[ci]?.pages?.[idx];
+    const map = readTranslations(comicId, title);
+    delete map[k];
+    try { localStorage.setItem(transKey(comicId, title), JSON.stringify(map)); } catch { /* 忽略 */ }
+    setTranslated(readTranslations(comicId, title));
+    if (retried >= 1 || !page?.url) return; // 已重试过仍裂 / 无原图：回退原图即可
+    transRetryRef.current[k] = retried + 1;
+    void translateOne(ci, idx, page); // 静默重译一次，成功后写入新 URL
+  }, [tkey, chapters, comicId, title, translateOne]);
 
   /** AI 翻译「当前正在看的这一页」——按视口定位，链式滚动也能翻到哪译到哪。 */
   async function translateCurrent() {
@@ -1124,6 +1145,7 @@ export function ReaderView({
                       m={m}
                       className={mode === 'webtoon' ? 'webtoon-page' : 'cont-page'}
                       overrideUrl={showTranslated(srow.ci, m.origIdx) ? translated[tkey(srow.ci, m.origIdx)] : undefined}
+                      onError={showTranslated(srow.ci, m.origIdx) ? () => handleTranslatedImageError(srow.ci, m.origIdx) : undefined}
                       alt={mediaIsWide(m) ? '跨页大图' : `${chapters[srow.ci]?.title || ''} 第 ${srow.pi + 1} 页${m.half === 'l' ? '（左）' : m.half === 'r' ? '（右）' : ''}`}
                       loading={ri < 3 ? 'eager' : 'lazy'}
                       style={{ maxWidth: fit === 'original' ? `${zoom * 100}%` : undefined }}
@@ -1155,6 +1177,7 @@ export function ReaderView({
               m={m}
               className=""
               overrideUrl={showTranslated(chapterIndex, m.origIdx) ? translated[tkey(chapterIndex, m.origIdx)] : undefined}
+              onError={showTranslated(chapterIndex, m.origIdx) ? () => handleTranslatedImageError(chapterIndex, m.origIdx) : undefined}
               alt={`第 ${pageIndex + i + 1} 页${m.half === 'l' ? '（左）' : m.half === 'r' ? '（右）' : ''}`}
               draggable={false}
               onLoad={() => setLoaded(true)}
