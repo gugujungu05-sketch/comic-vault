@@ -55,7 +55,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v13-context-quality';
+const PROMPT_VERSION = 'v15-erase-fx';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -191,15 +191,18 @@ function cfg() {
   //        视觉永远交给稳定的 glm-4.5v。textModel 显式配置优先。
   let textModel = String(t.textModel || '');
   if (!textModel) {
-    // 文本翻译模型实测（2026-12-06 真实台词「监视と追跡、自律式発信機」）：
-    //  - glm-4-plus  ：「监视、追踪，还有自律信标，我们各有所长」——通顺、像人话，最佳。
-    //  - glm-4-flash ：「关注和追踪，自发的发射器」——机翻腔，用户吐槽的读不懂。
-    //  - glm-5.3-flash：40s 超时；glm-4.6：截断；glm-4.5-air：空返回——均不可用。
-    // 用户显式配置 textModel 时尊重其选择；否则 bigmodel 默认用实测最佳的 glm-4-plus。
-    textModel = isBigmodel ? 'glm-4-plus' : (userModelRaw || 'glm-4-flash');
+    // 文本翻译模型实测（2026-12-11 真实台词批量对照 VeneraX）：
+    //  - glm-4-plus  ：「如果我赢了，你就必须放了西莉亚 / 莱昂哈特大人…… / 想再和你谈一次」——口语、自然，最佳。
+    //  - glm-5.3-flash：无 prompt 时「还西莉亚自由」机翻腔；有完整 prompt 时反而不错，但不稳定。
+    //  - glm-4-flash ：「释放西莉亚」书面腔；glm-4.6/4.5-air 输出空/截断——均不可用。
+    // 关键：即使 model 配成 glm-5.3-flash（纯文本），textModel 也必须独立选实测最佳的 glm-4-plus，
+    //       不能 fallback 到 userModelRaw=glm-5.3-flash（那是检测模型的坏配置，不是翻译模型）。
+    textModel = isBigmodel ? 'glm-4-plus' : (userModelRaw || 'glm-4-plus');
   }
-  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-5\.3-flash)$/i.test(textModel)) textModel = 'glm-4-plus';
-  // 谷歌免费后端需要一个视觉模型来识别文字框（参考 Venera：本机 OCR，这里用视觉模型代替本机 OCR）。
+  // 文本模型若被误配成视觉/思考模型（会输出空或截断），统一修到 glm-4-plus。
+  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-4\.6v|glm-5\.3-flash|glm-4\.1v-thinking-flash)$/i.test(textModel)) textModel = 'glm-4-plus';
+  // 视觉检测模型：必须用 glm-4.5v（实测坐标准、不输出思考链污染 JSON）。
+  // glm-4.1v-thinking-flash 会在 JSON 前输出一大段「不对，应该…逐个列出」思考文本 → extractJson 提取失败 = 漏框/不翻。
   let detectorModel = String(t.detectorModel || 'glm-4.5v');
   if (isBigmodel && BAD_VISION.test(detectorModel)) detectorModel = 'glm-4.5v';
   const sourceLang = String(t.sourceLang || 'auto');
@@ -412,10 +415,12 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 必须框（VeneraX 会漏、你必须框住，这是超越它的关键）：
 - 对白气泡里的台词、旁白框里的叙述、拟声词（如「ドキ」「バン」「ザア」）
 - 【彩色文字】红色/彩色/白色的署名与版权行（如顶部红字「原作くーぐるです」「キャラクター原案さなだイスイ」）、彩色台词、彩色拟声词——哪怕字小、哪怕在页边页角，都要逐一框住并抄录原文
+- 【角色照片旁的单字圆圈标记】封面人物头像下方/旁边的圆圈或方块里的单个汉字（如「雪」「松」「清」「禍」「硯」这类）——这是角色名/属性标注，必须逐个框住，一个都不能漏！实测这类最容易被漏掉。
+- 【口袋卡/票/证件上的小字】如「預り証」「言」这类白卡片上的字，逐字框住
 - 指示牌/信件/手机屏幕/书籍封面上的短文
-- 竖排文字（日文漫画极多，务必逐列识别）
+- 竖排文字（日文漫画极多，务必逐列识别；页边最外侧那一列小字尤其容易漏，务必单独框）
 绝对不要框：
-- 作品名的巨大logo图形本身（如封面占半屏的「戦」「オダロク」那种纯装饰美术字）——这类是标题装饰不是对白，框了会导致译文巨大乱飞
+- 作品名的巨大logo图形本身（如封面占半屏的装饰美术字）——这类是纯装饰不是可读对白。但 logo 里若夹着可读的小字说明（如「怪盗活劇 堂々開幕！」「田中ストライクが描く」），这些小字要单独框，不能因为挨着 logo 就跳过
 - 纯背景纹样、无文字意义的色块、页码数字
 判断口诀：只要这一处是「能读懂的句子/名字/拟声」，无论黑白彩色、无论大小位置，都要框；只有纯装饰图形logo才跳过。
 每一只框必须【紧贴一处文字段落】，单行文字的框高度可以小（10~60），宽高原则上不超过整幅画面的 30%；一个气泡内有多行时框住整个气泡文字块即可，但绝不要把人物/背景一起框进去。一处文字折行时（如「LEONHARDT-」/「SAMA...」），要把所有行都包进同一个框，不能只框第一行。
@@ -429,7 +434,13 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 - stroke：文字描边/轮廓颜色十六进制；无描边给空字符串。
 - bold：粗体为true；italic：倾斜为true。
 - glow：文字带发光/阴影特效为true。
-- effect：特效字类型——"none"/"sound"(拟声词)/"explosion"(爆炸式放射)/"speed"(速度线)/"outline"(重描边)。
+- effect：特效字类型（决定译文美术风格，务必准确判断）——
+  "none"=普通对白/旁白（白白净净的气泡字）；
+  "sound"=拟声/拟态词（如「ドキ」「バン」「ゴゴゴ」，字粗壮、常无气泡直接画在画面上）；
+  "explosion"=爆炸/冲击大字（如「ドーン」「バキッ」，带放射线、字形夸张变形）；
+  "speed"=速度线字（斜体、带残影，如「ビュン」）；
+  "outline"=重描边艺术字（多层白边黑心、空心描边字）。
+  判断口诀：字是否明显比普通对白粗大/变形/带特效线？是→按类型选，否→none。
 只输出JSON，不要任何解释。`;
 
 /**
@@ -446,15 +457,16 @@ async function detectRegions(conf, buf, overridePrompt = null) {
   const thinking = isBigmodel ? { type: 'disabled' } : null;
   const primary = conf.provider === 'google' ? conf.detectorModel : conf.model;
 
-  // 构造待发送图片：限制宽 1100；超长图按「整页高度不超过 2600」切成多段
+  // 构造待发送图片：限制宽 1600（实测 1100 时角色照片旁的圆圈小字「雪/松/清/禍」与页边署名漏框，
+  // 提到 1600 后小字清晰可辨；质量优先，预翻译是后台队列，慢一点可接受）；超长图按段高切分。
   const segments = [];
   if (sharp) {
     try {
       const meta = await sharp(buf).metadata();
       const W = meta.width || 1000, H = meta.height || 1400;
-      const scaleW = Math.min(W, 1100);
+      const scaleW = Math.min(W, 1600);
       const scaledH = Math.round(H * scaleW / W);
-      const segH = Math.round(2600 * scaleW / 1100);
+      const segH = Math.round(3200 * scaleW / 1600);
       const segs = Math.max(1, Math.ceil(scaledH / segH));
       for (let s = 0; s < segs; s++) {
         const top = Math.floor(s * H / segs);
@@ -487,8 +499,13 @@ async function detectRegions(conf, buf, overridePrompt = null) {
       }
       // 多段结果合并：模型对每段返回 0-1000 的段内纵坐标，换算回整页比例
       if (all.length === 1) return all[0].raw;
+      /* ★致命 bug 修复（2026-12-12）：模型返回常带 ```json 围栏 / 前后说明文字，
+         旧代码用裸 JSON.parse(raw) → 解析失败 → j=null → regions 全空。
+         结果：所有「长图（彩漫几乎都是长图，>2600px 被切段）」必报「文字识别失败」，
+         而短页走单段路径（内部 extractJson 能剥围栏）正常——这就是彩页/长条漫翻不出的真凶。
+         改用 extractJson（剥围栏 + 括号配平 + 多块取 regions）后再合并。 */
       return JSON.stringify(all.map(({ raw, seg }) => {
-        let j; try { j = JSON.parse(raw); } catch { j = null; }
+        let j; try { j = extractJson(raw); } catch { j = null; }
         const regions = j?.regions || (Array.isArray(j) ? j : []) || [];
         return { regions: regions.map((r) => {
           const box = r.box || r.bbox || r.rect || r.coords;
@@ -510,7 +527,9 @@ async function detectRegions(conf, buf, overridePrompt = null) {
 function looksUntranslated(translation, original) {
   const t = String(translation || '').replace(/\s+/g, ' ').trim();
   const o = String(original || '').replace(/\s+/g, ' ').trim();
-  if (!t || !o) return false;
+  // 空译文 + 原文含外语字符 → 视为未翻译（触发强制重译）。原文是纯符号/省略号时不算。
+  if (!t) return /[A-Za-z\u3040-\u30ff\uac00-\ud7af]/.test(o);
+  if (!o) return false;
   // 情况1：译文=原文且原文含拉丁/假名/韩文 → 完全没翻
   if (t === o && /[A-Za-z\u3040-\u30ff\uac00-\ud7af]/.test(o)) return true;
   // 情况2：译文里仍有连续2个以上假名/韩文（原文有假名时）——没翻干净，强制音译成汉字
@@ -552,6 +571,10 @@ async function translateTexts(conf, texts, sourceName) {
     throw lastErr || new Error('文本翻译失败');
   };
   let translated = await callBatch(texts, false);
+  // 模型偶尔返回的数组比输入短 → 缺失项补空串（undefined 会让下游回退成原文韩文/日文）。
+  if (!Array.isArray(translated) || translated.length < texts.length) {
+    translated = texts.map((_, i) => (Array.isArray(translated) && translated[i] != null) ? translated[i] : '');
+  }
   // 兜底：把「没翻」的条目挑出来，用强制提示单独重译一次（避免整页英文原样保留）
   const badIdx = texts.map((o, i) => looksUntranslated(translated[i], o) ? i : -1).filter((i) => i >= 0);
   if (badIdx.length) {
@@ -742,23 +765,37 @@ function zhCode(lang) {
 
 function extractJson(raw) {
   let s = String(raw || '').trim();
-  // 关键修复：thinking 模型（glm-4.1v-thinking-flash / glm-4.6v 等）会把思考链写进 content：
-  //   <think>先看左上角……再判断竖排……</think>{"regions":[...]}
-  // 之前直接找第一个 { 会命中思考链里的文本，导致 JSON 解析失败 = "翻译没文字"。
-  // 这里先剥掉 <think>...</think>（含未闭合的 <think> 前缀），再取正文。
+  // 关键修复：thinking 模型会把思考链写进 content，形态有两种：
+  //  ① <think>...</think>{"regions":[...]}  —— 带标签
+  //  ② 裸文本「不对，应该每个文字都要单独处理。重新来：1. … 现在构建 JSON：{"regions":[...]}」
+  //     —— glm-4.1v-thinking-flash 实测形态，没有 <think> 标签。
+  // 之前只剥 <think> + 找第一个 {：形态②会命中思考文本里的数字/引号导致解析失败 = 漏框不翻。
+  // 策略：先剥 <think>；然后从【所有括号配平的 JSON 对象】里挑出含 "regions" 的那个（通常最后一个才是真结果）。
   s = s.replace(/<think>[\s\S]*?<\/think>/gi, '');
-  s = s.replace(/<think>[\s\S]*$/i, ''); // 思考链未闭合时，丢弃 <think> 之后全部
+  s = s.replace(/<think>[\s\S]*$/i, '');
   s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  // 只取第一个完整 JSON 对象（括号配平）——模型偶尔把同一段 JSON 输出两遍，
-  // 用 first/lastIndexOf 会把两段拼在一起导致解析失败。
-  const first = s.indexOf('{');
-  if (first >= 0) {
-    let depth = 0, last = -1;
-    for (let i = first; i < s.length; i++) {
-      if (s[i] === '{') depth++;
-      else if (s[i] === '}') { depth--; if (depth === 0) { last = i; break; } }
+
+  // 扫描所有顶层大括号块（括号配平），优先返回含 "regions" 且能解析的最大块。
+  const jsonBlocks = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '{') continue;
+    let depth = 0, inStr = false, esc = false, last = -1;
+    for (let j = i; j < s.length; j++) {
+      const ch = s[j];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (depth === 0) { last = j; break; } }
     }
-    if (last > first) s = s.slice(first, last + 1);
+    if (last > i) { jsonBlocks.push(s.slice(i, last + 1)); i = last; }
+  }
+  // 从后往前找含 regions 的块（思考模型最后才给最终 JSON）
+  for (let k = jsonBlocks.length - 1; k >= 0; k--) {
+    if (!/"regions"\s*:/.test(jsonBlocks[k])) continue;
+    try {
+      const obj = JSON.parse(jsonBlocks[k]);
+      if (Array.isArray(obj?.regions)) return obj;
+    } catch { /* 这个块坏了，继续找前一个 */ }
   }
   try { return JSON.parse(s); }
   catch (e) {
@@ -869,7 +906,9 @@ function parseRegions(raw, width, height) {
 }
 
 /** 框合理性过滤：模型常把「装饰艺术大字/整块画面」当文字框，导致译文撑成巨字乱盖。
-    这里按面积占比、宽高占比、单字面积、重叠去重四道关卡剔除异常框，从源头杜绝排版灾难。 */
+    这里按面积占比、宽高占比、单字面积、重叠去重四道关卡剔除异常框，从源头杜绝排版灾难。
+    v15：特效字（拟声/爆炸/速度/重描边）天生巨大，单独放宽限制——否则竖排拟声字被「宽<28%」误杀，
+    整页只剩底部水印，正是用户看到的「带特效字的页根本翻不出来」。 */
 function sanitizeRegions(regions, width, height) {
   const pageArea = width * height;
   const capFont = Math.max(12, Math.min(height * 0.055, 58)); // 单字上限，与渲染端一致
@@ -878,19 +917,34 @@ function sanitizeRegions(regions, width, height) {
     const w = r.x2 - r.x1, h = r.y2 - r.y1;
     if (w < 8 || h < 8) continue;                       // 太小，噪点框
     const area = w * h;
-    if (area / pageArea > 0.22) continue;               // 单框超过整页 22%：几乎必是装饰大字/整块画面
-    // 横排框过宽（>62% 页宽）或过高（>55% 页高）都可疑；竖排允许高但不允许宽
-    if (r.vertical) {
-      if (w > width * 0.28) continue;
-    } else {
-      if (w > width * 0.62 || h > height * 0.55) continue;
-    }
-    // 单字平均占用面积过大：文字不可能这么稀 → 框里混进了背景/人物
+    const ratio = area / pageArea;
     const n = Math.max(1, [...(r.translation || '')].length);
-    if (area / n > (capFont * 1.8) ** 2) continue;
-    kept.push(r);
+    // 启发式识别「未标注但明显是特效字」：少字(≤6)、面积占比大(≥3.5%)、字形夸张 → 补标 sound/explosion
+    let effect = r.effect;
+    if (effect === 'none' && n <= 6 && ratio >= 0.035 && (r.vertical ? h > w * 1.3 : (w > height * 0.12 || h > height * 0.10))) {
+      effect = r.bold ? 'explosion' : 'sound';
+    }
+    const isFx = ['sound', 'explosion', 'speed', 'outline'].includes(effect);
+    // 特效字：放宽到 40% 页面积 / 竖排宽 45% 页宽 / 横排宽 80% / 高 70%
+    const maxRatio = isFx ? 0.42 : 0.22;
+    if (ratio > maxRatio) continue;
+    if (r.vertical) {
+      if (w > width * (isFx ? 0.5 : 0.28)) continue;
+    } else {
+      if (w > width * (isFx ? 0.8 : 0.62) || h > height * (isFx ? 0.72 : 0.55)) continue;
+    }
+    // 单字平均占用面积过大：文字不可能这么稀 → 框里混进了背景/人物。
+    // 特效字例外：艺术大字字形稀疏、外框巨大（单字「唰」框可有 195×356），不能按密度卡死。
+    if (!isFx) {
+      const n2 = Math.max(1, [...(r.translation || '')].length);
+      if (area / n2 > (capFont * 1.8) ** 2) continue;
+    }
+    kept.push({ ...r, effect });
   }
-  // 重叠去重：两个框 IoU > 0.55 时保留面积更小（更贴字）的那个
+  // 重叠去重：两个框 IoU 超阈值时视为同一处文字。
+  // v15：特效字（拟声/爆炸大字）识别波动大，同一片拟声词常被两次识别成略有偏移的两个框
+  //      （实测「콰콰앙」explosion + 「剣剣」sound 叠在同处 → 两套译文重影）。特效字用更低阈值 0.30
+  //      合并，且保留译文更长（信息更全）的那条，避免重影叠字。
   const iou = (a, b) => {
     const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1));
     const iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
@@ -899,15 +953,20 @@ function sanitizeRegions(regions, width, height) {
     const ua = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter;
     return ua > 0 ? inter / ua : 0;
   };
+  const isFxC = (r) => ['sound', 'explosion', 'speed', 'outline'].includes(r.effect);
   const dedup = [];
   for (const r of kept) {
     let dup = false;
     for (let i = 0; i < dedup.length; i++) {
-      if (iou(r, dedup[i]) > 0.55) {
+      const thr = (isFxC(r) || isFxC(dedup[i])) ? 0.30 : 0.55;
+      if (iou(r, dedup[i]) > thr) {
         dup = true;
         const aArea = (r.x2 - r.x1) * (r.y2 - r.y1);
         const bArea = (dedup[i].x2 - dedup[i].x1) * (dedup[i].y2 - dedup[i].y1);
-        if (aArea < bArea) dedup[i] = r;
+        // 特效字保留译文更长的；普通字保留面积更小（更贴字）的
+        if (isFxC(r) || isFxC(dedup[i])) {
+          if ([...(r.translation || '')].length > [...(dedup[i].translation || '')].length) dedup[i] = r;
+        } else if (aArea < bArea) dedup[i] = r;
         break;
       }
     }
@@ -929,6 +988,7 @@ function mergeRegionSets(sets) {
     return ua > 0 ? inter / ua : 0;
   };
   const out = [];
+  const isFxC = (r) => ['sound', 'explosion', 'speed', 'outline'].includes(r.effect);
   for (const set of sets) {
     for (const r of set) {
       let merged = false;
@@ -937,8 +997,11 @@ function mergeRegionSets(sets) {
         const sameText = norm(e.translation) === norm(r.translation)
           || (norm(e.translation) && norm(r.translation) &&
               (norm(e.translation).includes(norm(r.translation)) || norm(r.translation).includes(norm(e.translation))));
-        if (iou(r, e) > 0.5 && sameText) {
-          // 同一处文字：保留文本更完整的那个框
+        // v15：同一片特效字被两次识别成不同原文（「콰콰앙」/「剣剣」）且高度重叠 → 视为同一处，
+        // 保留译文更长的那条，避免两套译文叠在一起重影。普通文字仍要求文字相同才合并
+        //（保留「两行红字署名」这类确实不同、位置又接近的框）。
+        const fxOverlap = (isFxC(r) || isFxC(e)) && iou(r, e) > 0.35;
+        if ((iou(r, e) > 0.5 && sameText) || fxOverlap) {
           if (String(r.translation || '').length > String(e.translation || '').length) out[i] = r;
           merged = true;
           break;
@@ -956,15 +1019,23 @@ function mergeRegionSets(sets) {
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/** 稳健的中位色：从边缘采样点里取中位数，抗描边/噪点干扰，避免取到脏像素。 */
-function medianColor(samples) {
-  const out = [];
-  for (let k = 0; k < 3; k++) {
-    const vals = samples.map((s) => s[k]).sort((a, b) => a - b);
-    out.push(vals[Math.floor(vals.length / 2)] || 0);
+  /** 稳健的中位色：从边缘采样点里取中位数，抗描边/噪点干扰，避免取到脏像素。 */
+  function medianColor(samples) {
+    const out = [];
+    for (let k = 0; k < 3; k++) {
+      const vals = samples.map((s) => s[k]).sort((a, b) => a - b);
+      out.push(vals[Math.floor(vals.length / 2)] || 0);
+    }
+    return out;
   }
-  return out;
-}
+  /** v14：气泡底色判定——漫画 90% 文字在纯白/近白气泡里。
+      采样点里「近白像素占比」高 ⇒ 判定白气泡，直接用纯白填充（不会被描边/文字黑像素污染成灰色）。
+      这是消字质量的最大提升：白气泡擦完应该和原生白纸一模一样，而不是灰蒙蒙一块。 */
+  function isWhiteBubble(samples) {
+    let white = 0;
+    for (const s of samples) if (s[0] > 225 && s[1] > 225 && s[2] > 225) white++;
+    return white / Math.max(1, samples.length) >= 0.55;
+  }
 
 /** AI 修复补图（消字）：擦掉原文，让译文落在干净底图上。
     - smart（默认，仿 Venera「智能消除」）：纯色气泡用边缘中位色 + 双线性过渡；纹理背景用
@@ -985,13 +1056,23 @@ function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 
     const i = (y * width + x) * 4;
     d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2];
   };
-  // 采样文字框外围一圈像素，估计背景色并判断纹理强度
+  // v14：采样文字框外围「环带」——不是贴边 1px（那会采到文字抗锯齿边缘的灰/黑像素，
+  // 把白气泡误判成灰底、擦完发灰）。改为在框外 pad~pad*3 的距离上采多圈，取更纯净的底色。
+  const SAMPLE_PAD = Math.max(pad * 3, 10);
   function edgeSamples(x1, y1, x2, y2) {
     const s = [];
-    const stepX = Math.max(1, Math.floor((x2 - x1) / 6));
-    const stepY = Math.max(1, Math.floor((y2 - y1) / 6));
-    for (let x = x1; x <= x2; x += stepX) { s.push(at(x, Math.max(0, y1 - pad))); s.push(at(x, Math.min(height - 1, y2 + pad))); }
-    for (let y = y1; y <= y2; y += stepY) { s.push(at(Math.max(0, x1 - pad), y)); s.push(at(Math.min(width - 1, x2 + pad), y)); }
+    const stepX = Math.max(1, Math.floor((x2 - x1) / 8));
+    const stepY = Math.max(1, Math.floor((y2 - y1) / 8));
+    for (let x = x1; x <= x2; x += stepX) {
+      for (const off of [pad, SAMPLE_PAD]) {
+        s.push(at(x, Math.max(0, y1 - off))); s.push(at(x, Math.min(height - 1, y2 + off)));
+      }
+    }
+    for (let y = y1; y <= y2; y += stepY) {
+      for (const off of [pad, SAMPLE_PAD]) {
+        s.push(at(Math.max(0, x1 - off), y)); s.push(at(Math.min(width - 1, x2 + off), y));
+      }
+    }
     return s;
   }
   function isTextured(samples) {
@@ -1014,12 +1095,17 @@ function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 
     const samples = edgeSamples(x1, y1, x2, y2);
     const base = medianColor(samples);
     const textured = isTextured(samples);
+    const whiteBubble = !textured && isWhiteBubble(samples);
     for (let y = oy1; y <= oy2; y++) {
       for (let x = ox1; x <= ox2; x++) {
         let c;
         if (eraseMode === 'solid') {
           // 色块遮盖：整框统一中位色，最快最干净（边界略硬，用户可对比选择）
           c = base;
+        } else if (whiteBubble) {
+          // v14 白气泡：直接纯白填充，和原生白纸完全一致——这才是「消字干净」。
+          // 只用 base 的近白值（>240 才保留，否则纯白），避免任何灰边残留。
+          c = (base[0] > 240 && base[1] > 240 && base[2] > 240) ? base : [255, 255, 255];
         } else if (textured) {
           // 纹理背景：用框四边「紧邻」像素做双线性插值，向外渐变延续底色/网点走向；
           // 关键是只取贴边 1px 的样本，绝不镜像远处像素——否则会把人物脸/衣服复制进气泡。
@@ -1075,8 +1161,11 @@ function drawBubbleBackdrops(ctx, width, height, regions, conf) {
         lum += (0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2]); n++;
       }
     }
-    const isDarkBg = n > 0 && (lum / n) < 128;
-    ctx.fillStyle = isDarkBg ? 'rgba(0,0,0,0.30)' : 'rgba(255,255,255,0.42)';
+    const avgLum = n > 0 ? lum / n : 255;
+    const isDarkBg = avgLum < 128;
+    // v14：白底气泡（消字后已是纯白）不需要铺底——铺了反而灰蒙蒙。只有深底或中间调才铺。
+    if (avgLum >= 225) continue;
+    ctx.fillStyle = isDarkBg ? 'rgba(0,0,0,0.30)' : 'rgba(255,255,255,0.32)';
     const pad = 2, rad = Math.min(8, H / 4);
     ctx.beginPath();
     const bx = x1 - pad, by = y1 - pad, bw = W + pad * 2, bh = H + pad * 2;
@@ -1103,6 +1192,7 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
   ctx.save();
   ctx.textBaseline = 'top';
   for (const r of regions) {
+    if (r.keepOriginal) continue; // 翻译失败保留原文：不渲染
     // 跟随原文：主体色、描边色都优先用模型识别到的原文字样；关闭或识别不到时回退全局设置
     const ink = conf.autoStyle && r.color ? r.color : conf.inkColor;
     // 描边色：优先识别到的原文描边；否则按主体色明暗自动配对比色（浅字深边、深字浅边）
@@ -1120,7 +1210,10 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     const glow = conf.autoStyle && (r.glow || r.effect === 'explosion');
     const W = r.x2 - r.x1, H = r.y2 - r.y1;
     const text = r.translation;
-    const style = { ink, outline, family, skew, glow, effect: r.effect || 'none' };
+    // 特效字允许突破常规字号上限（按框尺寸自适应），普通对白仍严格受限。
+    const isFxBox = conf.autoStyle && ['sound', 'explosion', 'speed', 'outline'].includes(r.effect);
+    const fxCap = isFxBox ? Math.max(FONT_CAP, Math.floor(Math.min(W, H) * 0.9)) : FONT_CAP;
+    const style = { ink, outline, family, skew, glow, effect: r.effect || 'none', cover: false };
     // 倾斜：以文字框中心为原点做水平错切，仿佛原文斜体/速度字
     ctx.save();
     if (skew) {
@@ -1136,13 +1229,13 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
         const perCol = Math.max(1, Math.floor((H - 2) / (size + 1)));
         return cols * perCol >= chars.length && size + 1 <= W;
       };
-      let lo = 8, hi = Math.max(8, Math.floor(FONT_CAP));
+      let lo = 8, hi = Math.max(8, Math.floor(fxCap));
       let fontSize = 8;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         if (vFits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
-      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, Math.max(8, Math.floor(FONT_CAP)));
+      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, Math.max(8, Math.floor(fxCap)));
       ctx.font = fontOf(fontSize);
       const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
       const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
@@ -1168,7 +1261,7 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
       // 实测红字署名被渲染成 58px 撑满整行、顶到页边，远大于原著的小署名；
       // 缩小到 55% 既贴字又精致，正文气泡不受影响（气泡不会落在页边 5% 内）。
       const isEdgeNote = pageHeight > 0 && (r.y2 < pageHeight * 0.05 || r.y1 > pageHeight * 0.95);
-      const cap = isEdgeNote ? Math.max(10, Math.floor(FONT_CAP * 0.55)) : Math.max(8, Math.floor(FONT_CAP));
+      const cap = isFxBox ? Math.floor(fxCap) : (isEdgeNote ? Math.max(10, Math.floor(FONT_CAP * 0.55)) : Math.max(8, Math.floor(FONT_CAP)));
       let lo = 8, hi = cap;
       // 若字号 8 都放不下（字太多框太小），维持 8 并通过 increased line 显示，不无限缩
       let fontSize = 8;
@@ -1198,39 +1291,167 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
   ctx.restore();
 }
 
-/** 仿汉化组字迹：描边宽度随字号自适应，发光字加同色辉光，特效字双层描边增强辨识。 */
+/** 仿汉化组字迹 + v15 特效字原样还原。
+ *  普通对白：自适应描边；发光字：同色辉光。
+ *  特效字（effect）按识别类型还原原作美术：
+ *    - explosion 爆炸字：白色粗描边 + 深色外描边 + 8 向放射短线（冲击感）
+ *    - sound 拟声字：超粗白描边 + 深色外描边 + 实心投影（拟声词厚重感）
+ *    - speed 速度字：多重水平错位描边（速度残影，配合 renderRegions 的倾斜变换）
+ *    - outline 重描边字：三层对比描边
+ */
 function drawChar(ctx, text, x, y, style, conf, fontSize) {
-  const { ink, outline, glow, effect } = style;
-  const strokeW = clamp(Math.round(fontSize * 0.11), 1.5, 5);
-  // 发光/爆炸特效：先铺一层同色柔光
+  const { ink, outline, glow, effect, cover } = style;
+  const light = isLightColor(ink);
+  const contrast = light ? '#1a1a1a' : '#ffffff';
+  // 特效字（含覆盖式）：厚重对比描边 + 实心填充，描边随字号但封顶，绝不糊成色块。
+  // （曾用 fontSize*0.22×2 超粗描边做“覆盖”，177px 字号→78px 描边把整字糊成白色圆角块，已废弃。）
+  const isFx = conf.autoStyle && ['sound', 'explosion', 'speed', 'outline'].includes(effect);
+  const strokeW = cover
+    ? clamp(Math.round(fontSize * 0.13), 3, 14)
+    : clamp(Math.round(fontSize * 0.11), 1.5, 5);
+
+  // 发光：先铺柔光底
   if (conf.useOutline && glow) {
     ctx.save();
     ctx.shadowColor = ink;
-    ctx.shadowBlur = Math.round(fontSize * 0.6);
+    ctx.shadowBlur = Math.round(fontSize * 0.7);
     ctx.strokeStyle = ink;
     ctx.lineWidth = strokeW + 1;
     ctx.lineJoin = 'round';
     ctx.strokeText(text, x, y);
     ctx.restore();
   }
-  if (conf.useOutline) {
-    ctx.strokeStyle = outline;
+
+  // 爆炸字：绘制 8 向放射短线（在原字中心向外），模拟「ドーン」爆炸效果
+  if (conf.autoStyle && effect === 'explosion') {
+    ctx.save();
+    const cx = x + ctx.measureText(text).width / 2;
+    const cy = y + fontSize * 0.5;
+    const r0 = fontSize * 0.9, r1 = fontSize * 1.5;
+    ctx.strokeStyle = contrast;
+    ctx.lineWidth = Math.max(1.5, strokeW * 0.6);
+    ctx.lineCap = 'round';
+    for (let a = 0; a < 8; a++) {
+      const ang = (a / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 速度字：水平多重残影描边
+  if (conf.autoStyle && effect === 'speed') {
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = ink;
     ctx.lineWidth = strokeW;
+    ctx.lineJoin = 'round';
+    for (let d = 1; d <= 3; d++) {
+      ctx.strokeText(text, x - d * Math.max(2, fontSize * 0.12), y);
+    }
+    ctx.restore();
+  }
+
+  if (conf.useOutline) {
+    // 特效字用更粗的对比描边（拟声/爆炸 = 汉化组厚重白边黑心风格）
+    const outerW = isFx ? strokeW + Math.max(1.5, fontSize * 0.06) : strokeW;
+    ctx.strokeStyle = contrast;      // 外层对比描边（白字黑边 / 黑字白边）
+    ctx.lineWidth = outerW;
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
     ctx.strokeText(text, x, y);
-    // 爆炸/拟声特效字：再叠一层更细的深色外描边， mimicking 汉化组重描边
-    if (effect === 'explosion' || effect === 'sound') {
-      ctx.strokeStyle = isLightColor(ink) ? '#ffffff' : '#000000';
-      ctx.lineWidth = strokeW + 1.5;
-      ctx.strokeText(text, x, y);
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = strokeW;
-      ctx.strokeText(text, x, y);
-    }
+    ctx.strokeStyle = outline;       // 内层主描边
+    ctx.lineWidth = strokeW;
+    ctx.strokeText(text, x, y);
   }
   ctx.fillStyle = ink;
   ctx.fillText(text, x, y);
+}
+
+/* ------------------------------ v15 AI 消字（LaMa） ------------------------------ */
+
+/**
+ * v15 分级消字核心思想（回应用户「白气泡都做不好 / 彩色透明气泡能补好吗 / 特效字能原样呈现吗」）：
+ *   ① 白气泡/近白底 → 纯白填充（零毁图、零噪点，比任何 AI 都干净，且最快）
+ *   ② 彩色/纹理/透明气泡 → LaMa AI 重绘底图（这是纯算法补不出的部分，VeneraX 的强项）
+ *   ③ 特效字（拟声/爆炸/速度线）→ 同样擦净原字，但译文渲染时按识别到的 effect 类型
+ *      还原原作美术（放射爆炸描边 / 速度线倾斜 / 拟声重描边 + 发光），做到「效果原样呈现」而非重影。
+ * LaMa 服务不可用时自动降级到纯算法 smart 消字，绝不让翻译整体失败。
+ */
+const LAMA_URL = process.env.CV_LAMA_URL || 'http://127.0.0.1:8795';
+let _lamaDownUntil = 0; // 服务不可用时短暂熔断，避免每页都等超时
+
+/** 采样一个框的底色类别：white / solid / textured。同时供纯算法与特效字判定复用。 */
+function classifyRegion(ctxData, width, height, r) {
+  const x1 = clamp(Math.floor(r.x1), 0, width - 1), y1 = clamp(Math.floor(r.y1), 0, height - 1);
+  const x2 = clamp(Math.ceil(r.x2), 0, width - 1), y2 = clamp(Math.ceil(r.y2), 0, height - 1);
+  const W = Math.max(1, x2 - x1), H = Math.max(1, y2 - y1);
+  const d = ctxData;
+  const at = (x, y) => { const i = (y * width + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  // 从框外一圈采样底色（避开文字笔画）
+  const s = [];
+  const sx = Math.max(1, Math.floor(W / 8)), sy = Math.max(1, Math.floor(H / 8));
+  for (let x = x1; x <= x2; x += sx) { s.push(at(x, Math.max(0, y1 - 4))); s.push(at(x, Math.min(height - 1, y2 + 4))); }
+  for (let y = y1; y <= y2; y += sy) { s.push(at(Math.max(0, x1 - 4), y)); s.push(at(Math.min(width - 1, x2 + 4), y)); }
+  if (!s.length) return 'solid';
+  let white = 0; const mean = [0, 0, 0];
+  for (const c of s) { if (c[0] > 225 && c[1] > 225 && c[2] > 225) white++; for (let k = 0; k < 3; k++) mean[k] += c[k]; }
+  for (let k = 0; k < 3; k++) mean[k] /= s.length;
+  let varr = 0;
+  for (const c of s) for (let k = 0; k < 3; k++) varr += (c[k] - mean[k]) ** 2;
+  varr /= s.length * 3;
+  if (white / s.length >= 0.55 && varr < 900) return 'white';
+  if (varr > 900) return 'textured';
+  return 'solid';
+}
+
+/**
+ * 调用 LaMa 对整页一次性消除指定框（一次网络往返，避免逐框 7s 累加）。
+ * @returns {Promise<Buffer|null>} 成功返回消字后的 PNG buffer，失败返回 null（上层降级）
+ */
+async function aiInpaintPage(buf, boxes, timeoutMs = 60000) {
+  if (!boxes.length) return null;
+  if (Date.now() < _lamaDownUntil) return null;
+  try {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetch(`${LAMA_URL}/inpaint`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: buf.toString('base64'), boxes, mode: 'color' }),
+        signal: ac.signal,
+      });
+    } finally { clearTimeout(timer); }
+    if (!res.ok) throw new Error(`LaMa HTTP ${res.status}`);
+    const j = await res.json();
+    if (!j.ok || !j.image) throw new Error(j.error || 'LaMa 未返回图像');
+    return Buffer.from(j.image, 'base64');
+  } catch (e) {
+    console.warn('[translate] LaMa AI 消字不可用，降级纯算法:', e?.message || e);
+    _lamaDownUntil = Date.now() + 30000; // 熔断 30s
+    return null;
+  }
+}
+
+/** 判断是否需要 AI 消字：彩色/纹理背景且不是特效字。白气泡走纯白填充更快更干净。 */
+function needsAiErase(kind, r) {
+  if (['sound', 'explosion', 'speed'].includes(r.effect)) return false; // 特效字保留原样
+  return kind === 'textured' || kind === 'solid';
+}
+
+/** 版权/水印行判定：这类内容不该翻译（译了是误翻 + 擦不净留残影）。 */
+function isCopyrightLine(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (/[©®™]/.test(t)) return true;
+  if (/copyright|all rights reserved|rights reserved/i.test(t)) return true;
+  if (/(seoul\s*media|media\s*comics|comics,\s*inc)/i.test(t)) return true;
+  // 纯大写英文公司/出版署名（无日文假名/韩文/中文），且不含对话标点 → 视为版权署名
+  if (/^[A-Z0-9 .,&'\/-]+$/.test(t) && /INC|LLC|LTD|COMICS|STUDIO|MEDIA|ENTERTAINMENT/.test(t)) return true;
+  return false;
 }
 
 /* ------------------------------ 主流程与缓存 ------------------------------ */
@@ -1275,20 +1496,43 @@ async function translateBuffer(buf, conf) {
       DETECT_PROMPT + '\n\n再从头到尾仔细看整幅图：逐格逐气泡逐个文字框列出，标题之外的每一处对白/旁白/署名/拟声词都要单独一个框，不要漏掉任何一格。',
       DETECT_PROMPT + '\n\n这是漫画多格页。请按从上到下、从左到右的顺序，把画面里能读到的每一段文字都框出来（包括很小的字和竖排字）。至少列出你能看到的所有文字框。',
     ];
+    /* v15 稳定性根治：实测同一张彩色特效页「并行发 3 次识别」会触发 BigModel 限流 →
+       3 次全返回空/只有水印框，整页报「文字识别失败」；而单次串行调用稳定返回特效字。
+       改为「串行」：先跑基础识别；若框数偏少（<2）或无特效字，再串行补 1~2 次取并集。
+       慢一点（后台队列可接受）但稳——不会再出现整页翻不出。 */
     const prompts = [null, retryPrompts[0], retryPrompts[1]];
-    // 并行跑 3 次（不同提示词增加多样性）取并集：实测同一真实页单次识别在 2~4 框间抖动，
-    // 连跑 2 次仍可能都漏同一处（漏框→漏擦→原文残留+漏翻）。3 次并集把漏框概率压到极低；
-    // 并行让耗时仍约 10s（不串行叠加），失败的那次不影响其它次。
-    const results = await Promise.allSettled(
-      prompts.map((rp) => detectRegions(conf, buf, rp).then((raw) => parseRegions(raw, width, height))),
-    );
-    const sets = results.filter((x) => x.status === 'fulfilled' && x.value && x.value.length).map((x) => x.value);
+    const sets = [];
+    for (let i = 0; i < prompts.length; i++) {
+      try {
+        const raw = await detectRegions(conf, buf, prompts[i]);
+        const parsed = parseRegions(raw, width, height);
+        if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} ok, regions=${parsed.length}`);
+        if (parsed.length) sets.push(parsed);
+        // 已识别到 >=2 个框（含可能的特效字）就够用，不再为省时间反复打接口
+        if (i === 0 && parsed.length >= 2) break;
+        if (i === 1 && sets.length && sets.reduce((a, s) => a + s.length, 0) >= 3) break;
+      } catch (e) {
+        if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} rejected:`, e?.message || e);
+      }
+    }
     if (!sets.length) throw new Error('文字识别失败（请检查识别模型与网络）');
     regions = mergeRegionSets(sets);
+    // 版权/水印行不该翻译（译了是误翻，还留残影）：©、“All rights reserved”、
+    // “SEOUL MEDIA COMICS, INC.”、纯英文出版信息等 → 不擦不译，保留原样。
+    regions = regions.filter((r) => !isCopyrightLine(r.translation || ''));
     // 识别阶段 parseRegions 把 text 当作 translation，取出来作为原文
     const originals = regions.map((r) => r.translation || '');
     const translated = await translateTexts(conf, originals, conf.sourceName);
-    regions = regions.map((r, i) => ({ ...r, original: originals[i] || '', translation: cleanTranslation(translated[i]) || originals[i] || '' }));
+    if (process.env.CV_TRANS_DEBUG) {
+      originals.forEach((o, i) => console.log('[v15 debug] tr', JSON.stringify(o), '=>', JSON.stringify(translated[i])));
+    }
+    regions = regions.map((r, i) => {
+      const tr = cleanTranslation(translated[i]);
+      // 重译后仍是外语（模型彻底翻不出）→ 标记保留原图：不擦不渲染，留原文字美术，
+      // 避免「擦掉后又用描边把韩文重画一遍」的怪异效果。
+      const stillForeign = !tr || looksUntranslated(tr, originals[i]);
+      return { ...r, original: originals[i] || '', translation: tr || originals[i] || '', keepOriginal: stillForeign };
+    });
   } else {
     /* ===== 旧模式：端到端看图翻译（gemini / google / 手动关闭解耦） ===== */
     const visionConf = isGoogle ? { ...conf, model: conf.detectorModel } : conf;
@@ -1314,17 +1558,72 @@ async function translateBuffer(buf, conf) {
       regions = regions.map((r, i) => ({ ...r, translation: translated[i] || r.translation }));
     }
   }
-  if (!regions.length) throw new Error('没有识别到可翻译的文字（这一页可能是纯画面/无对白，或文字太淡）');
+  if (!regions.length) {
+    // 只有版权/水印行时（全被过滤），返回原图不翻译，不报错——这种页本来就没正文可翻。
+    const canvas0 = createCanvas(width, height);
+    canvas0.getContext('2d').drawImage(img, 0, 0);
+    return { png: await canvas0.toBuffer('image/png'), count: 0 };
+  }
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0);
-  inpaintRegions(ctx, width, height, regions, conf.eraseMode);
-  // v13：译文可读性兜底——消字后给每个文字框铺一层「贴合原气泡底色的半透明圆角底」。
-  // 解决用户「译文直接糊上去、明明是中文读不懂」：即使识别框略偏/纹理没擦净，译文也落在干净底上。
+
+  /* ===== v15 分级消字：白气泡纯白 / 彩色文字（含大字特效字）走「字形级」LaMa 掩膜 ===== */
+  const useAI = conf.eraseMode !== 'off' && Date.now() >= _lamaDownUntil;
+  let aiDone = false;
+  const pageArea = width * height;
+  if (useAI) {
+    try {
+      // 先读一次全图做分类
+      const full = ctx.getImageData(0, 0, width, height);
+      const aiBoxes = [], whiteBoxes = [];
+      for (const r of regions) {
+        if (r.keepOriginal) continue; // 翻译失败保留原文：不擦
+        const bw = r.x2 - r.x1, bh = r.y2 - r.y1;
+        const ratio = (bw * bh) / pageArea;
+        const kind = classifyRegion(full.data, width, height, r);
+        if (process.env.CV_TRANS_DEBUG) console.log('[v15 debug] region', JSON.stringify({ box: [r.x1|0,r.y1|0,r.x2|0,r.y2|0], effect: r.effect, kind, ratio: +ratio.toFixed(3) }));
+        if (kind === 'white') whiteBoxes.push([Math.floor(r.x1), Math.floor(r.y1), Math.ceil(r.x2), Math.ceil(r.y2)]);
+        else aiBoxes.push([Math.floor(r.x1), Math.floor(r.y1), Math.ceil(r.x2), Math.ceil(r.y2)]);
+      }
+      if (aiBoxes.length || whiteBoxes.length) {
+        // 彩色/纹理框交给 LaMa AI 重绘；白气泡交给服务端纯白填充（一次搞定，零噪点）
+        const res = await fetch(`${LAMA_URL}/inpaint`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image: `data:image/png;base64,${buf.toString('base64')}`,
+            boxes: aiBoxes,
+            whiteBoxes,
+            mode: 'mixed',
+            maskMode: 'glyph',
+          }),
+          signal: AbortSignal.timeout(45000),
+        });
+        if (!res.ok) throw new Error(`LaMa HTTP ${res.status}`);
+        const out = await res.json();
+        if (!out.ok || !out.image) throw new Error(out.error || 'LaMa 无输出');
+        // 用 AI 结果替换画面
+        const cleaned = await loadImage(Buffer.from(out.image.replace(/^data:[^;]+;base64,/, ''), 'base64'));
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(cleaned, 0, 0);
+        aiDone = true;
+      }
+    } catch (e) {
+      // 熔断 30s：服务临时不可用时快速降级，不让每页都等超时
+      _lamaDownUntil = Date.now() + 30000;
+      console.warn('[translate] LaMa 不可用，降级纯算法消字:', e?.message || e);
+    }
+  }
+  if (!aiDone) {
+    // 降级路径：原有纯算法（白气泡纯白 + 纹理四边插值）
+    inpaintRegions(ctx, width, height, regions, conf.eraseMode);
+  }
+  // 译文可读性兜底：消字后给文字框铺贴合底色的柔和圆角底（白底自动跳过）
   if (conf.bubbleBackdrop !== false) drawBubbleBackdrops(ctx, width, height, regions, conf);
   renderRegions(ctx, regions, conf, height);
-  return { png: await canvas.toBuffer('image/png'), count: regions.length };
+  return { png: await canvas.toBuffer('image/png'), count: regions.length, erase: aiDone ? 'ai' : 'algo' };
 }
 
 export function registerTranslation(app) {

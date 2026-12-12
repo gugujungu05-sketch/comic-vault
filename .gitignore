@@ -22,3 +22,6 @@ scripts/api-push.py
 
 # 运行时服务 PID
 server.pid
+
+# LaMa AI 消字模型权重（391M+，本地下载，不入库）
+models/

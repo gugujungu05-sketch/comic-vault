@@ -47,7 +47,21 @@ backend_ok() { curl -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/api/run
 port_listening() { ss -ltn 2>/dev/null | grep -q ":$PORT "; }
 current_url() { grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" "$TUNNEL_LOG" 2>/dev/null | tail -1; }
 
+# AI 消字服务（LaMa）保活：模型按需加载，缺失/未安装 python 时静默跳过，
+# 翻译管线在 LaMa 不可用时会自动降级到纯算法，不影响主流程。
+LAMA_LOG=/tmp/cv-lama.log
+ensure_lama() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  [ -f "$ROOT/scripts/lama_server.py" ] || return 0
+  curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8795/health" && return 0
+  ss -ltn 2>/dev/null | grep -q ":8795 " && return 0
+  log "拉起 LaMa AI 消字服务 ..."
+  setsid python3 "$ROOT/scripts/lama_server.py" >> "$LAMA_LOG" 2>&1 < /dev/null &
+  sleep 1
+}
+
 ensure_backend() {
+  ensure_lama || true
   if backend_ok; then return 0; fi
   if port_listening; then
     log "端口 $PORT 被占用但服务未就绪，等待其恢复 ..."

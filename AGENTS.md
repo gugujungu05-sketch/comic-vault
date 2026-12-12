@@ -478,3 +478,21 @@
 - **验证**：中文「葬送的芙莉莲」启用源→15 条(AniList1/Shikimori0/Kitsu4/MAL4/B站1/内置包5)，源来自 rust 名/日文原名；显式 sources= 关闭→7 条。罗马音 Frieren→五源 20 条。线上固定后端(本机托管)与本地 8787 MD5/结果一致，均 15 条。
 - **排障记录**：中文查询一度 0 条，根因是我手动写的 URL 编码字节错把「芙莉莲」写成「芙利莲」(%E5%88%A9 应为 %E8%8E%89)，非代码 bug——用 urllib.parse.quote 生成正确编码后正常。另多次遇到 kill 后端后 zsh 守护快照进程自动重启、端口 EADDRINUSE，最终由平台守护拉起的最新实例(217623)加载新代码。
 - 三端同步：meta-sources.js + universal-search.js → desktop/host + linux/win asar unpacked 三副本 MD5 一致；dist-pages 前端换 index-MQDEwkSM.js/index-DPhzKwmJ.css；AppImage 重打包替换交付物；APK 直连线上后端无需重打。版本不 bump(前端代码改动但未升版本，按既有惯例保持)。
+- **推送与rebase（2026-12-12 续）**：远端真实 master 是 888a34b（5个"隧道地址自动同步"自动提交，改了63文件含 VNDB/suggest 新功能），本地 fetch 因 TLS 拿不到该对象→用 `git fetch origin <sha>` 直取。rebase 我的多源提交到 888a34b 之上，冲突4处（AGENTS/两universal-search/index.html）用"两边都保留"合并，获远端 VNDB/suggest 新功能。踩坑：exactWork 分支提前 return 导致 sourceId 豁免失效、中文多源退化到2条→把豁免提到 strong() 所有分支之前修复。禁用 LFS lock verify 后 git push 成功（3730a8f）。AppImage 重打包内嵌 meta-sources.js/vndb.js/universal-search.js 三副本 MD5 一致。
+- 中文「葬送的芙莉莲」最终验证：关闭源2条(AniList+B站) vs 启用10条(+Kitsu4日文原名+MAL4英文)，线上固定后端与本地一致。对比图 /workspace/内容源接入-对比-葬送的芙莉莲.png。Bangumi(api.bgm.tv 网络不可达)、MangaUpdates(410关站)如实标 missing，未硬接。
+
+## v15 翻译大修：真·AI 消字 + 特效字（2026-12-12）—— 用户要「带特效字的彩色韩漫翻一下看看效果」
+- 用户连问三刀：「彩色图透明气泡你确定能补好底图？黑白白色气泡都做不好」「特效字和特效字效果能处理并原样呈现吗」「做比 venerax 还好」。不空谈，拿真实彩页端到端实测。
+- **根因1：主线版本漂移（白气泡做不好的真凶）**。`server/translate.js` 主线是回退的 v13，而 v14 的白气泡纯白填充/1600px 识别/thinking-JSON 修复只在 win asar 副本里——线上跑的主线根本没这些。先以 v14 为基底回灌主线，再叠加 v15。
+- **根因2：长图识别必挂（彩漫几乎都是长图）**。`detectRegions` 多段合并用裸 `JSON.parse(raw)`，而模型返回带 ```json 围栏 → 解析失败 j=null → regions 全丢 → 报「文字识别失败」。短页走单段路径（内部 extractJson 能剥围栏）正常，所以黑白短页能翻、彩色长条漫翻不出。改用 `extractJson` 合并多段。
+- **根因3（决定性）：LaMa 输出通道序反了（橙红火焰补成蓝块的真凶）**。实测同一点：原橙 RGB(227,160,32) → 消字后蓝 RGB(32,160,227)，R/B 完全互换。不是「AI 脑补错」，是 BGR/RGB 通道 bug。`lama_server.py` 输出 `r[:, :, ::-1]` 换回后，火焰恢复自然、补图几乎无痕。这一条直接回答了「彩色透明气泡能否补好底图」——**能，前提是修掉通道序**。
+- **v15 架构（四副本同源）**：
+  1. 分级消字：白气泡/近白底 → 纯白填充（零噪点最快）；彩色/纹理 → LaMa「字形级掩膜」（只把框内与底色差异大的笔画像素标进 mask，保留字间真实背景，避免整框重绘脑补出别的色块）。
+  2. LaMa 常驻服务 `scripts/lama_server.py`（Flask 8795，模型 iic/cv_fft_inpainting_lama 本地 models/ms，启动预热；支持 boxes 彩色 + whiteBoxes 纯白 + maskMode=glyph）。不可用时熔断 30s 降级纯算法。
+  3. 特效字原样呈现：识别端 `effect` 扩到 sound/explosion/speed/outline 并写清判断口诀；sanitize 对特效字放宽尺寸限制（大字拟声「唰」195×712 不再被「竖排宽<28%」误杀）；渲染端 explosion 加 8 向放射线、speed 加残影、sound/outline 用厚重对比描边。
+  4. 版权/水印行（©、SEOUL MEDIA、All rights reserved）不擦不译，避免误翻+残影。
+  5. 识别改「串行」：实测并行 3 次打 BigModel 会限流全返回空 → 整页翻不出；串行先基础后补测，稳。
+- **实测（真实彩色韩漫生肉，右上角巨大韩文拟声「唰」画在火焰上、无气泡）**：识别 2 框（特效字 sound + 底部水印），LaMa 字形级消字，16s 出图。原韩文字连同白描边擦净、火焰背景无蓝块无残留、中文「唰」黑字白边定位准、角色与画面主体零破坏。对比图 /workspace/翻译实测-彩色特效字韩漫-前后对比.png、/workspace/翻译实测-特效字细节对比.png。
+- 白气泡页回归：To be continued→未完待续，白底干净，底部版权行原样保留不再误翻。
+- 部署：四副本 MD5 一致；`tunnel-supervisor.sh` 加 ensure_lama 保活；8787 线上端口 kill 后由 supervisor 拉起新代码，实测走 AI 消字成功。PROMPT_VERSION v13→v15-erase-fx 强制旧缓存失效。
+- 已知边界：LaMa 对超大框（>~40% 页面积）仍可能不稳，特效字面积极端大时会退回纯算法；字形级掩膜对极细/极淡文字可能漏标笔画，属 AI 消字的物理天花板，纯算法兜底。
