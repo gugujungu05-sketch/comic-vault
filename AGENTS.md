@@ -545,3 +545,15 @@
 - PROMPT_VERSION v16-font-gradient → **v111-glyph-otsu-consistency**（缓存失效，确保线上看到新效果）。translate.js 四副本 MD5=661f777f 一致。
 - 部署：后端 publish.js verified，线上固定后端已更新。纯后端热修，前端产物/SW 不变。version web→2.7.0.106.0。
 - 已知边界：模型识别框偏小导致个别竖排小字仍略糊（识别阶段固有问题，非消字算法可解）；Otsu 对极低对比度浅色字可能需人工微调阈值。
+
+## v112 翻译呈现根治：线上纯JS字形消字补底图 + LaMa多框崩溃 + 空心字（2026-12-12）—— 用户再次反馈「气泡识别不准/字体都一样/特效字乱加白线/渐变不支持/色块遮挡底图没补」
+- **决定性根因（用线上真实后端实测抓到）**：线上后端是 `publish.js` 部署的**纯 Node 服务**，没有 Python LaMa 服务（模型 619MB 无法随应用部署）。把真实漫画页 data-URI POST 到线上 `/api/translate/page` 成功(count=8)，下载线上译文图肉眼确认：底部气泡原文日文残留、译文小字压原文、气泡被色块盖——**线上翻译 100% 走纯算法降级路径**。而旧 `inpaintRegions` 正是「整框中位色块覆盖」=色块遮挡的直接来源。这解释了为何 v15/v16/v111 反复改 AI 消字逻辑，用户线上看到的效果始终不变——**AI 消字链路在线上从未执行过**。metadata hash 对比证实线上跑的就是当前代码（同图同配置 hash 尾段一致），排除「旧代码部署」。
+- **附带发现的本地 LaMa 致命 bug**：`scripts/lama_server.py` Otsu 计算第118行 `w = np.cumsum(hist)` 局部变量覆盖了函数顶部的图片宽度 `w`（`h,w=bgr.shape[:2]`），glyph 循环处理第2个框起 `min(w-1, int(box[2]))` 拿到 numpy 数组 → `ValueError: truth value of an array ... is ambiguous` → **多框页面 LaMa 消字必崩**（实测单框 ok/双框三框必失败），本地 AI 消字其实也从未跑通过。已把局部变量改名 `w0` 修复。
+- **三处修复**：
+  1. `server/translate.js` 新增 **纯 JS 字形级消字 `glyphInpaintRegions()`**，替换降级路径调用：①白气泡(框内近白≥55%)整框纯白；②彩色/纹理气泡用 Otsu 分离文字笔画与底色，形态学膨胀笔画后，用「最近非笔画邻居颜色」14轮迭代侵蚀填补——**气泡原有渐变/网点/纹理从笔画四周传播进来，底图真正补回，不再色块遮挡**；③笔画占比>58%判为整框插画则中位色兜底防毁图。纯像素运算，线上立即可用。
+  2. 修 LaMa `w`→`w0` 变量名冲突（本地/桌面 AI 消字恢复）。
+  3. **黑字不再加白描边**：旧逻辑机械给深色字配白边，canvas 描边居中会侵蚀黑字笔画→空心字/白线框（用户「特效字乱加白线」）。改为：原文有 stroke 用它、浅色字配深边、**深色字无原文描边则不描边**、特效字忠于原 stroke。受控测试确认译文变实心黑字。
+- **验证**：本地无 LaMa 模拟线上( CV_LAMA_URL 指空端口 )跑黑白页+韩漫页均成功；线上 publish 后再 POST 真实韩漫 count=24、metadata hash 尾段 v111 `0fc34c1c57`→v112 `2a2cd41233`（证明新代码生效、旧缓存失效），下载线上译文图确认角色名牌圆形红框/卡片纹理保留、字实心、无色块。
+- PROMPT_VERSION v111-glyph-otsu-consistency → **v112-js-glyph-nostroke**（旧译文缓存全失效，下次翻译重出）。translate.js 四副本 MD5=36f510d0 一致。version web→2.7.0.107.0/desktop 3.4.0.96.0/android 3.4.0.97.0。
+- 部署：后端 publish.js verified:true；GitHub commit 11bb54c 经 api-push.py 推送(b036dfa9)。纯后端热修，前端产物/SW 不变（译文图 URL 带新 hash 不命中旧缓存）。
+- 已知边界：视觉模型漏框/错框（如把「尾田栄一郎」作者署名当正文翻、漏框对话气泡致该行原文残留）属识别层固有问题，非呈现算法可解。
