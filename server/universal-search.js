@@ -3036,6 +3036,33 @@ export function registerUniversalSearch(app) {
           }
         }
       }
+      // ★品类硬过滤（2026-12-12）：AniList 用中文别名/展开词搜索时，type=ANIME 也可能
+      // 返回同名 MANGA 条目（实测「怪谈上班」在动画分类首条是 anilist:212562 category=manga
+      // format=MANGA），导致用户看到「漫画变成 TV 动画」。各分类只保留自己的品类，
+      // anime 保留动画+剧场版，manga 保留漫画+轻小说，novel 只要小说，movie 只要影视。
+      // all 不过滤。这样即使上游数据源串品类，也不会污染界面分类。
+      const CAT_ALLOW = {
+        anime: ['anime', 'movie'],
+        movie: ['movie'],
+        manga: ['manga', 'novel'],
+        novel: ['novel'],
+        game: ['game'],
+        music: ['music'],
+        classic: ['classic', 'novel'],
+      };
+      const allow = CAT_ALLOW[cat];
+      if (allow && results.length) {
+        const before = results.length;
+        results = results.filter((it) => {
+          const c = String(it?.category || it?.kind || '').toLowerCase();
+          // 无分类标记的条目（部分本地化兜底项）保留，避免误杀；只剔除明确属于别的大类的
+          if (!c) return true;
+          return allow.includes(c);
+        });
+        if (process.env.CV_DEBUG && before !== results.length) {
+          console.log(`[cat-filter] ${cat}: ${before} -> ${results.length}`);
+        }
+      }
       // 后台预热未翻译条目的中文（不阻塞响应）
       warmTranslateBackground(results.map((m) => m?.__normalized || m));
       res.json({

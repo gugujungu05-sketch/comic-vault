@@ -1067,8 +1067,8 @@ export function SearchPage() {
                               {c.role && <em className="char-card-badge">{charRoleTag(c.role)}</em>}
                               {/* 角色卡整卡点击即打开角色介绍，头像不再单独拦截放大，避免误触 */}
                             </span>
-                            <span className="char-card-name">{c.short || c.name}</span>
-                            {c.short && c.short !== c.name && <em className="char-card-short">全称 {c.name}</em>}
+                            <span className="char-card-name">{c.name}</span>
+                            {c.short && c.short !== c.name && <em className="char-card-short">简称 {c.short}</em>}
                             {c.animal && <em className="char-card-animal">🐾 {c.animal}</em>}
                             {cv && <em className="rel-cv">CV {cv}</em>}
                           </button>

@@ -512,3 +512,17 @@
   - 对比图 /workspace/翻译实测v16-字体还原与消字-韩漫生肉对比.png。
 - **诚实边界（未达标部分）**：① 巨型拟声字译文选词偏保守（原文两音节「콰콰앙」译成单字「砰」，气势不如原作铺满的巨字）；② 模型识别颜色偶有偏差（fx0 白色「唰」被识别成 #000000 黑色）；③ 斜体特效字译文未继承倾斜（只有 speed/italic 才 skew，sound 不斜）；④ 这些属 AI 视觉模型识别精度天花板，非代码可硬修。
 - 部署：四副本 MD5 一致(725adfef)；8787 线上 kill 后 supervisor 拉起(注意有 ~15s 延迟)，config 确认 fontAuto=true/bubbleBackdrop=false，页面 JS=index-CgU3Ji6o.js；LaMa 8795 健康。PROMPT_VERSION v15→v16-font-gradient 使旧缓存失效。
+
+## 推送 GitHub 超时根因与解法（2026-12-12）
+- 现象：本沙箱里 `git push` 连续多次超时（EXIT=124），但 `curl https://github.com` 返回 200，gh 也已登录有 repo 权限。
+- 根因：git 内置 libcurl 用 **GnuTLS** 后端，跟沙箱出口的 TLS 握手卡死（详细日志 `GIT_CURL_VERBOSE=1` 显示停在 `ALPN: curl offers http/1.1` 之后，握不完）。curl 命令行单独编了 OpenSSL 所以能通。
+- 解法：`GIT_SSL_BACKEND=openssl git push origin master`（强制 git 用 OpenSSL 后端），6 秒推完。也可用 token 直推 `GIT_SSL_BACKEND=openssl -c credential.helper= push https://x-access-token:${TOKEN}@github.com/...`。`http.version=HTTP/1.1` 可加但非必需。
+- 本次已用此法把 v15+v16 两个提交(3730a8f..15d1d02)推上远端，远端/本地 0/0 同步。以后 push 超时直接用 `GIT_SSL_BACKEND=openssl`，别再傻等 120s。
+
+## v109 三问题修复：怪谈上班分类污染 / 角色卡简称 / 弹窗字体对比度（2026-12-12）
+- 用户反馈「怪谈上班漫画怎么变成 tv 动画了，而且一直显示简称，角色介绍界面字体颜色也不清楚」。
+- **问题1 怪谈上班出现在动画分类**：真凶是 `type=anime` 搜索时 AniList 用中文别名展开返回了同名 MANGA 条目（实测 `anilist:212562 category=manga format=MANGA` 出现在动画结果首条），上游串品类。此前 v94 的 `ZH_SUPPLEMENT_CATS` 守卫只挡内置包补充，挡不住 AniList 主结果。修复：搜索结果最终组装处（`universal-search.js` 3041 res.json 前）加**品类硬过滤** CAT_ALLOW：anime→[anime,movie] / movie→[movie] / manga→[manga,novel] / novel→[novel] / game/music/classic 各自；all 不过滤；无 category 标记的兜底项保留避免误杀。实测 type=anime 搜怪谈上班从 3 条(manga/novel)→0 条，manga→4 条、novel→1 条、all→3 条，正常。
+  - 注意：后端搜索参数名是 `type` 不是 `category`（`req.query.type`），curl 自测别用错。
+- **问题2 一直显示简称**：`SearchPage.tsx:1070` 角色卡主标题原 `{c.short||c.name}` 简称优先 → 改为 `{c.name}` 全名优先，简称移到副行 `简称 {c.short}`（原副行是"全称"）。实测角色卡主标题现为金率音/白思勋/高英恩全名，副行"简称 率音"。
+- **问题3 字体颜色不清楚**：`.char-reveal` 的 `--char-accent` 原为 `var(--ch-deep)`（按角色名 hash 生成的主题深色），某些角色生成的 deep 太暗/太灰，字段标签/小标题/trait 压在弹窗底上对比度不足。改为 `--char-accent: var(--char-fg)` 跟随主题前景，任何角色任何浅/深主题都有对比度；各 motif(ghost-office/idol-stage/magical-girl) 里专门配好的覆盖色不受影响。实测金率音黑暗记录弹窗标签(浅蓝底深字)/正文(白字深底)清晰。
+- 部署：universal-search.js 四副本 MD5 一致(b54b3c7c)；前端 npm run build 新产物 index-ZBGxL9Bw.js+index-ChX21ux4.css 同步 dist-pages 并替换 index.html 引用；本地 8787 重启加载新后端，Playwright 实测三问题均修复。

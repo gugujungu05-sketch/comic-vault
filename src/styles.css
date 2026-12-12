@@ -3139,7 +3139,10 @@ html, body, #root { overscroll-behavior-x: none; }
      彻底根治「用户浅色主题 + 深色艺术弹窗 = 深字压深底看不清」的主题冲突 */
   --char-fg: var(--text, #e9edf6);
   --char-dim: var(--muted, #97a1b6);
-  --char-accent: var(--ch-deep, #8a93a8);
+  /* ★对比度修复(2026-12-12)：字段值/小标题原用 --ch-deep(按角色名hash生成的主题深色)，
+     某些角色生成的 deep 太暗或太灰，压在弹窗背景上「字体颜色不清楚」。改为跟随主题前景
+     --char-fg，保证任何角色、任何浅/深主题下都有足够对比度；各 motif 内专门配好的覆盖色不受影响。 */
+  --char-accent: var(--char-fg);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--ch-primary) 35%, var(--border, rgba(127,127,127,.18)));
   background:
