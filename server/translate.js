@@ -67,7 +67,7 @@ const UA_DEFAULT =
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
 // v112：纯 JS 字形级消字（线上无 LaMa 也能补底图）+ 黑字不加白描边（根治空心字/白线）。
 // 升级版本号使所有旧译文缓存 key 失效——否则用户仍看到旧的色块/空心字译文。
-const PROMPT_VERSION = 'v112-js-glyph-nostroke';
+const PROMPT_VERSION = 'v114-adaptive-ink-clean-overlap';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -96,26 +96,87 @@ const PROVIDER_DEFAULTS = {
 
 /* 谷歌免费翻译：client=gtx 非官方接口，无需 Key。参考 Venera 的「谷歌翻译」服务商。
    把多模态模型识别出的原文批量翻译，失败时返回原文本，绝不阻断渲染。 */
-async function googleFreeTranslate(texts, from, to) {
-  const out = [];
-  for (const text of texts) {
-    if (!text || !text.trim()) { out.push(text); continue; }
+/* 谷歌翻译免费通道（无需 API Key）——参考 Venera/kototoro 的「谷歌翻译」服务商。
+   提供多个 client 端点，逐个尝试、自动 fallback；哪个在当前网络可用就用哪个。
+   - gtx          : translate.googleapis.com/translate_a/single?client=gtx （最常用）
+   - webapp       : translate.google.com/translate_a/single?client=webapp （网页版通道）
+   - at           : googleapis client=at
+   - dict-chrome  : client=dict-chrome-ex（词典通道，短句质量有时更好）
+   用户可在设置里用「谷歌通道对比测试」一次跑全部，挑出当前网络下最好的。 */
+const GOOGLE_CHANNELS = [
+  { id: 'gtx', name: 'gtx（标准）', host: 'https://translate.googleapis.com', client: 'gtx' },
+  { id: 'webapp', name: 'webapp（网页版）', host: 'https://translate.google.com', client: 'webapp' },
+  { id: 'at', name: 'at（备用）', host: 'https://translate.googleapis.com', client: 'at' },
+  { id: 'dict-chrome', name: 'dict-chrome（词典）', host: 'https://translate.googleapis.com', client: 'dict-chrome-ex' },
+];
+
+function googleChannelUrl(ch, text, from, to) {
+  const extra = ch.client === 'gtx' ? '&ie=UTF-8&oe=UTF-8' : '';
+  return `${ch.host}/translate_a/single?client=${ch.client}&sl=${encodeURIComponent(from || 'auto')}&tl=${encodeURIComponent(to || 'zh-CN')}&dt=t${extra}&q=${encodeURIComponent(text)}`;
+}
+
+/** 用指定通道翻译单条文本；返回 null 表示该通道不可用。 */
+async function googleChannelTranslate(ch, text, from, to, timeoutMs = 12000) {
+  try {
+    const url = googleChannelUrl(ch, text, from, to);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    let r, txt;
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(from || 'auto')}&tl=${encodeURIComponent(to || 'zh-CN')}&dt=t&q=${encodeURIComponent(text)}`;
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 15000);
-      let r, txt;
-      try {
-        r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT }, signal: ac.signal });
-        txt = await r.text();
-      } finally { clearTimeout(timer); }
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const j = JSON.parse(txt);
-      const translated = (j?.[0] || []).map((seg) => seg?.[0] || '').join('');
-      out.push(translated || text);
-    } catch { out.push(text); } // 翻译失败保留原文，保证页面仍能出译文图
+      r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT }, signal: ac.signal });
+      txt = await r.text();
+    } finally { clearTimeout(timer); }
+    if (!r.ok) return null;
+    const j = JSON.parse(txt);
+    const translated = (j?.[0] || []).map((seg) => seg?.[0] || '').join('');
+    return translated || null;
+  } catch { return null; }
+}
+
+/** 谷歌翻译主入口：按配置通道顺序尝试，任一可用即翻译全部文本；整页只探测一次通道，避免逐句试错。 */
+let _googleChannelIdx = 0; // 记忆上次成功的通道，下次优先用（粘性）
+async function googleFreeTranslate(texts, from, to) {
+  if (!texts.length) return [];
+  const order = [
+    ...GOOGLE_CHANNELS.slice(_googleChannelIdx),
+    ...GOOGLE_CHANNELS.slice(0, _googleChannelIdx),
+  ];
+  for (const ch of order) {
+    // 用第一条文本探测通道可用性
+    const probe = texts.find((t) => t && t.trim());
+    if (!probe) return texts.slice();
+    const first = await googleChannelTranslate(ch, probe, from, to);
+    if (first == null) continue;
+    _googleChannelIdx = GOOGLE_CHANNELS.indexOf(ch);
+    const out = texts.map((t, i) => {
+      if (!t || !t.trim()) return t;
+      if (i === texts.indexOf(probe)) return first;
+      return null; // 其余并发翻译
+    });
+    const idxs = texts.map((t, i) => (t && t.trim() && out[i] === null) ? i : -1).filter((i) => i >= 0);
+    await Promise.all(idxs.map(async (i) => {
+      const r = await googleChannelTranslate(ch, texts[i], from, to);
+      out[i] = r || texts[i]; // 单句失败保留原文
+    }));
+    return out;
   }
-  return out;
+  return texts.slice(); // 所有通道都不可用：保留原文，不阻断渲染
+}
+
+/** v114 谷歌通道对比测试：同一批文本跑所有通道，返回各自译文与耗时，供用户挑最优。 */
+async function googleCompare(texts, from, to) {
+  const results = [];
+  await Promise.all(GOOGLE_CHANNELS.map(async (ch) => {
+    const t0 = Date.now();
+    const outs = await Promise.all(texts.map((t) => googleChannelTranslate(ch, t, from, to, 10000)));
+    results.push({
+      id: ch.id, name: ch.name,
+      ok: outs.every((x) => x != null),
+      ms: Date.now() - t0,
+      translations: outs.map((x, i) => x ?? texts[i]),
+    });
+  }));
+  return results.sort((a, b) => (b.ok - a.ok) || (a.ms - b.ms));
 }
 
 /* Venera 式解耦文本翻译提示词（AI 训练词）。
@@ -129,20 +190,41 @@ const DEFAULT_TRANSLATE_PROMPT = `你是顶级漫画汉化译者，把下列{SOU
 【人名/专名词典】（原文=指定译名，必须严格遵守）：{TERMS}
 严格只输出 JSON 数组 ["译1","译2",...]，数量与输入顺序一致：
 {TEXTS}`;
-const DEFAULT_TERMS = '莱昂哈特=莱昂哈特; セリア=西莉亚; シェリー=雪莉; 神=神明; モノ=东西; 遺物神=遗物神; 免許証=许可证';
-/* 内置英文人名映射：原文是英文时（如本页 CELIA / LEONHARDT-SAMA），用户旧术语表只有日文名
-   会匹配不上导致译名不准。这里无论用户配置如何都强制合并，保证「名字准确」。 */
+/* v114：内置漫画/小说通用术语表（尊称、常见设定名词、敬语）。
+   参考 Venera/kototoro 的「术语表/字典」功能——统一角色称呼与专有名词，避免同一词全篇乱译。
+   用户自定义术语优先级最高（下方 mergeTerms 用 key 去重、不覆盖）。 */
+const BUILTIN_TERMS = [
+  // 敬称/称呼
+  ['様','大人'], ['さま','大人'], ['-sama','大人'], ['くん','同学'], ['ちゃん','小'], ['さん','先生'],
+  ['先輩','前辈'], ['後輩','后辈'], ['老师','老师'], ['師匠','师父'], ['旦那','老公'], ['奥様','夫人'],
+  ['お前','你'], ['貴様','你这家伙'], ['汝','你'], ['朕','朕'], ['殿下','殿下'], ['姫','公主'], ['王子','王子'],
+  ['様方','各位'], ['一同','各位'], ['皆','大家'], ['皆さん','大家'],
+  // 常见设定/身份名词（漫画小说高频）
+  ['魔王','魔王'], ['勇者','勇者'], ['英雄','英雄'], ['神器','神器'], ['魔具','魔具'], ['魔法','魔法'],
+  ['呪文','咒语'], ['結界','结界'], ['召喚','召唤'], ['精霊','精灵'], ['妖精','妖精'], ['悪魔','恶魔'],
+  ['天使','天使'], ['神','神明'], ['神様','神明'], ['神明','神明'], ['精霊王','精灵王'],
+  ['公会','公会'], ['ギルド','公会'], ['冒険者','冒险者'], ['傭兵','佣兵'], ['騎士','骑士'], ['剣士','剑士'],
+  ['魔法使い','魔法师'], ['賢者','贤者'], ['王','国王'], ['女王','女王'], ['皇帝','皇帝'], ['王女','公主'],
+  ['帝国','帝国'], ['王国','王国'], ['領地','领地'], ['城','城堡'], ['地下城','地下城'], ['ダンジョン','迷宫'],
+  // 生活/证件/场景（odaroku 等现代题材常见）
+  ['免許証','许可证'], ['運転免許','驾照'], ['氏名','姓名'], ['住所','住址'], ['電話番号','电话号码'],
+  ['警察','警察'], ['刑事','刑警'], ['教授','教授'], ['学生','学生'], ['会社員','上班族'],
+  ['神隠し','神隐'], ['憑物','凭物'], ['憑物神','凭物神'], ['妖','妖怪'], ['怪異','怪异'],
+  // 拟声/语气规范
+  ['……','……'], ['ッ',''],
+];
 const BUILTIN_NAME_MAP = [
   ['LEONHARDT', '莱昂哈特'], ['CELIA', '西莉亚'], ['CELLIA', '西莉亚'],
   ['SHERRY', '雪莉'], ['LEONHARDT-SAMA', '莱昂哈特大人'], ['SAMA', '大人'],
   ['くーぐる', '库咕噜'], ['さなだ', '佐田'], ['イスイ', '衣水'],
 ];
-/** 把内置人名映射合并进用户术语表（用户配置优先，不覆盖；内置项缺失才补），去重 */
+/** 把内置通用术语 + 人名映射合并进用户术语表（用户配置优先，不覆盖；key 去重） */
 function mergeTerms(userTerms) {
   const parts = String(userTerms || '').split(/[;；]/).map((s) => s.trim()).filter(Boolean);
   const keys = new Set(parts.map((s) => s.split(/[=＝]/)[0].trim().toLowerCase()));
-  for (const [en, zh] of BUILTIN_NAME_MAP) {
-    if (!keys.has(en.toLowerCase())) { parts.push(`${en}=${zh}`); keys.add(en.toLowerCase()); }
+  for (const [src, zh] of [...BUILTIN_NAME_MAP, ...BUILTIN_TERMS]) {
+    const k = String(src).toLowerCase();
+    if (!keys.has(k)) { parts.push(`${src}=${zh}`); keys.add(k); }
   }
   return parts.join('; ');
 }
@@ -228,7 +310,7 @@ function cfg() {
     targetLang: String(t.targetLang || '简体中文'),
     sourceLang,
     sourceName: SOURCE_LANG_NAME[sourceLang] || '日文',
-    terms: mergeTerms(t.terms || DEFAULT_TERMS),
+    terms: mergeTerms(t.terms || ''),
     translatePrompt: String(t.translatePrompt || DEFAULT_TRANSLATE_PROMPT),
     // Venera 式解耦：true=视觉识别原文→文本模型翻译（快、准）；false=端到端看图翻译（旧模式）
     decoupled: t.decoupled !== false,
@@ -965,7 +1047,7 @@ function sanitizeRegions(regions, width, height) {
   const kept = [];
   for (const r of regions) {
     const w = r.x2 - r.x1, h = r.y2 - r.y1;
-    if (w < 8 || h < 8) continue;                       // 太小，噪点框
+    if (w < 8 || h < 8) { if(process.env.CV_FILTER_DEBUG) console.log('[filter tiny]', JSON.stringify(r.translation), w, h); continue; }
     const area = w * h;
     const ratio = area / pageArea;
     const n = Math.max(1, [...(r.translation || '')].length);
@@ -977,17 +1059,17 @@ function sanitizeRegions(regions, width, height) {
     const isFx = ['sound', 'explosion', 'speed', 'outline'].includes(effect);
     // 特效字：放宽到 40% 页面积 / 竖排宽 45% 页宽 / 横排宽 80% / 高 70%
     const maxRatio = isFx ? 0.42 : 0.22;
-    if (ratio > maxRatio) continue;
+    if (ratio > maxRatio) { if(process.env.CV_FILTER_DEBUG) console.log('[filter ratio]', JSON.stringify(r.translation), ratio.toFixed(3)); continue; }
     if (r.vertical) {
-      if (w > width * (isFx ? 0.5 : 0.28)) continue;
+      if (w > width * (isFx ? 0.5 : 0.28)) { if(process.env.CV_FILTER_DEBUG) console.log('[filter vwidth]', JSON.stringify(r.translation)); continue; }
     } else {
-      if (w > width * (isFx ? 0.8 : 0.62) || h > height * (isFx ? 0.72 : 0.55)) continue;
+      if (w > width * (isFx ? 0.8 : 0.62) || h > height * (isFx ? 0.72 : 0.55)) { if(process.env.CV_FILTER_DEBUG) console.log('[filter hwh]', JSON.stringify(r.translation)); continue; }
     }
     // 单字平均占用面积过大：文字不可能这么稀 → 框里混进了背景/人物。
     // 特效字例外：艺术大字字形稀疏、外框巨大（单字「唰」框可有 195×356），不能按密度卡死。
     if (!isFx) {
       const n2 = Math.max(1, [...(r.translation || '')].length);
-      if (area / n2 > (capFont * 1.8) ** 2) continue;
+      if (area / n2 > (capFont * 1.8) ** 2) { if(process.env.CV_FILTER_DEBUG) console.log('[filter density]', JSON.stringify(r.translation), (area/n2).toFixed(0)); continue; }
     }
     kept.push({ ...r, effect });
   }
@@ -1296,11 +1378,34 @@ function glyphInpaintRegions(ctx, width, height, regions, eraseMode = 'smart', p
     }
     let inkCount = 0;
     for (let i = 0; i < N; i++) inkCount += ink[i];
-    if (inkCount / N > 0.58) {
-      // 整框几乎都是"非底色"（大面积彩色插画被误框）：中位色兜底，不硬擦
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const d = cidx(x1 + x, y1 + y);
-        data[d] = med[0]; data[d + 1] = med[1]; data[d + 2] = med[2];
+    if (inkCount / N > 0.36) {
+      // v114：笔画占比过高（文字压在照片/证件/彩色插画上，如「氏名 織田言人」）。
+      //  v113 这里直接 continue 保留原图 → 译文画上去和原文重影（用户「译文叠原文糊一坨」真凶）。
+      //  新策略：① keepOriginal 的框（纯汉字美术字）保持不动——它根本不渲染译文，无需擦；
+      //          ② 真正要翻译的框必须擦净原文：用框四边邻色双线性插值填回，延续底图色调走向，
+      //             比"涂中位色块"自然得多，且彻底消除重影。
+      if (r.keepOriginal) continue;
+      const bx1 = cl(x1, 0, width - 1), by1 = cl(y1, 0, height - 1);
+      const bx2 = cl(x2, 0, width - 1), by2 = cl(y2, 0, height - 1);
+      const sample = (sx, sy) => {
+        sx = cl(sx, 0, width - 1); sy = cl(sy, 0, height - 1);
+        const s = cidx(sx, sy);
+        return [data[s], data[s + 1], data[s + 2]];
+      };
+      const o = 2; // 框外采样距离
+      for (let y = y1; y <= y2; y++) {
+        const ty = (y - y1) / Math.max(1, H - 1);
+        for (let x = x1; x <= x2; x++) {
+          const tx = (x - x1) / Math.max(1, W - 1);
+          const top = sample(x, y1 - o), bottom = sample(x, y2 + o);
+          const left = sample(x1 - o, y), right = sample(x2 + o, y);
+          const d = cidx(x, y);
+          for (let k = 0; k < 3; k++) {
+            const vert = top[k] * (1 - ty) + bottom[k] * ty;
+            const horiz = left[k] * (1 - tx) + right[k] * tx;
+            data[d + k] = med[k] * 0.6 + ((vert + horiz) / 2) * 0.4;
+          }
+        }
       }
       continue;
     }
@@ -1384,6 +1489,86 @@ function isLightColor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55;
 }
 
+/* ============================ v114 质量根治工具 ============================
+   用户实测反馈（odaroku 日漫真实页）：
+     ① 黑字配黑底看不清——盲信模型返回的字色，不看消字后的真实底色；
+     ② 译文叠原文——证件/照片上的字消字不净，译文直接压在原文上；
+     ③ "氏名 織田言人"这种繁体/日文汉字本来中文读者就看得懂，却还被重翻重画糊成一坨；
+     ④ 相邻译文/竖排长句互相重叠。
+   下面四个函数分别对应解决 ①②③④。 */
+
+/** 繁体/日文新字体 → 简体 映射（漫画高频字，够用即可；只用于"是否其实就是同一个词"的比较） */
+const T2S_MAP = (() => {
+  // 每个字符串恰好 2 个字符：[繁体/日文汉字, 简体]
+  const pairs =
+    '體体個个們们來来時时會会說说對对處处國国學学實实還还這这過过動动業业產产發发現现' +
+    '織织許许証证憑凭連连載载調调査查検检実实図图験验関关気气駅站帰归続续発发変变辺边' +
+    '緑绿黒黑週周聞闻読读書书話话語语見见覚觉夢梦級级詳详細细報报誕诞殺杀戦战闘斗敵敌' +
+    '姫姬剣剑槍枪様样戸户栄荣広广帯带円圆臓脏鉄铁銀银銅铜';
+  const m = Object.create(null);
+  for (let i = 0; i + 1 < pairs.length; i += 2) m[pairs[i]] = pairs[i + 1];
+  return m;
+})();
+
+/** 归一化：繁体/日文新字体 → 简体，去空白标点。用于"原文与译文是否同一词"比较。 */
+function normalizeCJK(s) {
+  let out = '';
+  for (const ch of String(s || '')) out += (T2S_MAP[ch] || ch);
+  return out.replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+/** v114：原文是否"其实中文读者直接看得懂"——纯汉字（可能繁体/日文汉字），无假名/韩文/拉丁词。
+    这类名牌/证件/标题美术字不该被翻译重绘（用户"一看和中文一样还糊了干啥"）。 */
+function isDirectReadableCJK(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  if (/[\u3040-\u30ff\uac00-\ud7afA-Za-z]/.test(s)) return false;
+  const han = s.match(/[\u4e00-\u9fff]/g);
+  if (!han || han.length < 2) return false; // 单字印章/符号保留由别的规则处理
+  return /^[\u4e00-\u9fff]+$/.test(s.replace(/[\s\p{P}\p{S}]/gu, ''));
+}
+
+/** hex → 相对亮度 0-255 */
+function hexLum(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return 0;
+  const n = parseInt(m[1], 16);
+  return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+}
+
+/** v114：采样消字后框内底色亮度（取边缘环带，避开即将渲染的文字中心），决定字色是否需要翻转。 */
+function sampleBoxLuminance(ctx, x1, y1, x2, y2) {
+  x1 = clamp(Math.floor(x1), 0, ctx.canvas.width - 1);
+  y1 = clamp(Math.floor(y1), 0, ctx.canvas.height - 1);
+  x2 = clamp(Math.ceil(x2), x1 + 1, ctx.canvas.width);
+  y2 = clamp(Math.ceil(y2), y1 + 1, ctx.canvas.height);
+  const W = x2 - x1, H = y2 - y1;
+  let img;
+  try { img = ctx.getImageData(x1, y1, W, H).data; } catch { return 255; }
+  let sum = 0, n = 0;
+  const stepX = Math.max(1, Math.floor(W / 12)), stepY = Math.max(1, Math.floor(H / 12));
+  // 只采样框边缘 12% 的环带——那是气泡/画面的真实底色，中心留给译文
+  for (let y = 0; y < H; y += stepY) {
+    for (let x = 0; x < W; x += stepX) {
+      const edge = x < W * 0.12 || x > W * 0.88 || y < H * 0.12 || y > H * 0.88;
+      if (!edge) continue;
+      const i = (y * W + x) * 4;
+      sum += 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2];
+      n++;
+    }
+  }
+  return n ? sum / n : 255;
+}
+
+/** v114：对比不足时自动翻转字色，根治"黑字配黑底/白字配白底"。浅底浅字→深字，深底深字→白字。
+    彩色字（红/绿，亮度中等）保持不动，忠于原作。 */
+function adaptiveInk(ink, bgLum) {
+  const l = hexLum(ink);
+  if (bgLum < 120 && l < 150) return '#ffffff';   // 深底 + 深字 → 白字
+  if (bgLum >= 140 && l > 195) return '#121212';  // 浅底 + 浅字 → 黑字
+  return ink;
+}
+
 /** 在修补后的画面上把译文渲染回原位置。字号严格受限，杜绝装饰大字被翻成巨字乱盖。 */
 function renderRegions(ctx, regions, conf, pageHeight = 0) {
   // 字号绝对上限：整页高度的 5.5%（且不超过 58px）。即便模型框错成整屏，译文也不会撑爆。
@@ -1392,8 +1577,12 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
   ctx.textBaseline = 'top';
   for (const r of regions) {
     if (r.keepOriginal) continue; // 翻译失败保留原文：不渲染
-    // 跟随原文：主体色、描边色都优先用模型识别到的原文字样；关闭或识别不到时回退全局设置
-    const ink = conf.autoStyle && r.color ? r.color : conf.inkColor;
+    // v114：跟随原文识别色，但对消字后的真实底色做对比度校验——深底深字自动翻白、浅底浅字翻黑。
+    // 采样一次框内边缘亮度（此时 ctx 已是消字后画面），杜绝"黑字配黑底"。
+    let ink = conf.autoStyle && r.color ? r.color : conf.inkColor;
+    if (conf.autoStyle) {
+      ink = adaptiveInk(ink, sampleBoxLuminance(ctx, r.x1, r.y1, r.x2, r.y2));
+    }
     // 描边色（v112 根治「空心字/乱加白线」）：
     //   旧逻辑机械地给「深色字配白边」——白边在白底气泡上居中描边会把黑字笔画侵蚀变细，
     //   远看就是空心字/白线框，正是用户说的「特效字乱加白线」。新规则：
@@ -1401,7 +1590,12 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     //   ② 浅色字(白字) → 配深色描边增强对比（深底气泡必须）；
     //   ③ 深色字(黑字)且原文无描边 → 不加描边（黑字在白底本就清晰，加白边纯属破坏）。
     const hasStroke = !!(conf.autoStyle && r.stroke && /^#([0-9a-f]{6})$/i.test(String(r.stroke)));
-    const outline = hasStroke ? r.stroke : (isLightColor(ink) ? '#1a1a1a' : '');
+    // v113：彻底根治「白描边/白线」——深色字（黑/红字）任何情况下都不加浅色描边，
+    // 即使模型给了白色 stroke 也忽略（白边居中描边侵蚀笔画→空心字/白线框）。仅浅色字配深边增强对比。
+    const strokeIsDark = hasStroke && !isLightColor(r.stroke);
+    const outline = isLightColor(ink)
+      ? (strokeIsDark ? r.stroke : '#1a1a1a')
+      : (strokeIsDark ? r.stroke : '');
     // 字重：原文粗体或拟声/爆炸/速度特效字 → 加粗
     const heavy = !!((r.bold || ['sound', 'explosion', 'speed'].includes(r.effect)) && conf.autoStyle);
     // ★致命bug修复：CSS font 语法必须是「bold <size>px <family>」，字重在最前。
@@ -1453,7 +1647,7 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
         const mid = (lo + hi) >> 1;
         if (vFits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
-      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, Math.max(8, Math.floor(fxCap)));
+      fontSize = clamp(fontSize + (r.fontSizeOffset ?? conf.fontSizeOffset), 8, Math.max(8, Math.floor(fxCap)));
       ctx.font = fontOf(fontSize);
       const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
       const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
@@ -1488,7 +1682,7 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
         if (fits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
       // 用户字号微调（只影响正向体验，不突破硬上限）
-      fontSize = clamp(fontSize + conf.fontSizeOffset, 8, cap);
+      fontSize = clamp(fontSize + (r.fontSizeOffset ?? conf.fontSizeOffset), 8, cap);
       ctx.font = fontOf(fontSize);
       const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
       let idx = 0;
@@ -1762,6 +1956,32 @@ async function translateBuffer(buf, conf) {
     return { png: await canvas0.toBuffer('image/png'), count: 0 };
   }
 
+  // v114：保留原图不重绘的判定（根治「和中文一样还糊一坨/名牌证件被涂掉」）：
+  //   ① 原文与译文相同（印章「雪/松」中日同字）——v113 已有；
+  //   ② 繁简归一后相同（「織田言人」=「织田言人」）——本来就是中文，重绘只会糊成一坨；
+  //   ③ 原文是纯汉字（无假名/韩文/拉丁，≥2字）的证件名牌/标题美术字（「氏名」「所有免許証」），
+  //      中文读者直接能懂，且这类字压在证件照片/复杂底上根本消不净——保留原样最忠实。
+  //   注意：日文新闻标题/招牌纯汉字有可能语义不同（如「大丈夫」「勉強」），只在字数少≤8 且
+  //   译文本身就是同义复述时才走③，长句纯汉字仍翻译（长句多半是繁体中文漫画，需简化）。
+  const pageArea = width * height; // v114：保留判定与消字共用
+  for (const r of regions) {
+    const a = String(r.text || r.original || '').trim();
+    const b = String(r.translation || '').trim();
+    if (a && b && a === b) { r.keepOriginal = true; continue; }
+    if (a && b && normalizeCJK(a) === normalizeCJK(b) && normalizeCJK(a).length >= 2) { r.keepOriginal = true; continue; }
+    if (isDirectReadableCJK(a) && [...a].length <= 8) { r.keepOriginal = true; continue; }
+    // ④ v114：封面/标题的巨幅书法美术字——是装饰不是对白，消字必然毁底图、译文必然叠原文糊一坨
+    //    （用户实测封面右侧竖排书法「言葉で四成」被翻成黑字叠在上面）。
+    //    判定：特效字类型 且（面积>12% 页 或 竖排且面积>7%）。普通横排拟声词（「嘎啦啦啦」ratio≈7%）
+    //    不受影响照常翻译；封面竖排书法字（ratio≈9.6%）保留原美术最忠实。
+    const bw = r.x2 - r.x1, bh = r.y2 - r.y1;
+    const ratio = (bw * bh) / pageArea;
+    const isDecorFx = ['sound', 'explosion', 'outline'].includes(r.effect);
+    // 竖长条大书法字：高>页高30% 且 高/宽>2（不依赖模型 vertical 字段，实测模型常漏标）
+    const tallCalligraphy = bh > height * 0.30 && bh > bw * 2;
+    if (isDecorFx && (ratio > 0.12 || tallCalligraphy)) { r.keepOriginal = true; continue; }
+  }
+
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0);
@@ -1769,7 +1989,6 @@ async function translateBuffer(buf, conf) {
   /* ===== v15 分级消字：白气泡纯白 / 彩色文字（含大字特效字）走「字形级」LaMa 掩膜 ===== */
   const useAI = conf.eraseMode !== 'off' && Date.now() >= _lamaDownUntil;
   let aiDone = false;
-  const pageArea = width * height;
   if (useAI) {
     try {
       // 先读一次全图做分类
@@ -1825,8 +2044,48 @@ async function translateBuffer(buf, conf) {
   }
   // 译文可读性兜底：消字后给文字框铺贴合底色的柔和圆角底（白底自动跳过）
   if (conf.bubbleBackdrop !== false) drawBubbleBackdrops(ctx, width, height, regions, conf);
+  // v114 译后编辑：渲染前先把「消字干净的底图」和最终框数据留存为 sidecar，
+  // 用户改译文/字号/隐藏某框时直接基于底图重渲染，不重跑 OCR/GPT（秒回、不花 token）。
+  const cleanPng = await canvas.toBuffer('image/png');
+  const meta = {
+    w: width, h: height,
+    regions: regions.map((r) => ({
+      x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2,
+      original: r.original || r.text || '', translation: r.translation,
+      vertical: !!r.vertical, color: r.color || '', stroke: r.stroke || '',
+      bold: !!r.bold, italic: !!r.italic, glow: !!r.glow,
+      effect: r.effect || 'none', fontType: r.fontType || 'sans',
+      gradient: r.gradient || 'none', gradientColor: r.gradientColor || '',
+      keepOriginal: !!r.keepOriginal,
+    })),
+  };
   renderRegions(ctx, regions, conf, height);
-  return { png: await canvas.toBuffer('image/png'), count: regions.length, erase: aiDone ? 'ai' : 'algo' };
+  return { png: await canvas.toBuffer('image/png'), cleanPng, meta, count: regions.length, erase: aiDone ? 'ai' : 'algo' };
+}
+
+/** v114：基于「消字底图 + 用户编辑后的框数据」重新渲染译文（译后编辑核心）。 */
+async function renderEdited(buf, meta, edits, conf) {
+  const cv = await getCanvas();
+  if (!cv) throw new Error('当前环境未安装图像处理模块');
+  const { loadImage, createCanvas } = cv;
+  const img = await loadImage(buf);
+  const canvas = createCanvas(img.width, img.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const regions = (meta.regions || []).map((r, i) => {
+    const e = (edits && edits[i]) || {};
+    const translation = e.hide ? '' : String(e.translation != null ? e.translation : r.translation);
+    return {
+      ...r,
+      translation,
+      keepOriginal: !!r.keepOriginal || !translation,
+      color: e.color != null ? e.color : r.color,
+      fontSizeOffset: Number(e.fontSizeOffset) || 0,
+    };
+  });
+  // 编辑重渲染时不再铺 backdrop（底图已消字干净，重复铺会发灰）；仅渲染译文
+  renderRegions(ctx, regions, conf, img.height);
+  return canvas.toBuffer('image/png');
 }
 
 export function registerTranslation(app) {
@@ -1974,17 +2233,68 @@ export function registerTranslation(app) {
       const outPath = path.join(CACHE_DIR, `${key}.png`);
       try {
         await fsp.access(outPath);
-        return res.json({ url: `/api/translate/image/${key}.png`, count: -1, cached: true });
+        return res.json({ url: `/api/translate/image/${key}.png`, key, count: -1, cached: true });
       } catch { /* 未缓存，继续翻译 */ }
-      const { png, count } = await translateBuffer(buf, c);
+      const { png, cleanPng, meta, count } = await translateBuffer(buf, c);
       await fsp.mkdir(CACHE_DIR, { recursive: true });
       // 原子写，避免半截文件被命中缓存
       const tmp = `${outPath}.${process.pid}.tmp`;
       await fsp.writeFile(tmp, png);
       await fsp.rename(tmp, outPath);
-      res.json({ url: `/api/translate/image/${key}.png`, count, cached: false });
+      // v114：留存消字底图 + 框数据供译后编辑（失败不影响主流程）
+      if (cleanPng && meta) {
+        await fsp.writeFile(path.join(CACHE_DIR, `${key}.clean.png`), cleanPng).catch(() => {});
+        await fsp.writeFile(path.join(CACHE_DIR, `${key}.meta.json`), JSON.stringify(meta)).catch(() => {});
+      }
+      res.json({ url: `/api/translate/image/${key}.png`, key, count, cached: false });
     } catch (err) {
       res.status(502).json({ error: err?.message || '翻译失败' });
+    }
+  });
+
+  // v114 谷歌通道对比测试：同一批文本跑所有免费通道，选出当前网络最优
+  router.post('/google-compare', async (req, res) => {
+    try {
+      const texts = Array.isArray(req.body?.texts) && req.body.texts.length
+        ? req.body.texts.slice(0, 12).map((x) => String(x))
+        : ['“モノ”を持つ男', '免許証を所持している', 'やがて、すべてが終わる'];
+      const from = String(req.body?.from || 'ja');
+      const to = String(req.body?.to || 'zh-CN');
+      const results = await googleCompare(texts, from, to);
+      res.json({ ok: true, channels: results });
+    } catch (err) {
+      res.status(502).json({ error: err?.message || '对比测试失败' });
+    }
+  });
+
+  // v114 译后编辑：读取某译文图的框数据（原文/译文/坐标/样式）
+  router.get('/meta/:key', async (req, res) => {
+    const key = path.basename(String(req.params.key || ''));
+    if (!/^[a-f0-9-]+$/i.test(key)) return res.status(400).json({ error: 'bad key' });
+    try {
+      const meta = JSON.parse(await fsp.readFile(path.join(CACHE_DIR, `${key}.meta.json`), 'utf8'));
+      res.json({ ok: true, key, ...meta });
+    } catch { res.status(404).json({ error: '该译文没有可编辑的框数据（可能是旧译文，请重新翻译一次）' }); }
+  });
+
+  // v114 译后编辑：body { key, edits:[{translation,color,fontSizeOffset,hide},...] }
+  // 基于消字底图重渲染，秒回、不重跑识别/翻译。edit 版本独立缓存，不覆盖原译文。
+  router.post('/edit', async (req, res) => {
+    const key = path.basename(String(req.body?.key || ''));
+    if (!/^[a-f0-9-]+$/i.test(key)) return res.status(400).json({ error: 'bad key' });
+    try {
+      const clean = await fsp.readFile(path.join(CACHE_DIR, `${key}.clean.png`));
+      const meta = JSON.parse(await fsp.readFile(path.join(CACHE_DIR, `${key}.meta.json`), 'utf8'));
+      const edits = Array.isArray(req.body?.edits) ? req.body.edits : [];
+      const conf = cfg();
+      const png = await renderEdited(clean, meta, edits, conf);
+      // 编辑版本 key 带 edits 内容 hash，避免不同编辑互相覆盖
+      const eh = crypto.createHash('sha1').update(JSON.stringify(edits)).digest('hex').slice(0, 12);
+      const outName = `${key}-e${eh}.png`;
+      await fsp.writeFile(path.join(CACHE_DIR, outName), png);
+      res.json({ ok: true, url: `/api/translate/image/${outName}`, key });
+    } catch (err) {
+      res.status(502).json({ error: err?.message || '译后编辑失败（请重新翻译该页后再编辑）' });
     }
   });
 
@@ -2001,3 +2311,6 @@ export function registerTranslation(app) {
 
   app.use('/api/translate', router);
 }
+
+/* v114：仅本地实测用的内部导出（不影响生产路由；生产端仍只走 registerTranslation）。 */
+export const __test = { translateBuffer, translateNovelText, googleCompare, GOOGLE_CHANNELS, cfg, parseRegions, sanitizeRegions, detectRegions, T2S_MAP, normalizeCJK, isDirectReadableCJK, adaptiveInk };

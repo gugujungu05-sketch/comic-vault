@@ -1,7 +1,7 @@
 import type {
   ActivityItem, Announcement, AnnouncementComment, Category, Chapter, Comic, ComicSummary, CommunityComic,
   ImportComicItem, ImportResult, MetaEntry, PlazaAttachment, PlazaBoard, PlazaPost,
-  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, UniversalMedia, UpdateInfo,
+  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo,
   UploadRecord, User,
 } from '../types';
 import { getShareCode } from './util';
@@ -1184,6 +1184,20 @@ export const translation = {
   page: (url: string) =>
     request<TranslateResult>('/api/translate/page', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+    }),
+  /** v114 谷歌免费通道对比测试：一次跑全部 client 端点，挑当前网络最优 */
+  googleCompare: (texts?: string[], from?: string, to?: string) =>
+    request<{ ok: boolean; channels: { id: string; name: string; ok: boolean; ms: number; translations: string[] }[] }>('/api/translate/google-compare', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts, from, to }),
+    }),
+  /** v114 译后编辑：读取该页译文的文字框数据 */
+  meta: (key: string) => request<TranslateMeta>(`/api/translate/meta/${encodeURIComponent(key)}`),
+  /** v114 译后编辑：改译文/字色/字号/隐藏某框，基于消字底图秒级重渲染 */
+  edit: (key: string, edits: TranslateEdit[]) =>
+    request<{ url: string; ok: boolean }>('/api/translate/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, edits }),
     }),
   /** 翻译小说章节正文（生肉 → 中文），返回译文正文 */
   novel: (comicId: string, chapterId: string, text: string) =>

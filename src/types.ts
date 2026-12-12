@@ -268,8 +268,28 @@ export interface TranslateConfig {
 
 export interface TranslateResult {
   url: string;
+  key?: string;
   count: number;
   cached: boolean;
+}
+
+/** v114 译后编辑：一个文字框的元数据 */
+export interface TranslateRegionMeta {
+  x1: number; y1: number; x2: number; y2: number;
+  original: string; translation: string;
+  vertical: boolean; color: string; stroke: string;
+  bold: boolean; italic: boolean; glow: boolean;
+  effect: string; fontType: string; gradient: string; gradientColor: string;
+  keepOriginal: boolean;
+}
+export interface TranslateMeta {
+  key: string; w: number; h: number; regions: TranslateRegionMeta[];
+}
+export interface TranslateEdit {
+  translation?: string;
+  color?: string;
+  fontSizeOffset?: number;
+  hide?: boolean;
 }
 
 /** 全品类聚合检索结果（多语言 + 正版信息） */

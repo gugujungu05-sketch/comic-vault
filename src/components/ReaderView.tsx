@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Chapter, Page, ReaderFilter, ReaderPrefs } from '../types';
 import { Icon } from './Icon';
 import { PageEditor } from './PageEditor';
+import { TranslationEditor } from './TranslationEditor';
 import { saveImageToDevice } from '../lib/util';
 import { translation, absoluteUrl } from '../lib/api';
 import {
@@ -265,6 +266,8 @@ export function ReaderView({
   const [help, setHelp] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState(false);
+  /* v114 译后编辑：当前页面的译文地址（打开编辑面板用） */
+  const [editingTransUrl, setEditingTransUrl] = useState<string | null>(null);
   /* 阅读器内直接换主题：分享阅读器没有主界面设置页，也在这里换 */
   const [uiTheme, setUiTheme] = useState<string>(() => normalizeTheme(
     typeof document !== 'undefined' ? document.documentElement.dataset.theme : null,
@@ -1095,6 +1098,18 @@ export function ReaderView({
               <button className={translateView === 'translated' || translateView === 'auto' ? 'active' : ''} onClick={() => { setTranslateView('translated'); setTranslateOn(true); }}>译文</button>
             </span>
           )}
+          {editingMedia && translated[tkey(chapterIndex, editingMedia.origIdx)] && (
+            <button
+              className="btn sm ghost"
+              onClick={() => {
+                const u = translated[tkey(chapterIndex, editingMedia.origIdx)];
+                if (u) { setEditingTransUrl(u); setTranslateView('translated'); setTranslateOn(true); }
+              }}
+              title="译后编辑：修改译文文字/字色/字号，即时重排，不重新调用翻译"
+            >
+              <Icon name="edit" size={14} /> 改译文
+            </button>
+          )}
           <button
             className={`btn sm ${panel === 'settings' ? 'primary' : 'ghost'}`}
             onClick={() => setPanel(panel === 'settings' ? null : 'settings')}
@@ -1581,6 +1596,19 @@ export function ReaderView({
             </div>
           </div>
         </div>
+      )}
+
+      {editingTransUrl && editingMedia && (
+        <TranslationEditor
+          transUrl={editingTransUrl}
+          absUrl={absoluteUrl}
+          onClose={() => setEditingTransUrl(null)}
+          toast={toast}
+          onSaved={(newUrl) => {
+            writeTranslation(comicId, title, chapters[chapterIndex]?.id || String(chapterIndex), editingMedia.origIdx, newUrl);
+            setTranslated(readTranslations(comicId, title));
+          }}
+        />
       )}
     </div>
   );

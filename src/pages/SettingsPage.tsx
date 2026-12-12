@@ -45,6 +45,18 @@ export function SettingsPage() {
   const [trCfg, setTrCfg] = useState<TranslateConfig | null>(null);
   const [trBusy, setTrBusy] = useState(false);
   const [trTest, setTrTest] = useState<{ ok: boolean; msg: string } | null>(null);
+  // v114 谷歌通道对比测试
+  const [gBusy, setGBusy] = useState(false);
+  const [gResult, setGResult] = useState<{ id: string; name: string; ok: boolean; ms: number; translations: string[] }[] | null>(null);
+  async function runGoogleCompare() {
+    setGBusy(true); setGResult(null);
+    try {
+      const r = await translation.googleCompare();
+      setGResult(r.channels);
+      toast('谷歌通道测试完成');
+    } catch (err) { errorToast(err); }
+    finally { setGBusy(false); }
+  }
   // 翻译服务快速预设：选服务后自动填 provider/baseUrl/model，用户只需粘 Key
   const TR_PRESETS: Record<string, { provider: TranslateConfig['provider']; baseUrl: string; model: string; label: string; hint: string }> = {
     glm54: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5v', label: '智谱 GLM · 识别+翻译分离（国内直连 · 已配好 · 推荐）', hint: '参考 Venera 的双模型架构：GLM-4.5V 识别文字框与原文（实测真实漫画页约 9 秒定位准），再由 GLM-4-Flash 文本模型瞬间翻译成简体中文。已避开会超时的 glm-4.6v 与返回空的 glm-4.5-air。直接用即可。' },
@@ -342,6 +354,32 @@ export function SettingsPage() {
                   由上方预设决定；如需更换，请重新选择「① 选翻译服务」
                 </div>
               </div>
+              {/* v114 谷歌翻译：多免费通道，一键对比挑当前网络最优（参考 Venera/kototoro 的谷歌翻译） */}
+              {trCfg.provider === 'google' && (
+                <div className="field" style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+                  <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 600 }}>谷歌免费通道对比</span>
+                    <button className="btn sm ghost" onClick={runGoogleCompare} disabled={gBusy}>
+                      {gBusy ? '测试中…' : '测试全部通道'}
+                    </button>
+                    <span className="muted sm-text">无需 Key；自动逐个 fallback，哪个通就用哪个</span>
+                  </div>
+                  {gResult && (
+                    <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+                      {gResult.map((ch) => (
+                        <div key={ch.id} className="row" style={{ gap: 8, alignItems: 'baseline' }}>
+                          <span style={{ minWidth: 90, color: ch.ok ? 'var(--accent)' : 'var(--muted)' }}>
+                            {ch.ok ? '✓' : '✗'} {ch.name}
+                          </span>
+                          <span className="muted sm-text" style={{ flex: 1 }}>
+                            {ch.ok ? ch.translations.slice(0, 2).join(' / ') : `不可用${ch.ms ? ` (${ch.ms}ms)` : ''}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               <label className="field" style={{ width: '100%' }}>
                 <span>API Key{trCfg.hasKey ? '（已保存，留空则保持不变）' : ''}</span>
                 <input
