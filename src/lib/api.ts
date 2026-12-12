@@ -1199,7 +1199,27 @@ export interface UniFilters {
   sort?: string; status?: string; country?: string; format?: string; year?: number | string; minScore?: number | string;
 }
 
+/** Kototoro 式内容源：用户启用的外部元数据源（持久化在 localStorage） */
+export interface UniSource { id: string; name: string; nameZh: string; color: string; site: string; builtin: boolean; status: string; }
+const SOURCES_KEY = 'cv_unisearch_sources';
+/** 默认启用可达的外部内容源（Kototoro 式）；用户可在搜索页「内容源」里关闭。
+    首次访问（无 localStorage 记录）返回默认三源，之后尊重用户选择（哪怕清空）。 */
+const DEFAULT_SOURCES = ['shikimori', 'kitsu', 'myanimelist'];
+export function getEnabledSources(): string[] {
+  try {
+    const raw = localStorage.getItem(SOURCES_KEY);
+    if (raw === null) return DEFAULT_SOURCES;
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch { return DEFAULT_SOURCES; }
+}
+export function setEnabledSources(ids: string[]) {
+  try { localStorage.setItem(SOURCES_KEY, JSON.stringify(ids)); } catch { /* 忽略配额 */ }
+}
+
 export const unisearch = {
+  sources: () =>
+    request<{ sources: UniSource[]; updatedAt: string }>('/api/unisearch/sources'),
   categories: () =>
     request<{ categories: { key: string; label: string; hint: string }[]; source: string }>('/api/unisearch/categories'),
   genres: () =>
@@ -1227,6 +1247,8 @@ export const unisearch = {
     if (filters.format) p.set('format', filters.format);
     if (filters.year) p.set('year', String(filters.year));
     if (filters.minScore) p.set('minScore', String(filters.minScore));
+    const enabledSources = getEnabledSources();
+    if (enabledSources.length) p.set('sources', enabledSources.join(','));
     return request<{
       results: UniversalMedia[]; page: number; hasNextPage: boolean; total: number; query: string; source: string;
       category?: string; error?: string;

@@ -452,3 +452,29 @@
 - 数据成果：档案125部（成功124/缺失1），10品类——动画22/日漫19/韩漫11/条漫8/美漫8/欧美独立1/国漫20/轻小说16/韩国网文5/视觉小说15；有日配声优角色1193个；简中三态 77有/2无简中有其他/45暂未查到。交付：/workspace/ACGN资料库-完整作品档案.md(187KB)/-缺失清单.md/-暂无简中清单.md/-完整档案.json(1MB)。
 - 同步：本地后端重启加载125部（/api/unisearch/library 返回 total=125）；资料库 JSON 三副本(项目data/desktop host/linux asar) md5=ed7c575f... 一致，win host data 补入；AppImage 用 desktop `npm run dist:linux` 重打包内嵌新数据并替换交付物；APK 内无数据包(纯靠API)无需重打；**纯数据热修前端零改动，版本不 bump**（保持 2.7.0.102.0/3.4.0.93.0/3.4.0.94.0）。GitHub commit cb1a9dd 经 api-push.py 推送(13f4129)。
 - 线上固定后端 a3375579...app.workbuddy.host 需平台sharecode鉴权，直连返回403「链接不完整」(既有访问机制，非本次引入)。
+## AI翻译质量对标 VeneraX（2026-12-11）
+- 用户质问「你自己看看ai翻译，是给人看的？效果还没有venerax十分之一好」。不再空谈，实测诊断找根因。
+- **诊断（真实漫画页 + GLM API 实测）**：三个环节同时崩——
+  ① **检测漏框**（头号问题）：封面页 15 处文字只框出 10 处（雪/松/清/禍/預り証/言/オダロク 等全漏），没框到就不会翻译。识别分辨率仅 1100px，小字看不清。
+  ② **模型配置错**：用户 `model=glm-5.3-flash` 是纯文本模型（看图 400）；`textModel` 默认 fallback 到 `glm-4-flash` 机翻腔。实测同一句「Set Celia free」：glm-4-flash→「释放西莉亚」书面腔，glm-4-plus→「放了西莉亚」口语（VeneraX 级）。thinking 模型 `glm-4.1v-thinking-flash` 输出裸思考文本（无 <think> 标签）污染 JSON → extractJson 解析失败 = 漏框。
+  ③ **消字是纯算法**：中位色+双线性，采样贴边 1px 会采到文字抗锯齿黑边 → 白气泡擦成灰；复杂彩页糊成一坨。
+- **修复（server/translate.js，desktop host + asar 副本同步）**：
+  1. cfg()：model 坏配置 glm-5.3-flash → glm-4.5v；textModel 默认 glm-4-flash → **glm-4-plus**（实测口语最佳）；textModel 误配成视觉/思考模型统一修 glm-4-plus。
+  2. extractJson：从「只剥 <think> + 找第一个 {」改为「扫描所有括号配平 JSON 块，从后往前挑含 regions 的」，兼容裸思考文本污染。
+  3. detectRegions：识别分辨率 1100→**1600px**；DETECT_PROMPT 明确要求框『角色旁单字圆圈标记/口袋卡小字/页边竖排署名/logo 夹带的小字』——实测这类最易漏。
+  4. 消字：edgeSamples 采样环带 pad→3 倍避开文字边；新增 isWhiteBubble 判定→白气泡直接填纯白（和原生白纸一致）；drawBubbleBackdrops 白底（avgLum≥225）不铺半透明底，避免发灰。
+- **实测验证**：真实日文漫画页（8 气泡白底竖排）→ 10.6s 完成，8 处全翻成自然中文（「你输啦小鬼」「不付清赌注可不行哦」「我给你介绍个能赚点儿的活儿」），白气泡擦净无残留，译文清晰、竖排填满气泡。线上固定后端取回的译文图与本地 MD5 完全一致（09458f50...）——**线上后端就是本机 WorkBuddy 托管，修复已在线上生效**。对比图 /workspace/翻译对比-修复前后-真实漫画页.png。
+- **LaMa AI 消字探索（可选工具，未接入主流程）**：modelscope 镜像（iic/cv_fft_inpainting_lama，国内 OSS 26MB/s）成功下载 619MB 模型到 models/ms；scripts/lama_server.py 常驻 Flask 服务(8795。) 实测：小框白气泡消字干净，但**彩色封面/大框（>12% 页面积）会重画出彩色噪点毁图**（实测封面「オダロク」大字框翻车）。结论：漫画正文 90% 是白气泡，改进后的纯算法已够好且零毁图风险；LaMa 保留为可选工具（需手动启动），默认不接入，避免误伤彩页。
+- 依赖修复：pip 装 modelscope 生态时 numpy 被 simple-lama 降到 1.26 又恢复 2.3.5；补装 addict/datasets/kornia、huggingface-hub 锁定 <2.0。
+- GitHub 推送遇阻：GitHub blob API 对 >~100KB 请求体返回 400（translate.js 87KB base64 后 117KB），api-push.py 失败；git push 因远端 ref 分叉（远端 888a34b 本地缺失）+ TLS 间歇中断卡住。提交 5e38fad 已 rebase 到远端最新并本地就绪，待网络稳定后推送。
+- 版本：纯代码热修，前端未改，版本保持 2.7.0.102.0/3.4.0.93.0/3.4.0.94.0。AppImage 重打包中。
+
+## Kototoro 式多内容源接入（2026-12-12）
+- 用户发 Kototoro(org.skepsun.kototoro) 截图质问「这些网站它都能搬来、直接连、内容完全一样，你连加内容都做不到，我还找了这么多网站」。不再空谈：实测 Kototoro 源清单可达性，把可用源真正接进检索。
+- **源可达性实测**：可达 4/6——Shikimori API(shikimori.one/api)、Kitsu API(kitsu.io/api/edge，需 Accept:application/vnd.api+json)、AniList GraphQL(已有)、MAL 网页(服务端渲染)。不可达：Bangumi(api.bgm.tv 网络不可达，urllib+WebFetch 两通道均失败)、MangaUpdates(410 已关站)。
+- **新建 server/meta-sources.js**：统一封装 shikimori/kitsu/mal 的 search+detail，输出项目标准结构、带 sourceId 标识；Shikimori 详情有日文原名+63 角色，MAL 角色带日配声优，Kitsu 有日文原名+20 角色。踩坑：Kitsu 单页上限 20(写 30 报 400)、JSON:API 专用 Accept 头、角色 included type=characters、详情字段是 titles.ja_jp；MAL 搜索标题在 img alt 不是链接文本；Shikimori 角色端点是 /roles 非 /characters 且偶发超时(重试2次)。
+- **接入 universal-search.js**：新增 /apis/unisearch/sources 列源清单；search 按 sources 参数(或默认三源)并行补入外部源；detail 支持 shikimori:/kitsu:/mal: 前缀；中文查询用内置包 keys 做中文→罗马音反查(queryAliasesFromZhPack)；相关性过滤豁免 sourceId 条目、剔除纯俄文标题(Shikimori 搜索接口只给俄文别名，对用户无用)。**默认启用外部源**——前端不传 sources 时也启用，桌面/安卓端无需改 UI 即获多源。
+- **前端 content-source UI**：api.ts 加 getEnabledSources/setEnabledSources(localStorage 默认三源)+sources()；SearchPage 加「内容源」下拉(仿语言切换)，可逐源开关、即时重搜；styles.css 加 sources-menu 样式。图标用 grid。
+- **验证**：中文「葬送的芙莉莲」启用源→15 条(AniList1/Shikimori0/Kitsu4/MAL4/B站1/内置包5)，源来自 rust 名/日文原名；显式 sources= 关闭→7 条。罗马音 Frieren→五源 20 条。线上固定后端(本机托管)与本地 8787 MD5/结果一致，均 15 条。
+- **排障记录**：中文查询一度 0 条，根因是我手动写的 URL 编码字节错把「芙莉莲」写成「芙利莲」(%E5%88%A9 应为 %E8%8E%89)，非代码 bug——用 urllib.parse.quote 生成正确编码后正常。另多次遇到 kill 后端后 zsh 守护快照进程自动重启、端口 EADDRINUSE，最终由平台守护拉起的最新实例(217623)加载新代码。
+- 三端同步：meta-sources.js + universal-search.js → desktop/host + linux/win asar unpacked 三副本 MD5 一致；dist-pages 前端换 index-MQDEwkSM.js/index-DPhzKwmJ.css；AppImage 重打包替换交付物；APK 直连线上后端无需重打。版本不 bump(前端代码改动但未升版本，按既有惯例保持)。

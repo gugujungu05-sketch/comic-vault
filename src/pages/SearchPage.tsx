@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { unisearch, mediaUrl, type UniFilters } from '../lib/api';
+import { unisearch, mediaUrl, getEnabledSources, setEnabledSources, type UniFilters, type UniSource } from '../lib/api';
 import { Icon } from '../components/Icon';
 import CoverImage from '../components/CoverImage';
 import { useErrorToast, useToast } from '../components/Toasts';
@@ -252,6 +252,10 @@ export function SearchPage() {
     return v && LANG_PREFS.some((p) => p.key === v) ? v : 'auto';
   });
   const [showLang, setShowLang] = useState(false);
+  // Kototoro 式内容源：用户可启用的外部元数据源（Shikimori/Kitsu/MAL 等）
+  const [sources, setSources] = useState<UniSource[]>([]);
+  const [enabledSources, setEnabledSourceIds] = useState<string[]>(() => getEnabledSources());
+  const [showSources, setShowSources] = useState(false);
   const [translating, setTranslating] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const historyWrapRef = useRef<HTMLDivElement>(null);
@@ -370,6 +374,21 @@ export function SearchPage() {
     setShowLang(false);
   }
 
+  // 加载内容源清单（Kototoro 式），失败不影响检索
+  useEffect(() => {
+    unisearch.sources().then((r) => setSources(r.sources || [])).catch(() => {});
+  }, []);
+  /** 切换某个内容源：持久化 → 用当前查询重新检索 */
+  function toggleSource(id: string) {
+    const next = enabledSources.includes(id) ? enabledSources.filter((s) => s !== id) : [...enabledSources, id];
+    setEnabledSourceIds(next);
+    setEnabledSources(next);
+    if (searched && (query || Object.keys(filters).length || genre || selectedTags.length)) {
+      doSearchRef.current?.();
+    }
+  }
+  const doSearchRef = useRef<(() => void) | null>(null);
+
   const doSearch = useCallback(async (q: string, cat: string, p: number, append = false, g: string = genre, f: UniFilters = filters, tags: string[] = selectedTags) => {
     const clean = q.trim();
     const anyFilter = !!(g || tags.length || f.sort || f.status || f.country || f.format || f.year || f.minScore);
@@ -396,6 +415,8 @@ export function SearchPage() {
       setLoading(false);
     }
   }, [errorToast, localizeList, genre, filters, selectedTags]);
+  // 供内容源切换后复用当前查询重新检索
+  doSearchRef.current = () => { void doSearch(query, category, 1); };
 
   /** 点标签 → 加入/移出「标签筛选」（可多选叠加，像爱奇艺/B站点标签筛同类） */
   function searchByTag(tag: string) {
@@ -601,6 +622,30 @@ export function SearchPage() {
                   <span>{p.label}</span><small>{p.hint}</small>
                 </button>
               ))}
+            </div>
+          )}
+        </div>
+        <div className="lang-switch sources-switch">
+          <button className="btn sm ghost" onClick={() => setShowSources((v) => !v)} title="启用第三方元数据内容源，与内置库合并检索">
+            <Icon name="grid" size={13} /> 内容源{enabledSources.length ? ` · ${enabledSources.length}` : ''}
+          </button>
+          {showSources && (
+            <div className="lang-menu sources-menu">
+              <div className="sources-menu-head">启用后搜索会合并这些站点的真实资料（不提供在线阅读）</div>
+              {sources.map((s) => {
+                const unavailable = s.status !== 'ok';
+                const on = enabledSources.includes(s.id);
+                return (
+                  <button key={s.id} className={on ? 'active' : ''} disabled={unavailable}
+                    onClick={() => toggleSource(s.id)}
+                    title={unavailable ? (s.status === 'gone' ? '该站点已关闭' : '当前网络不可达') : `从 ${s.name} 拉真实数据`}>
+                    <span className="src-dot" style={{ background: s.color }} />
+                    <span className="src-name">{s.nameZh}{s.builtin ? '（内置）' : ''}</span>
+                    <small>{unavailable ? (s.status === 'gone' ? '已关站' : '不可达') : (on ? '已启用' : '点击启用')}</small>
+                  </button>
+                );
+              })}
+              {!sources.length && <div className="sources-menu-head">加载中…</div>}
             </div>
           )}
         </div>

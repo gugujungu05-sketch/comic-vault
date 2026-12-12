@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.js';
 import { vndbSearch, vndbDetail, vndbTitleMatch, loadVndbCatalog, queryLibrary } from './vndb.js';
+import { SOURCES as META_SOURCES, search as metaSearch, detail as metaDetail } from './meta-sources.js';
 
 const ANILIST = 'https://graphql.anilist.co';
 const UA_DEFAULT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
@@ -2203,6 +2204,26 @@ function filterWeakMatchesWhenZhHit(items, q, hit) {
   return items.filter((it) => strong(it?.title) || strong(it?.chineseTitle) || it?.zhPack);
 }
 
+/* 中文查询 → 多语言别名（Kototoro 式跨库反查）：
+   内置中文包的 keys 存了同一作品的中文/日文/罗马音/英文/韩文全语言别名。
+   AniList/Shikimori/Kitsu/MAL 都认罗马音或原名、不认中文译名，
+   所以用中文查这些库会 0 命中。这里把中文查询映射到包的罗马音/英文/日文别名，
+   供搜索入口做二次查询，真正实现「中文优先 + 多源补全」。 */
+function queryAliasesFromZhPack(q) {
+  loadZhPack();
+  const qk = normKey(q);
+  const hit = zhPackIndex.get(qk) || zhPackCache.find((e) => normKey(e.titleZh) === qk);
+  if (!hit) return [];
+  const out = [];
+  for (const k of (hit.keys || [])) {
+    if (/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(k)) continue; // 跳过中日韩文字，只要罗马音/英文
+    if (k.length < 3 || out.includes(k)) continue;
+    out.push(k);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 const JP_KANA = /[\u3040-\u30ff]/;                       // 平假名 / 片假名
 const JP_ONLY_HANZI = /^(進撃の巨人|無職転生|鬼滅の刃|呪術廻戦|葬送のフリーレン|薬屋のひとりごと|銀魂|鋼の錬金術師|名探偵コナン|ワンピース|ONE PIECE|魔法少女まどか|異世界|転生|異世界行ったら本気だす|Re:ゼロから始める異世界生活|小林さんちのメイドラゴン|ぼっち・ざ・ろっく| SPY×FAMILY)$/;
 const isChineseTitle = (s) => !!s && /[\u4e00-\u9fff]/.test(s) && !JP_KANA.test(s) && !JP_ONLY_HANZI.test(s);
@@ -2460,6 +2481,8 @@ export function registerUniversalSearch(app) {
       res.json({ suggestions: [] });
     }
   });
+  /* 内容源清单（Kototoro 式）：前端「内容源管理」页读取，展示每个元数据源及其状态。 */
+  router.get('/sources', (_req, res) => res.json({ sources: META_SOURCES, updatedAt: new Date().toISOString() }));
 
   /* 批量中文本地化：前端把未翻译的条目一次性送来，用 GLM 翻译标题/简介/标签后落盘缓存。
      只在用户主动搜索/打开详情时触发，已缓存条目直接跳过，避免重复消耗 token。 */
@@ -2779,6 +2802,66 @@ export function registerUniversalSearch(app) {
         } catch { /* 中文源失败不影响 AniList */ }
       }
       const normalizedResults = media.map((m) => (m && m.__normalized ? m.__normalized : normalizeMedia(m))).filter(Boolean);
+
+      /* Kototoro 式多内容源：前端按 sources=shikimori,kitsu,myanimelist 显式启用。
+         每个源独立异步抓取、失败优雅降级；结果与 AniList 按标题去重后追加在后面。
+         只取元数据（标题/别名/封面/简介），不碰盗版章节。默认不启用，避免改变既有搜索观感。 */
+      // 内容源启用：优先前端显式传入（Web 端 localStorage 偏好）；
+      // 未传时默认启用三端共享的外部源，让桌面/安卓端无需改 UI 也能获得多源补全。
+      // 前端传 sources= 空串可显式关闭（如用户手动全部关闭）。
+      const hasSourcesParam = Object.prototype.hasOwnProperty.call(req.query, 'sources');
+      const enabledSources = hasSourcesParam
+        ? String(req.query.sources || '').split(',').map((s) => s.trim()).filter(Boolean)
+        : ['shikimori', 'kitsu', 'myanimelist'];
+      if (q && enabledSources.length) {
+        // 中文查询在 Shikimori/Kitsu/MAL 上命中差（它们认罗马音/原名）。
+        // 用已命中的 AniList 条目的 romaji/native/english 作为补充查询词，再查一轮外部源。
+        const aliasQueries = [];
+        if (/[\u4e00-\u9fff]/.test(q)) {
+          // ① 内置中文包的多语言别名（中文→罗马音/英文/日文反查，即使 AniList 0 命中也能拿到）
+          for (const a of queryAliasesFromZhPack(q)) if (!aliasQueries.includes(a)) aliasQueries.push(a);
+          // ② 已命中 AniList 条目的 romaji/native/english
+          for (const it of normalizedResults.slice(0, 3)) {
+            const t = it.titles || {};
+            for (const a of [t.romaji, t.native, t.english]) {
+              if (a && !/[\u4e00-\u9fff]/.test(a) && a.length >= 3 && !aliasQueries.includes(a)) aliasQueries.push(a);
+            }
+          }
+        }
+        const queries = [q, ...aliasQueries.slice(0, 3)];
+        // 相关性白名单：中文查询时，用内置包的全语言别名集合判断外部源结果是否真相关，
+        // 避免「Frieren」这类宽泛词在 Shikimori 拉回一堆无关俄文条目。
+        let aliasWhitelist = [];
+        if (/[\u4e00-\u9fff]/.test(q)) {
+          loadZhPack();
+          const qk = normKey(q);
+          const pack = zhPackIndex.get(qk) || zhPackCache.find((e) => normKey(e.titleZh) === qk);
+          if (pack) aliasWhitelist = (pack.keys || []).map(normKey).filter((k) => k.length >= 3);
+        }
+        const ext = await Promise.allSettled(
+          enabledSources.flatMap((sid) => queries.map((qq) => metaSearch(sid, qq, cat, 8).catch(() => [])))
+        );
+        const have = new Set(normalizedResults.map((it) => normKey(it?.title || '')).filter(Boolean));
+        for (const r of ext) {
+          if (r.status !== 'fulfilled' || !Array.isArray(r.value)) continue;
+          for (const it of r.value) {
+            const k = normKey(it.title || '');
+            if (k && have.has(k)) continue; // 与已有结果同名，跳过
+            // 中文查询下，纯俄文/西里尔标题（Shikimori 搜索接口只给俄文别名）对用户无用且无法本地校验相关性，跳过；
+            // Shikimori 仍是可选内容源，搜俄文作品或用户明确需要时仍可在详情里看到日文原名。
+            if (/[\u4e00-\u9fff]/.test(q) && /[\u0400-\u04ff]/.test(it.title || '') && !/[\u4e00-\u9fff\u3040-\u30ff]/.test(it.title || '')) continue;
+            // 相关性判定：命中任一查询词，或（中文查询）命中内置包别名白名单
+            const related = queries.some((qq) => {
+              const qn = normKey(qq);
+              return qn && k && (k === qn || k.includes(qn) || qn.includes(k));
+            }) || (aliasWhitelist.length && [k, ...(it.synonyms || []).map(normKey)].some((x) => aliasWhitelist.some((a) => x && (x === a || (a.length >= 5 && (x.includes(a) || a.includes(x)))))));
+            if (!related) continue;
+            if (k) have.add(k);
+            normalizedResults.push(it);
+          }
+        }
+      }
+
       /* 内置中文数据包补充：查询命中本地包时，把其中 AniList 没有的关联条目（原作小说/同作者作品）
          作为可点开的独立结果补进搜索，解决「怪谈上班只有漫画没有原作小说」「相关作品没关联」。
          仅当搜索词与包别名/标题强相关时补入，避免污染无关查询。 */
@@ -2909,6 +2992,8 @@ export function registerUniversalSearch(app) {
             const isPack = it?.zhPack || /^zhpack:/.test(String(it?.id || ''));
             // 内置包主条目（作品本体）永远保留
             if (isPack && (n === normKey(zhHit.titleZh) || c === normKey(zhHit.titleZh))) return true;
+            // 用户主动启用的内容源条目豁免所有中文包相关性过滤（已由 queryAliasesFromZhPack 多语言别名命中）
+            if (it?.sourceId) return true;
             // 角色命中：只保留主条目 + 标题确实含查询的条目，剔除同作者等无关关联作品
             if (hitByRole) {
               return !!(n && (n === qn || (n.length >= 3 && n.includes(qn))))
@@ -2931,7 +3016,9 @@ export function registerUniversalSearch(app) {
             return (n && (n === qn || (n.length >= 3 && (n.includes(qn) || qn.includes(n)))))
               || (c && (c === qn || (c.length >= 3 && (c.includes(qn) || qn.includes(c)))))
               || isPack
-              || relationKeys.has(n);
+              || relationKeys.has(n)
+              // 用户主动启用的内容源条目：已由 queryAliasesFromZhPack 用多语言别名命中，可信，豁免标题过滤
+              || !!it?.sourceId;
           };
           results = results.filter(strong);
           // 作品/角色精确命中：把中文包主条目顶到第一位，不让豆瓣「十八岁」这类子串弱相关占位。
@@ -2985,6 +3072,13 @@ export function registerUniversalSearch(app) {
         const v = await vndbDetail(id);
         if (!v) return res.status(404).json({ error: 'VNDB 无此条目或暂不可达' });
         return res.json(v);
+      }
+      /* Kototoro 式外部内容源详情：shikimori:* / kitsu:* / mal:*
+         直接拉对应站点的真实元数据 + 角色（Shikimori 日文原名、MAL 日配声优）。 */
+      if (/^(shikimori|kitsu|mal):/.test(id)) {
+        const d = await metaDetail(id).catch(() => null);
+        if (!d) return res.status(404).json({ error: '该内容源暂无详情（站点不可达或条目已删除）' });
+        return res.json(d);
       }
 
       /* 内置中文数据包条目详情：?id=zhpack:<归一化key> 或 zhpack:novel:<key>
