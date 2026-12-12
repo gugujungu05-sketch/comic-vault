@@ -496,3 +496,19 @@
 - 白气泡页回归：To be continued→未完待续，白底干净，底部版权行原样保留不再误翻。
 - 部署：四副本 MD5 一致；`tunnel-supervisor.sh` 加 ensure_lama 保活；8787 线上端口 kill 后由 supervisor 拉起新代码，实测走 AI 消字成功。PROMPT_VERSION v13→v15-erase-fx 强制旧缓存失效。
 - 已知边界：LaMa 对超大框（>~40% 页面积）仍可能不稳，特效字面积极端大时会退回纯算法；字形级掩膜对极细/极淡文字可能漏标笔画，属 AI 消字的物理天花板，纯算法兜底。
+
+## v16 翻译视觉大修：字体还原 / 去脑补白线 / 去遮挡色块 / 渐变字（2026-12-12）—— 用户附手机截图连问两遍
+- 用户反馈（12/5 手机截图 + 同一段话重复两遍，情绪强烈）：「黄昏特工家庭档案是个啥，角色介绍界面很奇怪」「气泡识别不准，字体没有按原来的，都是一样的字体」「特效字乱加白线，没有原来效果，如果字体是渐变的呢」「气泡没补好，用色块直接挡，底图没补」「再翻译多种漫画试试」。
+- **角色弹窗**：截图是 12/5 旧图，v93(12/6) 已从源码移除 scene-label/scene-prop 编造文案。但本次挖出**构建产物未同步**的真 bug：dist-pages/index.html 有**两个 `<head>`+两段 script**，第二段引用旧 JS(index-MQDEwkSM.js，仍含 scene-label/黄昏特工渲染)，两段 module 都执行 → 线上一直显示旧界面。修复：npm run build 生成新 JS(index-CgU3Ji6o.js，grep 确认无 scene-label/scene-prop 渲染代码)，删掉 index.html 第二段旧 script，复制新 assets 到 dist-pages，本地 8787 已验证引用新 JS。
+- **翻译五个代码级真问题（逐条对应用户抱怨）**：
+  1. 「字体全一样」：原代码 `const family=conf.fontFamily` 全局一个字体，识别端从没识别字体类型。修：DETECT_PROMPT 加 `fontType`(sans/serif/hand/decor)+口诀，parseRegions 解析，注册 CV Sans/Serif/Kai(楷体) 三套字体，renderRegions 按 fontType 选族——实测模型真返回 hand/深红 #8b0000，红色拟声字从"宋体细黑字"变"手写感深红字"。
+  2. 「特效字乱加白线」：drawChar 里 explosion 硬画 8 向放射线、speed 画 3 重残影、强制双层描边——全是凭空脑补、原图未必有。修：删除放射线/残影，只保留单层对比描边（原文 stroke 优先）。
+  3. 「色块直接挡」：drawBubbleBackdrops 给每个文字框铺 rgba 半透明圆角底。修：bubbleBackdrop 默认 false（消字干净后本就不需要，铺了像贴膏药）。
+  4. 「渐变字体」：原来只取单一 dominant color。修：DETECT_PROMPT 加 gradient/gradientColor，drawChar 用 createLinearGradient 做线性渐变填充。
+  5. 顺带修串台：纯标点原文(如"...")送翻译会被模型脑补成不相干台词→张冠李戴（实测「콰콰앙」被译成"神明许可证"）。修：parseRegions 丢弃无字母数字的框；特效字重叠合并 IoU 0.35→0.25。
+- 实测（真实韩漫生肉，非汉化版——注意库里一人之下/炽天使/春物等 lang=zh 全是汉化版，拿它们测=重排中文，测不出效果，必须用 c_OPMpzVJe0zNb 生肉或 /tmp/kr_fx*.webp）：
+  - fx11 红色巨字：译文正确「砰——」、深红手写感、无白色放射线、火焰底图干净无残影无色块；左上小气泡「呼…」也翻了。
+  - fx0 白色斜体「唰」：手写字、无遮挡、无脑补线。
+  - 对比图 /workspace/翻译实测v16-字体还原与消字-韩漫生肉对比.png。
+- **诚实边界（未达标部分）**：① 巨型拟声字译文选词偏保守（原文两音节「콰콰앙」译成单字「砰」，气势不如原作铺满的巨字）；② 模型识别颜色偶有偏差（fx0 白色「唰」被识别成 #000000 黑色）；③ 斜体特效字译文未继承倾斜（只有 speed/italic 才 skew，sound 不斜）；④ 这些属 AI 视觉模型识别精度天花板，非代码可硬修。
+- 部署：四副本 MD5 一致(725adfef)；8787 线上 kill 后 supervisor 拉起(注意有 ~15s 延迟)，config 确认 fontAuto=true/bubbleBackdrop=false，页面 JS=index-CgU3Ji6o.js；LaMa 8795 健康。PROMPT_VERSION v15→v16-font-gradient 使旧缓存失效。

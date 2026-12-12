@@ -37,10 +37,20 @@ async function getCanvas() {
     try {
       const { GlobalFonts } = _canvas;
       if (/linux/i.test(process.platform)) {
-        for (const f of ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-                         '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc']) {
-          try { GlobalFonts.registerFromPath(f, 'Noto Sans CJK SC'); } catch { /* 文件不存在则忽略 */ }
+        // v16：注册多套字体，供「按原文字体类型还原」——黑体/宋体(明朝)/楷体(手写感)。
+        // @napi-rs/canvas 默认只带 Noto Sans CJK JP，简体字必须显式注册，否则渲染成方框□。
+        const fontFiles = [
+          ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'CV Sans'],
+          ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', 'CV Sans'],
+          ['/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc', 'CV Serif'],
+          ['/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc', 'CV Serif'],
+          ['/usr/share/fonts/truetype/arphic/ukai.ttc', 'CV Kai'],
+        ];
+        for (const [f, name] of fontFiles) {
+          try { GlobalFonts.registerFromPath(f, name); } catch { /* 字体不存在则忽略 */ }
         }
+        // 兼容默认配置里写的旧字体名
+        try { GlobalFonts.registerFromPath('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'Noto Sans CJK SC'); } catch {}
       }
     } catch { /* 字体注册失败不影响主流程 */ }
   } catch { _canvas = null; }
@@ -55,7 +65,7 @@ const UA_DEFAULT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
-const PROMPT_VERSION = 'v15-erase-fx';
+const PROMPT_VERSION = 'v16-font-gradient';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -221,7 +231,11 @@ function cfg() {
     // Venera 式解耦：true=视觉识别原文→文本模型翻译（快、准）；false=端到端看图翻译（旧模式）
     decoupled: t.decoupled !== false,
     prompt: String(t.prompt || DEFAULT_PROMPT),
-    fontFamily: String(t.fontFamily || '"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif'),
+    fontFamily: String(t.fontFamily || '"CV Sans","Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif'),
+    // v16：按原文字体类型还原。auto=跟随模型识别的 fontType（sans/serif/hand/decor）；
+    // 也可强制指定某一类。用户反馈「字体全一样」——原文明朝体/圆体/手写体应分别还原。
+    fontAuto: t.fontAuto !== false,
+    fontTypeForce: ['auto', 'sans', 'serif', 'hand', 'decor'].includes(String(t.fontTypeForce || '')) ? String(t.fontTypeForce) : 'auto',
     fontSizeOffset: Number(t.fontSizeOffset) || 0,
     inkColor: String(t.inkColor || '#111111'),
     useOutline: t.useOutline !== false,
@@ -229,8 +243,9 @@ function cfg() {
     autoStyle: t.autoStyle !== false,
     // 消字（AI 修复补图）模式：smart=智能修复（默认，还原气泡底色/网点）/ solid=色块遮盖（快但硬）/ off=不消字
     eraseMode: ['smart', 'solid', 'off'].includes(String(t.eraseMode || '')) ? String(t.eraseMode) : 'smart',
-    // v13 译文可读性兜底：给译文框铺贴合底色的半透明圆角底，避免译文与残留纹理糊在一起
-    bubbleBackdrop: t.bubbleBackdrop !== false,
+    // v16：默认关闭色块兜底。用户实测「气泡用色块直接挡」——消字干净后根本不需要再铺半透明底，
+    // 铺了反而像贴膏药。仅在显式开启时才铺。
+    bubbleBackdrop: t.bubbleBackdrop === true,
     // v13 强制重翻：每次提交自增，使缓存 key 变化，用户「重新翻译」真正生效
     revision: Number(t.revision) || 0,
   };
@@ -409,7 +424,7 @@ async function callOpenAICompatible(conf, buf) {
 /** Venera 式解耦第 1 步：视觉模型只识别文字框和原文（不翻译）。
     关键优化：thinking:disabled + detail:low + 图片缩小到 760px → 实测 13s、定位准。 */
 const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【需要翻译的正文文字】，逐处框选并描述原文字体样式，输出JSON：
-{"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false,"color":"#ffffff","stroke":"#000000","bold":true,"italic":false,"glow":false,"effect":"none"}]}
+{"regions":[{"box":[x1,y1,x2,y2],"text":"原文","vertical":false,"color":"#ffffff","stroke":"#000000","bold":true,"italic":false,"glow":false,"effect":"none","fontType":"sans","gradient":"none","gradientColor":""}]}
 
 【框选范围——极其重要，决定排版成败】
 必须框（VeneraX 会漏、你必须框住，这是超越它的关键）：
@@ -437,10 +452,19 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 - effect：特效字类型（决定译文美术风格，务必准确判断）——
   "none"=普通对白/旁白（白白净净的气泡字）；
   "sound"=拟声/拟态词（如「ドキ」「バン」「ゴゴゴ」，字粗壮、常无气泡直接画在画面上）；
-  "explosion"=爆炸/冲击大字（如「ドーン」「バキッ」，带放射线、字形夸张变形）；
+  "explosion"=爆炸/冲击大字（如「ドーン」「バキッ」，字形夸张变形）；
   "speed"=速度线字（斜体、带残影，如「ビュン」）；
   "outline"=重描边艺术字（多层白边黑心、空心描边字）。
-  判断口诀：字是否明显比普通对白粗大/变形/带特效线？是→按类型选，否→none。
+  判断口诀：字是否明显比普通对白粗大/变形？是→按类型选，否→none。
+  注意：只按字本身的形态分类，不要把画面里的放射线/背景条纹当成字的一部分；译文会忠实还原你给的 color/gradient，绝不会凭空添加放射线。
+- fontType：原文字体风格（决定用黑体/宋体/楷体还原，决定成败，务必仔细看笔画）——
+  "sans"=黑体/ゴシック体：笔画粗细均匀、无衬线，现代漫画绝大多数对白（默认）；
+  "serif"=明朝体/宋体：笔画横细竖粗、有明显的衬线/三角收笔，少女漫/文艺/时代题材多见；
+  "hand"=手写体/圆体：笔画圆润、不规则、像手写，儿童向/轻松题材多见；
+  "decor"=装饰艺术字：高度变形设计、空心/立体/多重描边（拟声大字常属此类）。
+  判断口诀：看一个字的起笔收笔有没有小三角/细横粗竖→serif；圆滚滚像蜡笔→hand；均匀利落→sans；夸张设计→decor。
+- gradient：文字是否为渐变色/上浅下深/多色填色（不是纯色）——"none"=纯色；"linear"=线性渐变（含上下深浅）。
+- gradientColor：若为渐变，给出渐变的另一端颜色十六进制（主色已在 color 字段）；纯色给空字符串。
 只输出JSON，不要任何解释。`;
 
 /**
@@ -879,6 +903,9 @@ function parseRegions(raw, width, height) {
     if (px2 - px1 < 2 || py2 - py1 < 2) continue;
     const translation = cleanTranslation(it.translation ?? it.text ?? it.result ?? '');
     if (!translation) continue;
+    // v16：纯标点/省略号原文不是有效文字（模型对含糊处常输出「...」占位），
+    // 送进翻译会被脑补成不相干台词 → 张冠李戴。直接丢弃这类框。
+    if (!/[\p{L}\p{N}]/u.test(translation)) continue;
     const vertical = !!(it.vertical || it.isVertical || it.direction === 'vertical');
     // 原文颜色：只接受合法 hex，供译文跟随原文配色
     let color = '';
@@ -892,6 +919,16 @@ function parseRegions(raw, width, height) {
     const italic = !!(it.italic || it.isItalic);
     const glow = !!(it.glow || it.shadow);
     const effect = ['none', 'sound', 'explosion', 'speed', 'outline'].includes(String(it.effect || '')) ? String(it.effect) : 'none';
+    // v16：字体风格 + 渐变（忠实还原原文字体，不再全部一个字体）
+    const fontType = ['sans', 'serif', 'hand', 'decor'].includes(String(it.fontType || '')) ? String(it.fontType) : 'sans';
+    const gradient = ['none', 'linear'].includes(String(it.gradient || '')) ? String(it.gradient) : 'none';
+    let gradientColor = '';
+    const rawGrad = it.gradientColor ?? it.color2 ?? it.gradientTo;
+    if (typeof rawGrad === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawGrad.trim())) {
+      let h = rawGrad.trim().slice(1);
+      if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+      gradientColor = `#${h.toLowerCase()}`;
+    }
     // 描边颜色：合法 hex 才接受
     let stroke = '';
     const rawStroke = it.stroke ?? it.strokeColor ?? it.outline;
@@ -900,7 +937,7 @@ function parseRegions(raw, width, height) {
       if (h.length === 3) h = h.split('').map((c) => c + c).join('');
       stroke = `#${h.toLowerCase()}`;
     }
-    out.push({ x1: px1, y1: py1, x2: px2, y2: py2, translation, vertical, color, bold, italic, glow, effect, stroke });
+    out.push({ x1: px1, y1: py1, x2: px2, y2: py2, translation, vertical, color, bold, italic, glow, effect, stroke, fontType, gradient, gradientColor });
   }
   return sanitizeRegions(out, width, height);
 }
@@ -1000,7 +1037,7 @@ function mergeRegionSets(sets) {
         // v15：同一片特效字被两次识别成不同原文（「콰콰앙」/「剣剣」）且高度重叠 → 视为同一处，
         // 保留译文更长的那条，避免两套译文叠在一起重影。普通文字仍要求文字相同才合并
         //（保留「两行红字署名」这类确实不同、位置又接近的框）。
-        const fxOverlap = (isFxC(r) || isFxC(e)) && iou(r, e) > 0.35;
+        const fxOverlap = (isFxC(r) || isFxC(e)) && iou(r, e) > 0.25;
         if ((iou(r, e) > 0.5 && sameText) || fxOverlap) {
           if (String(r.translation || '').length > String(e.translation || '').length) out[i] = r;
           merged = true;
@@ -1202,7 +1239,18 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     // ★致命bug修复：CSS font 语法必须是「bold <size>px <family>」，字重在最前。
     // 旧代码把 'bold ' 拼进 family → ctx.font = '31px bold "Noto..."' 解析失败 →
     // 回退 10px sans-serif → 中文全渲染成方块□（用户实测「字巨大/□/看不清」的真凶）。
-    const family = conf.fontFamily;
+    // v16：按原文字体类型选族——用户实测「字体全一样」。sans=黑体 / serif=宋体明朝 /
+    // hand=楷体（近似手写圆体）/ decor 走黑体粗（装饰字靠描边而非字体）。
+    const FONT_BY_TYPE = {
+      sans: '"CV Sans","Noto Sans CJK SC",sans-serif',
+      serif: '"CV Serif","Noto Serif CJK SC",serif',
+      hand: '"CV Kai","AR PL UKai CN",serif',
+      decor: '"CV Sans","Noto Sans CJK SC",sans-serif',
+    };
+    const chosenType = conf.fontAuto !== false && conf.autoStyle
+      ? (r.fontType || 'sans')
+      : (['sans', 'serif', 'hand', 'decor'].includes(conf.fontTypeForce) && conf.fontTypeForce !== 'auto' ? conf.fontTypeForce : 'sans');
+    const family = conf.fontAuto !== false && conf.autoStyle ? FONT_BY_TYPE[chosenType] : conf.fontFamily;
     const fontOf = (size) => `${heavy ? 'bold ' : ''}${size}px ${family}`;
     // 倾斜：原文斜体或速度线特效字
     const skew = conf.autoStyle && (r.italic || r.effect === 'speed') ? -0.18 : 0;
@@ -1213,7 +1261,9 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     // 特效字允许突破常规字号上限（按框尺寸自适应），普通对白仍严格受限。
     const isFxBox = conf.autoStyle && ['sound', 'explosion', 'speed', 'outline'].includes(r.effect);
     const fxCap = isFxBox ? Math.max(FONT_CAP, Math.floor(Math.min(W, H) * 0.9)) : FONT_CAP;
-    const style = { ink, outline, family, skew, glow, effect: r.effect || 'none', cover: false };
+    // v16：渐变字——用原文两端色做线性渐变填充，忠实还原原作上浅下深/彩色渐变字。
+    const gradient = conf.autoStyle && r.gradient === 'linear' && r.gradientColor ? 'linear' : 'none';
+    const style = { ink, outline, family, skew, glow, effect: r.effect || 'none', cover: false, gradient, gradientColor: r.gradientColor || '' };
     // 倾斜：以文字框中心为原点做水平错切，仿佛原文斜体/速度字
     ctx.save();
     if (skew) {
@@ -1291,30 +1341,33 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
   ctx.restore();
 }
 
-/** 仿汉化组字迹 + v15 特效字原样还原。
- *  普通对白：自适应描边；发光字：同色辉光。
- *  特效字（effect）按识别类型还原原作美术：
- *    - explosion 爆炸字：白色粗描边 + 深色外描边 + 8 向放射短线（冲击感）
- *    - sound 拟声字：超粗白描边 + 深色外描边 + 实心投影（拟声词厚重感）
- *    - speed 速度字：多重水平错位描边（速度残影，配合 renderRegions 的倾斜变换）
- *    - outline 重描边字：三层对比描边
+/** v16：线性渐变填充（忠实还原原文上浅下深/多色字）。从框顶到框底渐变。 */
+function gradientFill(ctx, text, x, y, fontSize, ink, gradientColor) {
+  const g = ctx.createLinearGradient(x, y, x, y + fontSize);
+  g.addColorStop(0, ink);
+  g.addColorStop(1, gradientColor);
+  return g;
+}
+
+/** 仿汉化组字迹 + v16 忠实还原（去掉一切凭空添加的装饰线）。
+ *  v16 关键改动（回应用户「特效字乱加白线、没有原来效果」）：
+ *   - 删除 explosion 的 8 向放射线、speed 的多重残影——这些是凭空脑补、原图未必有，正是"乱加白线"。
+ *   - 描边只用模型识别到的原文 stroke 色 + 对比色，不额外加层；特效字只靠「跟随原文字体/颜色/粗细」还原。
+ *   - 渐变字用 gradientColor 做线性渐变填充（用户「如果字体是渐变的呢」）。
+ *   - 字体族由 renderRegions 按 fontType 选好写进 ctx.font，这里不再动。
  */
 function drawChar(ctx, text, x, y, style, conf, fontSize) {
-  const { ink, outline, glow, effect, cover } = style;
+  const { ink, outline, glow, effect, gradient } = style;
   const light = isLightColor(ink);
   const contrast = light ? '#1a1a1a' : '#ffffff';
-  // 特效字（含覆盖式）：厚重对比描边 + 实心填充，描边随字号但封顶，绝不糊成色块。
-  // （曾用 fontSize*0.22×2 超粗描边做“覆盖”，177px 字号→78px 描边把整字糊成白色圆角块，已废弃。）
   const isFx = conf.autoStyle && ['sound', 'explosion', 'speed', 'outline'].includes(effect);
-  const strokeW = cover
-    ? clamp(Math.round(fontSize * 0.13), 3, 14)
-    : clamp(Math.round(fontSize * 0.11), 1.5, 5);
+  const strokeW = clamp(Math.round(fontSize * (isFx ? 0.10 : 0.08)), 1, 6);
 
-  // 发光：先铺柔光底
+  // 发光：仅当原文确实识别到 glow 才做，且用原文字色做柔光（不再强制给所有爆炸字加辉光）
   if (conf.useOutline && glow) {
     ctx.save();
     ctx.shadowColor = ink;
-    ctx.shadowBlur = Math.round(fontSize * 0.7);
+    ctx.shadowBlur = Math.round(fontSize * 0.6);
     ctx.strokeStyle = ink;
     ctx.lineWidth = strokeW + 1;
     ctx.lineJoin = 'round';
@@ -1322,51 +1375,18 @@ function drawChar(ctx, text, x, y, style, conf, fontSize) {
     ctx.restore();
   }
 
-  // 爆炸字：绘制 8 向放射短线（在原字中心向外），模拟「ドーン」爆炸效果
-  if (conf.autoStyle && effect === 'explosion') {
-    ctx.save();
-    const cx = x + ctx.measureText(text).width / 2;
-    const cy = y + fontSize * 0.5;
-    const r0 = fontSize * 0.9, r1 = fontSize * 1.5;
-    ctx.strokeStyle = contrast;
-    ctx.lineWidth = Math.max(1.5, strokeW * 0.6);
-    ctx.lineCap = 'round';
-    for (let a = 0; a < 8; a++) {
-      const ang = (a / 8) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
-      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  // 速度字：水平多重残影描边
-  if (conf.autoStyle && effect === 'speed') {
-    ctx.save();
-    ctx.globalAlpha = 0.35;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = strokeW;
-    ctx.lineJoin = 'round';
-    for (let d = 1; d <= 3; d++) {
-      ctx.strokeText(text, x - d * Math.max(2, fontSize * 0.12), y);
-    }
-    ctx.restore();
-  }
-
   if (conf.useOutline) {
-    // 特效字用更粗的对比描边（拟声/爆炸 = 汉化组厚重白边黑心风格）
-    const outerW = isFx ? strokeW + Math.max(1.5, fontSize * 0.06) : strokeW;
-    ctx.strokeStyle = contrast;      // 外层对比描边（白字黑边 / 黑字白边）
-    ctx.lineWidth = outerW;
+    // 单层对比描边（原文 stroke 优先）：白字黑边 / 黑字白边，特效字略粗。绝不叠加放射线/残影。
+    ctx.strokeStyle = outline && outline !== ink ? outline : contrast;
+    ctx.lineWidth = strokeW;
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
     ctx.strokeText(text, x, y);
-    ctx.strokeStyle = outline;       // 内层主描边
-    ctx.lineWidth = strokeW;
-    ctx.strokeText(text, x, y);
   }
-  ctx.fillStyle = ink;
+  // 渐变字：上=主色 ink，下=gradientColor；纯色则直接 ink
+  ctx.fillStyle = (conf.autoStyle && gradient === 'linear' && style.gradientColor)
+    ? gradientFill(ctx, text, x, y, fontSize, ink, style.gradientColor)
+    : ink;
   ctx.fillText(text, x, y);
 }
 
@@ -1583,7 +1603,7 @@ async function translateBuffer(buf, conf) {
         const bw = r.x2 - r.x1, bh = r.y2 - r.y1;
         const ratio = (bw * bh) / pageArea;
         const kind = classifyRegion(full.data, width, height, r);
-        if (process.env.CV_TRANS_DEBUG) console.log('[v15 debug] region', JSON.stringify({ box: [r.x1|0,r.y1|0,r.x2|0,r.y2|0], effect: r.effect, kind, ratio: +ratio.toFixed(3) }));
+        if (process.env.CV_TRANS_DEBUG) console.log('[v16 debug] region', JSON.stringify({ box: [r.x1|0,r.y1|0,r.x2|0,r.y2|0], effect: r.effect, fontType: r.fontType, gradient: r.gradient, gColor: r.gradientColor, color: r.color, kind, ratio: +ratio.toFixed(3) }));
         if (kind === 'white') whiteBoxes.push([Math.floor(r.x1), Math.floor(r.y1), Math.ceil(r.x2), Math.ceil(r.y2)]);
         else aiBoxes.push([Math.floor(r.x1), Math.floor(r.y1), Math.ceil(r.x2), Math.ceil(r.y2)]);
       }
@@ -1646,11 +1666,14 @@ export function registerTranslation(app) {
       translatePrompt: c.translatePrompt,
       decoupled: c.decoupled,
       fontFamily: c.fontFamily,
+      fontAuto: c.fontAuto,
+      fontTypeForce: c.fontTypeForce,
       fontSizeOffset: c.fontSizeOffset,
       inkColor: c.inkColor,
       useOutline: c.useOutline,
       autoStyle: c.autoStyle,
       eraseMode: c.eraseMode,
+      bubbleBackdrop: c.bubbleBackdrop,
       defaults: PROVIDER_DEFAULTS,
     });
   });
