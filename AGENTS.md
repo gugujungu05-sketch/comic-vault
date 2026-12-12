@@ -557,3 +557,13 @@
 - PROMPT_VERSION v111-glyph-otsu-consistency → **v112-js-glyph-nostroke**（旧译文缓存全失效，下次翻译重出）。translate.js 四副本 MD5=36f510d0 一致。version web→2.7.0.107.0/desktop 3.4.0.96.0/android 3.4.0.97.0。
 - 部署：后端 publish.js verified:true；GitHub commit 11bb54c 经 api-push.py 推送(b036dfa9)。纯后端热修，前端产物/SW 不变（译文图 URL 带新 hash 不命中旧缓存）。
 - 已知边界：视觉模型漏框/错框（如把「尾田栄一郎」作者署名当正文翻、漏框对话气泡致该行原文残留）属识别层固有问题，非呈现算法可解。
+
+## v113 翻译根治：名牌印章美术保留 + 深色字无白描边 + 复杂背景不涂色块（2026-12-12）—— 用户强烈反馈「越改越差/白描边执念/色块遮挡」
+- **测试方法纠错**：前几轮一直拿「翻译过的成品图」当输入复翻，导致越翻越烂的假象。本轮改用 `data` 里的真·生肉原图 + 受控测试图，开 CV_TRANS_DEBUG 抓每个框的真实 color/stroke/gradient/effect/kind，才定位真凶。
+- **三处真凶与修复**（server/translate.js）：
+  1. 名牌印章「雪/松/清/祸/砚」是中日同字汉字，译文==原文，却被当 textured 框走字形擦除→中位色红→把圆形印章涂成矩形红块（用户「色块遮挡/底图没补」真凶）。→ 主流程加 `译文==原文(trim)` 则 `r.keepOriginal=true`，不擦不画。线上真实产出图确认圆形印章完整保留。
+  2. 黑字被模型误报白色 stroke → 「黑字白边/空心字/白线」（用户「你对白描边执念那么深」）。→ outline 逻辑改：`strokeIsDark = hasStroke && !isLightColor(stroke)`；浅色字配深边、深色字仅在原文描边也是深色时才描，绝不产生白边。受控测试确认白气泡黑字实心无白边、深底白字配深边。
+  3. 复杂背景（彩色印章在照片上/美术字在插画上）笔画占比过高时，旧 glyph 算法涂中位色块 → 改 `inkCount/N>0.36` 时保留原图完全不擦，宁可留原文也不毁底图。
+- PROMPT_VERSION v112-js-glyph-nostroke → v113-keep-art-no-white-stroke（旧缓存失效）。translate.js 四副本 MD5=345d4e9a 一致。version web→2.7.0.108.0/desktop 3.4.0.97.0/android 3.4.0.98.0。
+- 部署：publish.js verified:true，线上 metadata hash 16d596440d(v112)→1b47d64bd6(v113)，下载线上真实韩漫封面图确认名牌圆形印章保留、无色块、无白线。
+- **仍存边界（识别层，非呈现算法可解）**：竖排小字识别框偏小/错框导致翻译生硬、部分叠字、个别行原文残留（如封面右侧「怪盗活剧堂堂开幕/田中绘制」、黑白页对话气泡框错位到作者署名）。gradient 字段模型几乎恒为 none，渐变大字（金色「載」、ODAROKU logo）实际靠保留原美术而非重绘。
