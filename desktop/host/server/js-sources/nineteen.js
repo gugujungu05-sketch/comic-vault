@@ -6,12 +6,27 @@ class Nineteen extends ComicSource {
     minAppVersion = "1.6.0";
     url = "https://m.sxchex.com";
     baseUrl = "https://m.sxchex.com";
+    /* v114 镜像：19漫画域名在 sxchex / sfacg 间迁移，探测选可用线路，失效自动切换。 */
+    MIRRORS = ["https://m.sxchex.com", "https://www.sxchex.com", "https://m.sfacg.com", "https://www.sfacg.com"];
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
         "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"
     };
     catalogs = {};
     readOrigin = "https://m.sxchex.com";
+    async resolveBase() {
+        const cached = this.loadData("_base");
+        if (cached && cached.v && Date.now() - (cached.at || 0) < 30 * 60 * 1000) return cached.v;
+        // 首页含 Mcpath 变量才是真 MCCMS 站，据此排除占位/错误页
+        const best = await this.pickBase(this.MIRRORS, {
+            probePath: "/", headers: this.headers,
+            rejectPattern: "404 page not found|access denied|Site is created successfully",
+        });
+        const chosen = best || this.baseUrl;
+        this.baseUrl = chosen; this.readOrigin = chosen;
+        this.saveData("_base", { v: chosen, at: Date.now() });
+        return chosen;
+    }
 
     abs(raw) {
         const value = String(raw || "").trim();
@@ -21,14 +36,15 @@ class Nineteen extends ComicSource {
     }
 
     workId(value) {
-        const match = String(value).match(/^(?:https:\/\/(?:m|www)\.sxchex\.com)?\/comic\/(\d+)$/);
+        const match = String(value).match(/^(?:https:\/\/(?:m|www)\.(?:sxchex|sfacg)\.com)?\/comic\/(\d+)$/);
         if (!match) throw new Error("19漫画作品链接无效");
         return match[1];
     }
 
     async page(path) {
         if (!path.startsWith("/") || path.startsWith("//")) throw new Error("19漫画请求地址无效");
-        const origins = [...new Set([this.readOrigin, this.baseUrl, "https://www.sxchex.com"])];
+        const base = await this.resolveBase();
+        const origins = [...new Set([base, this.readOrigin, ...this.MIRRORS])];
         let lastError;
         for (const origin of origins) {
             try {

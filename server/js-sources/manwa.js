@@ -8,13 +8,21 @@ class ManWa extends ComicSource {
     key = "manwa";
     version = "1.0.0";
     minAppVersion = "1.6.0";
-    url = "https://manwaua.cc";
-    baseUrl = "https://manwaua.cc";
+    url = "https://manwa.xin";
+    baseUrl = "https://manwa.xin";
     imgHost = "https://mwfimsvfast40.cc";
     mediaType = "comic";
+    /* v114 镜像网：漫蛙域名频繁被封迁移。按优先级列候选；运行时并发探测选最快可用者，
+       失效自动切换（由宿主 this.pickBase 提供，结果缓存 30 分钟）。防走失页 manwa.xin 也常驻候选。 */
+    MIRRORS = [
+        "https://manwa.xin",
+        "https://manwa01.com",
+        "https://manwaua.cc",
+        "https://manwa.la",
+    ];
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Referer": "https://manwaua.cc/",
+        "Referer": "https://manwa.xin/",
     };
     // 章节图（*_zb.webp）整段被 AES-128-CBC 加密，key=iv（16 字节，hex 形式）；
     // 浏览器端用 CryptoJS 解密后得到标准 WebP。后端图片代理据此还原。封面 cover_1.jpg 未加密，不受影响。
@@ -30,25 +38,53 @@ class ManWa extends ComicSource {
     async get(url) {
         const r = await Network.get(url, this.headers);
         if (!r || r.status !== 200 || !r.body) throw new Error("漫蛙请求失败：HTTP " + (r && r.status));
+        // 返回的是防走失页/跳板页（非漫画站）→ 当前线路不对，标记失效并抛错让上层重选
+        if (/防走失|功能展示页面|正在为你跳转/.test(String(r.body).slice(0, 4000))) {
+            try { this.markBaseFailed(this.baseUrl); } catch { /* ignore */ }
+            throw new Error("漫蛙线路已迁移，正在切换");
+        }
         return String(r.body);
     }
 
-    /** 从防走失页动态解析当前可用主域名；失败回退内置最新域名。 */
+    /** v114 自动选路：并发探测候选镜像，选真正能返回漫画站内容的最快域名。
+     *  同时从官方防走失页动态提取新域名并入候选池——页面改版（新版链接列表/旧版 atob）都兼容。
+     *  探测失败的域名自动降权、下次切换；结果缓存，失效自动重探 = 自动修复，无需手改源码。 */
     async resolveBase() {
-        const cached = this.loadData("_base");
-        if (cached && Date.now() - (cached.at || 0) < 12 * 3600 * 1000) return cached.v;
-        let found = "";
+        const candidates = [...this.MIRRORS];
+        // 从防走失页动态发现新域名：兼容新版 href 链接列表与旧版 atob(base64(JSON数组))
         try {
             const html = await this.get("https://manwa.xin/");
-            const b64 = (html.match(/atob\(['"]([A-Za-z0-9+/=]+)['"]\)/) || [])[1];
-            if (b64) {
-                const arr = JSON.parse(Convert.decodeUtf8(Convert.decodeBase64(b64)));
-                if (arr.length) found = String(arr[0]).replace(/\/+$/, "");
+            // 新版：页面直接列出 https://xxx 链接
+            const links = html.match(/https?:\/\/[a-z0-9.-]+/gi) || [];
+            for (const l of links) {
+                const m = String(l).match(/^https?:\/\/([a-z0-9.-]*manwa[a-z0-9.-]*)$/i);
+                if (m && !/\.apk|clickup|trello/i.test(m[1])) candidates.push("https://" + m[1]);
             }
-        } catch { /* 回退 */ }
-        if (!found) found = this.baseUrl;
-        this.saveData("_base", { v: found, at: Date.now() });
-        return found;
+            // 旧版：atob(base64) 解出 JSON 域名数组
+            const b64 = (html.match(/atob\(['"]([A-Za-z0-9+/=]+)['"]\)/) || [])[1]
+                     || (html.match(/"(aHR0[A-Za-z0-9+/=]+)"/) || [])[1];
+            if (b64) {
+                try {
+                    const decoded = Convert.decodeUtf8(Convert.decodeBase64(b64));
+                    const urls = decoded.match(/https?:\/\/[a-z0-9.-]+/gi) || [];
+                    for (const u of urls) candidates.push(u.replace(/\/+$/, ""));
+                } catch { /* 忽略解析失败 */ }
+            }
+        } catch { /* 防走失页不可达时用内置候选 */ }
+        // 加历史上解析成功过的域名，避免防走失页偶发失败时丢线路
+        const cached = this.loadData("_base");
+        if (cached && cached.v) candidates.push(cached.v);
+        // 排除防走失页/跳板/占位页——这些域名能访问但不是漫画站，不能当线路
+        const best = await this.pickBase(candidates, {
+            probePath: "/",
+            headers: this.headers,
+            rejectPattern: "防走失|功能展示页面|正在为你跳转|Site is created successfully|clickup",
+        });
+        const chosen = best || this.baseUrl;
+        this.saveData("_base", { v: chosen, at: Date.now() });
+        // Referer 跟随实际选中的线路（防盗链必须匹配域名）
+        this.headers["Referer"] = chosen.replace(/\/$/, "") + "/";
+        return chosen;
     }
 
     /** 通用卡片解析：从 <a href="/book/{id}"> 提取 id/标题/封面 */
@@ -163,7 +199,7 @@ class ManWa extends ComicSource {
                 return { images: imgs };
             } finally { doc.dispose(); }
         },
-        onImageLoad: (url) => new ImageLoadingConfig({ url: url, headers: { "Referer": "https://manwaua.cc/", "User-Agent": "Mozilla/5.0" } }),
+        onImageLoad: (url) => new ImageLoadingConfig({ url: url, headers: { "Referer": String(this.headers.Referer || "https://manwa.xin/"), "User-Agent": "Mozilla/5.0" } }),
     };
 
     /* 账号：站内直接账密登录。站点登录表单要求「用户名/邮箱 + 密码 + 图形验证码」，

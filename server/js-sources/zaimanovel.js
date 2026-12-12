@@ -16,16 +16,48 @@ class ZaiNovel extends ComicSource {
     url = "https://m.zaimanhua.com";
     baseUrl = "https://m.zaimanhua.com/api";
     mediaType = "novel";
+    /* v114 镜像：轻小说 API 走 m./www. 子域，探测选可用者，失效自动切换。 */
+    MIRRORS = [
+        "https://m.zaimanhua.com",
+        "https://www.zaimanhua.com",
+        "https://manhua.zaimanhua.com",
+    ];
     headers = {
         "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
         "Referer": "https://m.zaimanhua.com/"
     };
+    async resolveBase(forceProbe = false) {
+        const cached = this.loadData("_base");
+        const needProbe = !!this.loadData("_needProbe");
+        if (!forceProbe && !needProbe && cached && cached.v) {
+            this.headers["Referer"] = cached.v.replace(/\/api\/?$/, "") + "/";
+            return cached.v;
+        }
+        if (!forceProbe && !needProbe) return this.baseUrl;
+        const best = await this.pickBase(this.MIRRORS, {
+            probePath: "/api/app/v1/novel/recommend",
+            headers: this.headers,
+            rejectPattern: "404 page not found|<!doctype|<html",
+        });
+        const chosen = (best || this.baseUrl).replace(/\/$/, "");
+        const base = /\/api$/.test(chosen) ? chosen : chosen + "/api";
+        this.headers["Referer"] = chosen + "/";
+        this.saveData("_base", { v: base, at: Date.now() });
+        this.deleteData("_needProbe");
+        return base;
+    }
 
     async api(path) {
-        const r = await Network.get(this.baseUrl + path, this.headers);
-        if (!r || r.status !== 200 || !r.body) throw new Error("再漫画轻小说请求失败：HTTP " + (r && r.status));
+        const base = await this.resolveBase();
+        const r = await Network.get(base + path, this.headers);
+        // v114：失败只标记线路失效供下次惰性切换，不本次同步重试（避免超时翻倍）
+        if (!r || r.status !== 200 || !r.body) {
+            this.markBaseFailed(base.replace(/\/api$/, ""));
+            throw new Error("再漫画轻小说请求失败：HTTP " + (r && r.status));
+        }
         let j;
-        try { j = JSON.parse(String(r.body)); } catch (e) { throw new Error("再漫画轻小说返回解析失败"); }
+        try { j = JSON.parse(String(r.body)); }
+        catch (e) { this.markBaseFailed(base.replace(/\/api$/, "")); throw new Error("再漫画轻小说返回解析失败"); }
         if (j.errno !== 0) throw new Error(j.errmsg || "再漫画轻小说请求失败");
         return j.data && j.data.data !== undefined ? j.data.data : j.data;
     }

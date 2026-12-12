@@ -754,7 +754,13 @@ export function registerSources(app) {
   });
 
   // 源健康状态（后台每 20 分钟自动复检；前端据此显示正常/异常徽标）
-  router.get('/health/all', (_req, res) => res.json({ health: sourceHealth }));
+  // v114：过滤掉已从书源列表删除的历史残留记录（如 toonily），避免误导用户"还有坏源"。
+  router.get('/health/all', (_req, res) => {
+    const alive = new Set(allJsSources().map((s) => String(s.id).replace(/^js:/, '')));
+    const clean = {};
+    for (const [k, v] of Object.entries(sourceHealth)) if (alive.has(k)) clean[k] = v;
+    res.json({ health: clean });
+  });
   // 手动触发重新探测所有源（前端「重新检测」按钮；即时回血）
   router.post('/health/recheck', (_req, res) => {
     warmupDiscover();

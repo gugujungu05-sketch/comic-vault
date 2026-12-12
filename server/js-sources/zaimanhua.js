@@ -14,21 +14,53 @@ class Zaimanhua extends ComicSource {
     url = "https://www.zaimanhua.com";
     baseUrl = "https://manhua.zaimanhua.com";
     mediaType = "comic";
+    /* v114 镜像网：再漫画域名在 manhua./www./m. 间漂移，探测选可用者，失效自动切换。 */
+    MIRRORS = ["https://manhua.zaimanhua.com", "https://www.zaimanhua.com", "https://m.zaimanhua.com"];
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         "Platform": "pc",
         "Referer": "https://manhua.zaimanhua.com/"
     };
+    async resolveBase(forceProbe = false) {
+        const cached = this.loadData("_base");
+        const needProbe = !!this.loadData("_needProbe");
+        // 惰性探测：默认用缓存/原域名（原本能工作就不折腾），仅当被 markBaseFailed 后才全量探测切换。
+        if (!forceProbe && !needProbe && cached && cached.v) {
+            this.headers["Referer"] = cached.v.replace(/\/$/, "") + "/";
+            return cached.v;
+        }
+        if (!forceProbe && !needProbe) {
+            this.headers["Referer"] = this.baseUrl.replace(/\/$/, "") + "/";
+            return this.baseUrl;
+        }
+        const best = await this.pickBase(this.MIRRORS, {
+            probePath: "/api/v1/comic2/index",
+            headers: this.headers,
+            rejectPattern: "404 page not found|<!doctype|<html",
+        });
+        const chosen = best || this.baseUrl;
+        this.headers["Referer"] = chosen.replace(/\/$/, "") + "/";
+        this.saveData("_base", { v: chosen, at: Date.now() });
+        this.deleteData("_needProbe");
+        return chosen;
+    }
 
     ts() { return Date.now().toString(); }
     async api(path) {
+        const base = await this.resolveBase();
         const sep = path.indexOf("?") >= 0 ? "&" : "?";
-        const url = this.baseUrl + path + sep + "channel=1&app_name=&version=&timestamp=" + this.ts() + "&uid=1";
+        const url = base + path + sep + "channel=1&app_name=&version=&timestamp=" + this.ts() + "&uid=1";
         const r = await Network.get(url, this.headers);
-        if (!r || r.status !== 200 || !r.body) throw new Error("再漫画请求失败：HTTP " + (r && r.status));
+        // v114：失败只标记线路失效（下次请求会惰性探测切换），不在本次同步重试——
+        // 同步重试会让单次发现页累积到 60s 超时，反而更难用。
+        if (!r || r.status !== 200 || !r.body) {
+            this.markBaseFailed(base);
+            throw new Error("再漫画请求失败：HTTP " + (r && r.status));
+        }
         let j;
-        try { j = JSON.parse(String(r.body)); } catch (e) { throw new Error("再漫画返回解析失败"); }
-        if (j.errno !== 0) throw new Error(j.errmsg || "再漫画请求失败");
+        try { j = JSON.parse(String(r.body)); }
+        catch (e) { this.markBaseFailed(base); throw new Error("再漫画返回解析失败"); }
+        if (j.errno !== 0) { this.markBaseFailed(base); throw new Error(j.errmsg || "再漫画请求失败"); }
         return j.data;
     }
     coverOf(c) { return String(c.cover || "").replace(/^http:\/\//i, "https://"); }
@@ -143,7 +175,7 @@ class Zaimanhua extends ComicSource {
             if (!imgs.length) throw new Error("该章节没有解析到图片，可能已下架或需要登录");
             return imgs;
         },
-        onImageLoad: () => ({ headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://manhua.zaimanhua.com/" } }),
-        onThumbnailLoad: () => ({ headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://manhua.zaimanhua.com/" } })
+        onImageLoad: () => ({ headers: { "User-Agent": "Mozilla/5.0", "Referer": String(this.headers.Referer || "https://www.zaimanhua.com/") } }),
+        onThumbnailLoad: () => ({ headers: { "User-Agent": "Mozilla/5.0", "Referer": String(this.headers.Referer || "https://www.zaimanhua.com/") } })
     };
 }

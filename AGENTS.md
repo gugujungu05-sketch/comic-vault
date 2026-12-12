@@ -567,3 +567,13 @@
 - PROMPT_VERSION v112-js-glyph-nostroke → v113-keep-art-no-white-stroke（旧缓存失效）。translate.js 四副本 MD5=345d4e9a 一致。version web→2.7.0.108.0/desktop 3.4.0.97.0/android 3.4.0.98.0。
 - 部署：publish.js verified:true，线上 metadata hash 16d596440d(v112)→1b47d64bd6(v113)，下载线上真实韩漫封面图确认名牌圆形印章保留、无色块、无白线。
 - **仍存边界（识别层，非呈现算法可解）**：竖排小字识别框偏小/错框导致翻译生硬、部分叠字、个别行原文残留（如封面右侧「怪盗活剧堂堂开幕/田中绘制」、黑白页对话气泡框错位到作者署名）。gradient 字段模型几乎恒为 none，渐变大字（金色「載」、ODAROKU logo）实际靠保留原美术而非重绘。
+
+## v114 书源自愈：通用镜像网 + 自动选最优线路 + 同步书架Cookie修复（2026-12-12）—— 用户反馈「漫蛙源不能用/不能自动修复自动更新/加镜像自动选最优线路/登录同步书架0本拷贝失败/全源检测」
+- **根因诊断**：①旧"健康自愈"只对同一域名重试，域名被封就永久失效——没有真正换线路能力；②漫蛙 `resolveBase()` 用旧 atob 正则解析防走失页 manwa.xin，页面改版（改为 href 链接列表 + 带路径跳板）后解析失败→回退死域名 manwaua.cc（实测 code=000）；③Referer/图片头写死旧域名；④**同步书架0本真凶**：动态域名源粘贴 Cookie 时 domain 兜底用 baseUrl hostname，但运行时 pickBase 会在镜像间切换、请求域名不固定→Cookie 带不上→未登录→0本；实测 manwa cookie 罐 0 条；⑤toonily 是健康快照里已删除源的历史残留，误导用户。
+- **通用机制（server/js-sources.js）**：新增 `pickBaseFromCandidates(sourceKey, candidates, opts)`——并发探测所有候选域名（BASE_PROBE_TIMEOUT=9s），按响应速度选最快可用者；30分钟缓存+粘性（历史最优若仍可用且≤2倍耗时则保留）+失败域名 failAt 降权；探测时用目标域名自己的 Referer（防盗链）；结果持久化 _bestBase，进程重启首屏即用。支持 opts.rejectPattern 排除防走失页/跳板/占位页。注入沙箱 `Network.pickBase`/`Network.markBaseFailed` 和 `ComicSource.pickBase`/`markBaseFailed`（所有源可用）。
+- **markBaseFailed 增强**：清 dataMap 的 `_base` 并置 `_needProbe`，让惰性 resolveBase 下次强制重探切换（否则一直用失效域名）。
+- **5个源改造**：manwa（MIRRORS=[manwa.xin,manwa01.com,manwaua.cc,manwa.la]+动态解析防走失页新旧版+get()识别跳板页触发切换）、zaimanhua/zaimanovel（MIRRORS含 manhua./www./m. 子域，惰性探测+_needProbe 驱动，不再每次全量探测；api 失败只标记不本次同步重试，避免60s超时）、nineteen（MIRRORS含 sxchex/sfacg）、pufei（MIRRORS含 pufeimh/guoman，catalogueUrl 改 async 先 resolveBase）。所有源 Referer 跟随实际线路。
+- **Cookie 通配修复（核心）**：`jsSetSourceCookies` 对声明 MIRRORS 的动态源，domain 保持空串通配——`cookiesFor` 对空 domain 无条件带上，任意线路都携带登录态。实测保存后登录态 loggedIn:true、domain 全为空。
+- **健康过滤**：`/api/sources/health/all` 只返回当前 allJsSources 存在的源，剔除 toonily 等删除残留。
+- **验证**：pickBase 机制用真实域名组实测——并发探测选最快(baidu 1554ms)、二次调用0ms命中缓存。线上发布 verified:true，全源复检 25/30 正常、toonily 残留消除。桌面3副本 js-sources 已同步，MD5 一致。version web→2.7.0.109.0/desktop 3.4.0.98.0/android 3.4.0.99.0。
+- **仍存5个失效源（客观不可达，非代码可解）**：manwa（官方网页站域名不再公开，防走失页仅发APP下载）、nineteen（代理断流，18s超时）、pufei（所有镜像 fetch failed）、zaimanhua/zaimanovel（源站超时）。机制已就位，站点放出可用域名或网络恢复即自动适配，无需再改源码。

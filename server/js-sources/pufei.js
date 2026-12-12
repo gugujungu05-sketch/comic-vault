@@ -6,10 +6,26 @@ class Pufei extends ComicSource {
     minAppVersion = "1.6.0";
     url = "https://www.pufeimh.com";
     baseUrl = "https://www.pufeimh.com";
+    /* v114 镜像网：扑飞/果漫域名互换，探测选可用线路，失效自动切换。 */
+    MIRRORS = ["https://www.pufeimh.com", "https://m.pufeimh.com", "https://www.guoman.net", "https://m.guoman.net"];
     headers = {
         "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36",
         "Referer": "https://m.pufeimh.com/category"
     };
+    async resolveBase() {
+        const cached = this.loadData("_base");
+        if (cached && cached.v && Date.now() - (cached.at || 0) < 30 * 60 * 1000) return cached.v;
+        const best = await this.pickBase(this.MIRRORS, {
+            probePath: "/category",
+            headers: this.headers,
+            rejectPattern: "404 page not found|Site is created successfully|access denied",
+        });
+        const chosen = best || this.baseUrl;
+        this.baseUrl = chosen;
+        this.headers["Referer"] = chosen.replace(/\/$/, "") + "/category";
+        this.saveData("_base", { v: chosen, at: Date.now() });
+        return chosen;
+    }
 
     abs(path, origin = this.baseUrl) {
         path = String(path || "").trim();
@@ -69,14 +85,15 @@ class Pufei extends ComicSource {
         return "";
     }
 
-    catalogueUrl(mark, page) {
-        // This site's older MCCMS API requires a category type and JSONP callback.
-        // Its keyword endpoint currently rejects requests; use its public initial filter.
+    async catalogueUrl(mark, page) {
+        // v114：先确保 baseUrl 指向当前可用镜像线路
+        await this.resolveBase();
         return this.baseUrl + "/index.php/api/data/comic?callback=pufei&size=300&page=" + page +
             "&type%5Border%5D=hits" + (mark ? "&type%5Bmark%5D=" + encodeURIComponent(mark) : "");
     }
 
     category = {title:"扑飞分类",parts:[{name:"全部分类",type:"dynamic",loader:async()=>{
+        await this.resolveBase();
         const doc=new HtmlDocument(await this.html(this.baseUrl+'/category'));
         try{return doc.querySelectorAll('a[href]').map(a=>({label:a.text.trim(),href:a.attributes.href||''}))
             .filter(a=>/^\/category\/(tags|list)\/\d+$/.test(a.href))
@@ -93,7 +110,7 @@ class Pufei extends ComicSource {
         {title:"点击总榜",type:"multiPageComicList",load:async page=>this.discoverRows(page)}
     ];
     async discoverRows(page,field,value) {
-        const url=this.catalogueUrl("",page).replace("size=300","size=40")+(field?'&type%5B'+field+'%5D='+encodeURIComponent(value):'');
+        const url=(await this.catalogueUrl("",page)).replace("size=300","size=40")+(field?'&type%5B'+field+'%5D='+encodeURIComponent(value):'');
         const raw = await this.json(url);
         const items = this.compact(raw);
         this.rememberSearchLinks(items);
@@ -181,7 +198,7 @@ class Pufei extends ComicSource {
             // The first 300 titles contain the popular matches; do not make readers wait
             // for the entire catalogue. Only continue paging when no match is found.
             for (let p = 1; p <= 16; p++) {
-                const rows = await this.json(this.catalogueUrl(mark, p));
+                const rows = await this.json(await this.catalogueUrl(mark, p));
                 items.push(...this.compact(rows));
                 const comics = this.matches(items, keyword);
                 const complete = rows.length < 300;

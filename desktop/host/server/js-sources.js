@@ -221,6 +221,87 @@ function clearHttpCacheForSource(sourceKey) {
   for (const k of HTTP_CACHE.keys()) if (k.startsWith(key + '|')) HTTP_CACHE.delete(k);
 }
 
+/* ==================== v114 通用镜像网 + 自动选最优线路 ====================
+ * 背景：漫画/小说站域名频繁被封迁移（漫蛙 manwaua.cc→manwa.xin 等），书源写死单域名
+ * 一旦被封就整体失效，而旧的"健康自愈"只是重试同一死域名，无法真正修复。
+ * 方案：每个源可声明多个候选镜像（MIRRORS）。pickBaseFromCandidates 并发探测所有候选，
+ * 按响应速度选最快可用者；结果写入 dataMap（每源独立）+ 进程内运行时，TTL 内直接复用，
+ * 探测失败的域名自动降权；缓存域名失效时下次调用自动重新探测切换 = "自动使用最优线路/自动修复"。
+ * 带粘性：历史最优若仍可用且不是明显更慢（>2倍），保留它，避免线路频繁抖动。 */
+const BASE_CACHE_TTL = 30 * 60 * 1000;
+const BASE_PROBE_TIMEOUT = 9000;
+const baseRuntime = new Map();
+async function probeOneBase(base, probePath, headers, rejectPattern) {
+  const url = base.replace(/\/+$/, '') + (probePath || '/');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error('probe timeout')), BASE_PROBE_TIMEOUT);
+  const t0 = Date.now();
+  // 探测时用目标域名自己的 Referer，避免防盗链把"用旧域名 Referer 请求新域名"判为非法
+  const probeHeaders = { 'User-Agent': UA_DEFAULT, ...(headers || {}) };
+  probeHeaders['Referer'] = base.replace(/\/+$/, '') + '/';
+  try {
+    const r = await fetch(url, {
+      method: 'GET', headers: probeHeaders,
+      redirect: 'follow', signal: ctrl.signal,
+    });
+    const ok = r.status > 0 && r.status < 500;
+    const body = ok ? await r.text().catch(() => '') : '';
+    // rejectPattern：命中说明该域名是防走失页/跳板页/占位页，不是真站点 → 判为不可用
+    const rejected = rejectPattern && rejectPattern.test(body.slice(0, 6000));
+    return { base, ok: ok && body.length > 40 && !rejected, ms: Date.now() - t0 };
+  } catch {
+    return { base, ok: false, ms: Date.now() - t0 };
+  } finally { clearTimeout(timer); }
+}
+/** 并发探测候选域名，返回最快可用者（字符串）。全挂时按首次缓存/首候选兜底。 */
+async function pickBaseFromCandidates(sourceKey, candidates, opts = {}) {
+  const list = [...new Set((candidates || []).map((c) => String(c || '').replace(/\/+$/, '')).filter((c) => /^https?:\/\//i.test(c)))];
+  if (!list.length) return '';
+  const state = baseRuntime.get(sourceKey) || { best: '', at: 0, failAt: {} };
+  if (state.best && Date.now() - state.at < BASE_CACHE_TTL && !state.failAt[state.best]) return state.best;
+  const probePath = opts.probePath || '/';
+  const headers = opts.headers || {};
+  let rejectPattern = null;
+  if (opts.rejectPattern) {
+    try { rejectPattern = opts.rejectPattern instanceof RegExp ? opts.rejectPattern : new RegExp(opts.rejectPattern, 'i'); }
+    catch { rejectPattern = null; }
+  }
+  const results = await Promise.all(list.map((b) => probeOneBase(b, probePath, headers, rejectPattern)));
+  const usable = results.filter((r) => r.ok).sort((a, b) => a.ms - b.ms);
+  if (!usable.length) {
+    state.best = ''; state.at = 0;
+    baseRuntime.set(sourceKey, state);
+    return list[0];
+  }
+  let best = usable[0].base;
+  if (state.best) {
+    const cur = usable.find((r) => r.base === state.best);
+    if (cur && cur.ms <= usable[0].ms * 2) best = state.best;
+  }
+  state.best = best; state.at = Date.now(); state.failAt = {};
+  for (const r of results) if (!r.ok) state.failAt[r.base] = Date.now();
+  baseRuntime.set(sourceKey, state);
+  try {
+    const m = dataMap[sourceKey] || (dataMap[sourceKey] = {});
+    m._bestBase = best; m._bestBaseAt = Date.now();
+    saveSoon(DATA_FILE, dataMap);
+  } catch { /* 忽略落盘失败 */ }
+  return best;
+}
+/** 让源脚本强制把某域名标记为失效，下次 pickBase 立即重探切换。 */
+function markBaseFailed(sourceKey, base) {
+  const state = baseRuntime.get(sourceKey) || { best: '', at: 0, failAt: {} };
+  if (base) state.failAt[base] = Date.now();
+  if (state.best === base) { state.best = ''; state.at = 0; }
+  baseRuntime.set(sourceKey, state);
+  // 关键：清掉持久化的 _base 缓存，让惰性 resolveBase 下次强制重探（否则会一直用失效域名）
+  try {
+    const bare = String(sourceKey).replace(/^js:/, '');
+    const m = dataMap[bare];
+    if (m) { delete m._base; m._needProbe = Date.now(); saveSoon(DATA_FILE, dataMap); }
+  } catch { /* 忽略 */ }
+}
+
 async function httpRequest(method, url, headers = {}, body = undefined, sourceKey = '') {
   /* 请求头提前准备：尤其 Cookie 必须在算缓存 key 之前注入。
      历史 bug：缓存 key 用原始 headers（无 Cookie）计算，导致未登录时缓存的登录页
@@ -383,6 +464,9 @@ function buildSandbox(sourceKey) {
       },
       getCookies: jarApi.get,
       setCookies: jarApi.setCookies,
+      /* v114 通用镜像选路：并发探测候选域名，选最快可用者，自动缓存/失效切换。 */
+      pickBase: (candidates, opts) => pickBaseFromCandidates(sourceKey, candidates, opts),
+      markBaseFailed: (base) => markBaseFailed(sourceKey, base),
     },
     HtmlDocument,
     Convert,
@@ -440,6 +524,12 @@ export function loadJsSources() {
     try {
       const sandbox = buildSandbox(`js:${ctor.key || name.replace(/\.js$/, '')}`);
       sandbox.ComicSource = class ComicSource {
+        /** v114：从候选镜像里并发探测选最快可用域名；缓存+失效自动切换。源脚本用 this.pickBase(this.MIRRORS)。 */
+        pickBase(candidates, opts) {
+          const key = 'js:' + (this.key || '__probe__');
+          return pickBaseFromCandidates(key, candidates, opts);
+        }
+        markBaseFailed(base) { markBaseFailed('js:' + (this.key || '__probe__'), base); }
         saveData(k, v) {
           const m = dataMap[ctor.key] || (dataMap[ctor.key] = {});
           m[k] = v;
@@ -975,10 +1065,23 @@ export function jsSetSourceCookies(sourceKey, cookieString, domain) {
     saveSoon(DATA_FILE, dataMap);
     return { ok: true, cleared: true };
   }
-  // 兜底域名：优先用传入值，否则用源对象的 baseUrl
+  // 兜底域名：优先用传入值，否则用源对象的 baseUrl。
+  // v114 关键修复：对声明了 MIRRORS 的动态域名源（漫蛙/再漫画等），Cookie 是从真实站点域名
+  // 复制的，而运行时 pickBase 会在多个镜像间切换、请求域名不固定。若把 Cookie 锁死在 baseUrl
+  // 域名下，真实请求（发往另一个镜像）就带不上 → 未登录 → 同步书架 0 本。
+  // 因此这类源改用「通配 domain」（空串），cookiesFor 会无条件带上，确保任意线路都携带登录态。
   let dm = String(domain || '').trim();
   if (!dm) {
-    try { const s = getJsSource('js:' + key); dm = s && s.baseUrl ? new URL(s.baseUrl).hostname : ''; } catch { /* 忽略 */ }
+    try {
+      const s = getJsSource('js:' + key);
+      const dynamic = s && Array.isArray(s.MIRRORS) && s.MIRRORS.length > 0;
+      if (!dynamic && s && s.baseUrl) dm = new URL(s.baseUrl).hostname;
+      // 动态源：当前选中的最优线路也一并记录，便于排查；但 cookie 的 domain 保持通配
+      if (dynamic) {
+        const dd = dataMap[key] || (dataMap[key] = {});
+        dd._cookieForDynamicBase = s.baseUrl || '';
+      }
+    } catch { /* 忽略 */ }
   }
   const cookies = raw.split(';').map((p) => {
     const i = p.indexOf('=');
