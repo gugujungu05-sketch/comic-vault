@@ -2173,7 +2173,28 @@ export function registerTranslation(app) {
     }
   });
 
-  // v13「重新翻译」：自增 revision 使全部译文缓存 key 失效 + 物理删除旧缓存图，让下一次翻译真正重跑。
+  // v115「范围重翻」：只删指定 key 的译文图（+同名 sidecar），不动 revision。
+  // 这样其他页的译文图不受影响，不会因全局删图触发视图里其他页 404 → 裂图自愈风暴。
+  // 前端从译文 URL(/api/translate/image/<key>.png) 提取 key 传进来。
+  router.post('/clear-keys', async (req, res) => {
+    try {
+      const keys = Array.isArray(req.body?.keys) ? req.body.keys.slice(0, 500).map((k) => String(k)) : [];
+      let removed = 0;
+      for (const k of keys) {
+        // 防目录穿越：只接受纯 hex 数字 key（cacheKey 产出的是 sha256 hex）
+        if (!/^[0-9a-f]+-[0-9a-f]+$/i.test(k)) continue;
+        for (const ext of ['.png', '.meta.json']) {
+          await fsp.unlink(path.join(CACHE_DIR, `${k}${ext}`)).catch(() => {});
+        }
+        removed++;
+      }
+      res.json({ ok: true, removed });
+    } catch (err) {
+      res.status(502).json({ error: err?.message || '清除指定缓存失败' });
+    }
+  });
+
+  // v13「重新翻译（全书）」：自增 revision 使全部译文缓存 key 失效 + 物理删除旧缓存图。
   router.post('/clear', async (_req, res) => {
     try {
       const db = loadDb();
@@ -2186,7 +2207,9 @@ export function registerTranslation(app) {
       let removed = 0;
       try {
         for (const f of await fsp.readdir(CACHE_DIR)) {
-          if (/\.png$/i.test(f)) { await fsp.unlink(path.join(CACHE_DIR, f)).catch(() => {}); removed++; }
+          if (/\.png$/i.test(f) || /\.meta\.json$/i.test(f)) {
+            await fsp.unlink(path.join(CACHE_DIR, f)).catch(() => {}); removed++;
+          }
         }
       } catch { /* 目录不存在忽略 */ }
       res.json({ ok: true, revision: next, removed });

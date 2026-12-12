@@ -7,6 +7,7 @@ import { saveImageToDevice } from '../lib/util';
 import { translation, absoluteUrl } from '../lib/api';
 import {
   comicKeyOf, transKey, pageKey, readTranslations, subscribeTranslations, writeTranslation, clearTranslations, jobsFromComic,
+  readTranslateView, writeTranslateView, cacheKeyFromUrl, removeTranslations, type TranslateView,
 } from '../lib/translateStore';
 import { pretranslate, type PretranslateState } from '../lib/pretranslate';
 import { THEMES, normalizeTheme } from '../lib/themes';
@@ -244,8 +245,14 @@ export function ReaderView({
   }), [comicKey, comicId, title]);
   const [translating, setTranslating] = useState<Set<string>>(new Set());
   // 显示模式：original=始终原文 / translated=始终译文 / auto=有译文则显示译文
-  const [translateView, setTranslateView] = useState<'original' | 'translated' | 'auto'>('auto');
+  // v115：从 localStorage 恢复，避免组件重挂载后用户选的「原文」被重置回 auto（表现为切不回原文）
+  const [translateView, setTranslateViewState] = useState<TranslateView>(() => readTranslateView(comicId, title));
+  const setTranslateView = useCallback((v: TranslateView) => {
+    setTranslateViewState(v);
+    writeTranslateView(v, comicId, title);
+  }, [comicId, title]);
   const [translateOn, setTranslateOn] = useState(false); // 兼容：是否进入翻译态（有译文即为 true）
+  const [retxMenu, setRetxMenu] = useState(false); // v115 重翻范围下拉
   const [ptState, setPtState] = useState<PretranslateState>(() => pretranslate.getState());
   useEffect(() => pretranslate.subscribe(setPtState), []);
   /** 当前显示是否用译文：受显示模式控制 */
@@ -606,8 +613,9 @@ export function ReaderView({
     return out;
   }
 
-  /** 调用服务端翻译一页并把译文 URL 写入统一缓存（服务端已按图片 SHA+配置缓存，重复调用秒回）。 */
-  async function translateOne(ci: number, idx: number, p: Page): Promise<boolean> {
+  /** 调用服务端翻译一页并把译文 URL 写入统一缓存（服务端已按图片 SHA+配置缓存，重复调用秒回）。
+   *  silent=true 时不逐页弹失败提示（批量/自愈场景由调用方聚合或完全静默），避免失败风暴刷屏。 */
+  async function translateOne(ci: number, idx: number, p: Page, silent = false): Promise<boolean> {
     try {
       const r = await translation.page(p.url!);
       // ★跨域修复：译文图地址必须用后端域名（absoluteUrl 以 apiBase 补全），
@@ -617,25 +625,34 @@ export function ReaderView({
       writeTranslation(comicId, title, chapters[ci]?.id || String(ci), idx, url);
       return true;
     } catch (err) {
-      toast(`第 ${idx + 1} 页翻译失败：${(err as Error)?.message || '请检查翻译设置'}`, 'err');
+      if (!silent) toast(`第 ${idx + 1} 页翻译失败：${(err as Error)?.message || '请检查翻译设置'}`, 'err');
       return false;
     }
   }
 
-  /** ★译文图裂图自愈：缓存图被清/URL 失效时 <img> 会 onError，这里静默重译一次恢复，
-   *   重译仍失败则回退原图（清掉该页译文缓存），绝不把裂图留给用户。每页每次挂载最多自愈 1 次，防死循环。 */
+  /** ★译文图裂图自愈：缓存图被清/URL 失效时 <img> 会 onError，这里静默重译一次恢复。
+   *   v115：①每页每次挂载最多自愈 1 次；②全局熔断——连续失败 >=3 次即暂停自愈（后端整体不可达时，
+   *  避免视图里几十页译文图同时 404 触发几十次重译+失败提示风暴）；③全程静默不弹 toast。 */
   const transRetryRef = useRef<Record<string, number>>({});
+  const healFailStreak = useRef(0);
+  const healPausedUntil = useRef(0);
   const handleTranslatedImageError = useCallback((ci: number, idx: number) => {
     const k = tkey(ci, idx);
     const retried = transRetryRef.current[k] || 0;
     const page = chapters[ci]?.pages?.[idx];
     const map = readTranslations(comicId, title);
-    delete map[k];
+    delete map[k]; // 裂图先移除缓存，回退原文显示，绝不留裂图
     try { localStorage.setItem(transKey(comicId, title), JSON.stringify(map)); } catch { /* 忽略 */ }
     setTranslated(readTranslations(comicId, title));
-    if (retried >= 1 || !page?.url) return; // 已重试过仍裂 / 无原图：回退原图即可
+    if (retried >= 1 || !page?.url) return;
+    if (Date.now() < healPausedUntil.current) return; // 熔断中：不再发起批量重译
     transRetryRef.current[k] = retried + 1;
-    void translateOne(ci, idx, page); // 静默重译一次，成功后写入新 URL
+    void translateOne(ci, idx, page, true).then((ok) => {
+      if (ok) healFailStreak.current = 0;
+      else if (++healFailStreak.current >= 3) {
+        healPausedUntil.current = Date.now() + 60_000; // 后端疑似不可达，暂停自愈 1 分钟
+      }
+    });
   }, [tkey, chapters, comicId, title, translateOne]);
 
   /** AI 翻译「当前正在看的这一页」——按视口定位，链式滚动也能翻到哪译到哪。 */
@@ -647,30 +664,64 @@ export function ReaderView({
     setTranslateOn(true);
     setTranslateView('auto');
     setTranslating(new Set(todo.map((x) => tkey(x.ci, x.idx))));
-    let ok = 0;
-    for (const { ci, idx, p } of todo) if (await translateOne(ci, idx, p)) ok += 1;
+    let ok = 0, fail = 0;
+    for (const { ci, idx, p } of todo) {
+      if (await translateOne(ci, idx, p, true)) ok += 1; else fail += 1;
+    }
     setTranslating(new Set());
-    if (ok) toast(`已翻译当前页 ${ok} 张（译文在原位显示，可切换原文/译文）`);
+    if (fail && !ok) toast('翻译失败：后端未响应或图源不可达，请检查翻译服务或设置', 'err');
+    else if (fail) toast(`已翻译 ${ok} 页，${fail} 页失败（可点「重翻」单独重试）`, 'err');
+    else if (ok) toast(`已翻译当前页 ${ok} 张（译文在原位显示，可切换原文/译文）`);
   }
 
-  /** v13 重新翻译：作废服务端译文缓存 + 清空本地译文，让用户对新版本译文真正重跑一次。 */
-  async function retranslateCurrent() {
+  /**
+   * v115 分档重翻：page=只重翻当前页 / chapter=本章 / all=全书。
+   * 关键：page/chapter 只删目标页的服务端图 + 本地缓存，绝不动 revision、不全局删图，
+   * 否则视图里其他页译文图会同时 404 → 裂图自愈风暴 →「翻本页却连翻后页 + 一堆失败」。
+   */
+  async function retranslateScope(scope: 'page' | 'chapter' | 'all') {
+    if (translating.size > 0) return;
+    toast(scope === 'page' ? '正在重翻本页…' : scope === 'chapter' ? '正在重翻本章…' : '正在重翻全书（可能较久）…');
     try {
-      const r = await translation.clearCache();
-      clearTranslations(comicId, title);
-      setTranslated({});
+      let pages: { ci: number; idx: number; p: Page }[] = [];
+      if (scope === 'page') {
+        // 只清当前可见页（滚动模式按视口定位，单/双页模式按当前屏）
+        pages = visibleSourcePages();
+        const keys = pages.map((x) => cacheKeyFromUrl(translated[tkey(x.ci, x.idx)])).filter(Boolean) as string[];
+        for (const { ci, idx } of pages) {
+          const map = readTranslations(comicId, title);
+          delete map[tkey(ci, idx)];
+          try { localStorage.setItem(transKey(comicId, title), JSON.stringify(map)); } catch { /* 忽略 */ }
+        }
+        if (keys.length) await translation.clearKeys(keys).catch(() => {});
+        setTranslated(readTranslations(comicId, title));
+      } else if (scope === 'chapter') {
+        const keys = removeTranslations(comicId, title, { chapterIds: [chapter?.id || String(chapterIndex)], chapters });
+        if (keys.length) await translation.clearKeys(keys).catch(() => {});
+        setTranslated(readTranslations(comicId, title));
+        pages = (chapter?.pages || []).map((p, idx) => ({ ci: chapterIndex, idx, p })).filter((x) => x.p.url);
+      } else {
+        // 全书：走 revision++ 全局失效（用户明确选了全书，接受其他页需重翻）
+        await translation.clearCache();
+        clearTranslations(comicId, title);
+        setTranslated({});
+        pages = visibleSourcePages();
+      }
       setTranslateOn(true);
-      setTranslateView('auto');
-      toast(`已清除旧译文缓存（${r.removed} 张），正在重新翻译当前页…`);
-      // 直接重译当前可见页
-      const pages = visibleSourcePages();
+      setTranslateView(scope === 'all' ? 'auto' : 'translated');
       setTranslating(new Set(pages.map((x) => tkey(x.ci, x.idx))));
-      let ok = 0;
-      for (const { ci, idx, p } of pages) if (await translateOne(ci, idx, p)) ok += 1;
+      let ok = 0, fail = 0;
+      for (const { ci, idx, p } of pages) {
+        if (await translateOne(ci, idx, p, true)) ok += 1; else fail += 1;
+      }
       setTranslating(new Set());
-      if (ok) toast(`已用新引擎重新翻译 ${ok} 页`);
+      healFailStreak.current = 0;
+      toast(fail
+        ? `重翻完成：成功 ${ok} 页，失败 ${fail} 页（可能是翻译服务暂不可用）`
+        : `已用新引擎重翻 ${ok} 页`);
     } catch (err) {
-      toast(`重新翻译失败：${(err as Error)?.message || ''}`, 'err');
+      setTranslating(new Set());
+      toast(`重翻失败：${(err as Error)?.message || ''}`, 'err');
     }
   }
 
@@ -1075,14 +1126,32 @@ export function ReaderView({
           >
             <Icon name="globe" size={15} /> {translating.size > 0 ? `翻译中 ${translating.size}` : '翻本页'}
           </button>
-          <button
-            className="btn sm ghost"
-            onClick={retranslateCurrent}
-            disabled={translating.size > 0}
-            title="作废旧译文缓存，用最新翻译引擎重新翻译当前页（译文读不懂时用这个）"
-          >
-            <Icon name="refresh" size={14} /> 重翻
-          </button>
+          <div className="retx-wrap">
+            <button
+              className={`btn sm ghost ${retxMenu ? 'primary' : ''}`}
+              onClick={() => setRetxMenu((v) => !v)}
+              disabled={translating.size > 0}
+              title="用最新翻译引擎重翻（可选范围）"
+            >
+              <Icon name="refresh" size={14} /> 重翻 ▾
+            </button>
+            {retxMenu && (
+              <div className="retx-menu" onClick={(e) => e.stopPropagation()}>
+                <button onClick={() => { setRetxMenu(false); void retranslateScope('page'); }}
+                  title="只清当前页译文并重翻，不影响其他页">
+                  <b>重翻本页</b><span>只重译正在看的这一页</span>
+                </button>
+                <button onClick={() => { setRetxMenu(false); void retranslateScope('chapter'); }}
+                  title="清除本章译文并重翻">
+                  <b>重翻本章</b><span>重译当前整话</span>
+                </button>
+                <button onClick={() => { setRetxMenu(false); void retranslateScope('all'); }}
+                  title="作废全部译文缓存并重翻（全书缓存失效）">
+                  <b>重翻全书</b><span>清空全书译文缓存后重翻</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             className="btn sm ghost"
             onClick={pretranslateChapter}

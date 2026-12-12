@@ -18,6 +18,22 @@ export function pageKey(chapterId: string, idx: number) {
   return `${chapterId}::${idx}`;
 }
 
+/* v115：原文/译文视图选择持久化。
+   用户手动切到「原文」后，即使后台翻译写入新译文、或组件重挂载，也不应被重置回译文。 */
+export type TranslateView = 'original' | 'translated' | 'auto';
+function translateViewKey(comicId?: string, title?: string) {
+  return `cv-translate-view:${comicKeyOf(comicId, title)}`;
+}
+export function readTranslateView(comicId?: string, title?: string): TranslateView {
+  try {
+    const v = localStorage.getItem(translateViewKey(comicId, title));
+    return v === 'original' || v === 'translated' || v === 'auto' ? v : 'auto';
+  } catch { return 'auto'; }
+}
+export function writeTranslateView(view: TranslateView, comicId?: string, title?: string) {
+  try { localStorage.setItem(translateViewKey(comicId, title), view); } catch { /* 忽略 */ }
+}
+
 type TransMap = Record<string, string>;
 type Listener = (comicKey: string) => void;
 const listeners = new Set<Listener>();
@@ -67,6 +83,43 @@ export function clearTranslations(comicId?: string, title?: string) {
   const key = transKey(comicId, title);
   try { localStorage.removeItem(key); } catch { /* 忽略 */ }
   emit(comicKeyOf(comicId, title));
+}
+
+/** 从译文图 URL 提取缓存 key（形如 /api/translate/image/<key>.png），用于范围重翻只删指定页的服务端图 */
+export function cacheKeyFromUrl(url?: string): string | null {
+  if (!url) return null;
+  const m = /\/api\/translate\/image\/([^/?]+)\.png/.exec(url);
+  return m ? m[1] : null;
+}
+
+/**
+ * v115 按页/章删除本地译文缓存（范围重翻用，不影响其他页）。
+ * 返回被删除页对应的服务端缓存 key 列表（从 URL 提取），供 clearKeys 精确清除。
+ */
+export function removeTranslations(
+  comicId: string | undefined,
+  title: string | undefined,
+  filter: { ci?: number; chapterIds?: string[]; chapters?: Chapter[] },
+): string[] {
+  const map = readTranslations(comicId, title);
+  const removedKeys: string[] = [];
+  const removeIf = (k: string) => {
+    if (map[k]) { const key = cacheKeyFromUrl(map[k]); if (key) removedKeys.push(key); delete map[k]; }
+  };
+  if (filter.chapterIds && filter.chapters) {
+    for (const ch of filter.chapters) {
+      if (!filter.chapterIds.includes(ch.id)) continue;
+      ch.pages.forEach((_, i) => removeIf(pageKey(ch.id, i)));
+    }
+  } else if (filter.chapterIds && !filter.chapters) {
+    for (const k of Object.keys(map)) {
+      const chId = k.split('::')[0];
+      if (filter.chapterIds.includes(chId)) removeIf(k);
+    }
+  }
+  try { localStorage.setItem(transKey(comicId, title), JSON.stringify(map)); } catch { /* 忽略 */ }
+  emit(comicKeyOf(comicId, title));
+  return removedKeys;
 }
 
 /** 某章已翻译页数 */

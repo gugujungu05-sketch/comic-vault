@@ -1181,6 +1181,10 @@ export const translation = {
   clearCache: () => request<{ ok: boolean; revision: number; removed: number }>('/api/translate/clear', {
     method: 'POST',
   }),
+  /** v115 范围重翻：只清指定 key 的译文图，不影响其他页 */
+  clearKeys: (keys: string[]) => request<{ ok: boolean; removed: number }>('/api/translate/clear-keys', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys }),
+  }),
   page: (url: string) =>
     request<TranslateResult>('/api/translate/page', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
