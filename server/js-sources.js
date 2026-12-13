@@ -22,6 +22,7 @@ import * as cheerio from 'cheerio';
 import crypto from 'node:crypto';
 import iconv from 'iconv-lite';
 import { DATA_DIR } from './store.js';
+import { remoteDir, installedMap, setCacheClearer } from './remote-sources.js';
 
 /* MangaFire 源需要动态 VRF token（站点 VM 混淆算法 + Cloudflare），
    由独立桥接模块按需启动无头浏览器生成并磁盘缓存。此处仅在沙箱里暴露一个
@@ -405,6 +406,9 @@ function cvBytes(v) {
 const Convert = {
   encodeUtf8: (s) => new Uint8Array(Buffer.from(String(s ?? ''), 'utf8')),
   decodeUtf8: (v) => cvBytes(v).toString('utf8'),
+  /* Venera 源用的 hexEncode：把字节/字符串编码为小写十六进制字符串。 */
+  hexEncode: (v) => cvBytes(v).toString('hex'),
+  hexDecode: (s) => new Uint8Array(Buffer.from(String(s ?? ''), 'hex')),
   encodeGbk: (s) => new Uint8Array(iconv.encode(String(s ?? ''), 'gbk')),
   decodeGbk: (v) => iconv.decode(cvBytes(v), 'gbk'),
   encodeBase64: (v) => cvBytes(v).toString('base64'),
@@ -493,6 +497,15 @@ function buildSandbox(sourceKey) {
       return lo + Math.floor(Math.random() * (hi - lo + 1));
     },
     console: { log: () => {}, warn: () => {}, error: () => {} },
+    /* Venera 源兼容层：UI 提示 / 日志 / 全局 log()。服务端无界面，showMessage 只记日志；
+       showInputDialog 返回 null（需要交互登录的源在服务端会走现有 cookies 注入路径）。 */
+    UI: {
+      showMessage: (msg) => { console.log('[源提示]', sourceKey, String(msg)); },
+      showInputDialog: async () => null,
+      showConfirmDialog: async () => false,
+      toast: (msg) => { console.log('[源提示]', sourceKey, String(msg)); },
+    },
+    log: (level, ...args) => { console.log(`[源:${sourceKey}:${level}]`, ...args); },
     JSON, Math, Date, URL, URLSearchParams, Number, String, Array, Object, Map, Set, RegExp,
     Error, TypeError, parseInt, parseFloat, isNaN, encodeURIComponent, decodeURIComponent,
     Uint8Array, Promise, Symbol, Boolean,
@@ -504,9 +517,23 @@ function buildSandbox(sourceKey) {
 const loaded = new Map(); // key -> { source, script, version }
 
 export function loadJsSources() {
-  if (!fs.existsSync(SRC_DIR)) return [];
-  for (const name of fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.js'))) {
-    const file = path.join(SRC_DIR, name);
+  loaded.clear();
+  // v115：先加载本地内置源，再加载远程来源库订阅的源（同 key 时远程覆盖——用户装新版就是为替换旧源）
+  const files = [];
+  if (fs.existsSync(SRC_DIR)) {
+    for (const name of fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.js'))) {
+      files.push({ file: path.join(SRC_DIR, name), name, remote: false });
+    }
+  }
+  try {
+    const rdir = remoteDir();
+    if (fs.existsSync(rdir)) {
+      for (const name of fs.readdirSync(rdir).filter((f) => f.endsWith('.js'))) {
+        files.push({ file: path.join(rdir, name), name, remote: true });
+      }
+    }
+  } catch { /* 远程目录不可用忽略 */ }
+  for (const { file, name, remote } of files) {
     const code = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     const classNameMatch = code.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/);
     if (!classNameMatch) continue;
@@ -554,7 +581,9 @@ export function loadJsSources() {
       vm.createContext(sandbox);
       const script = new vm.Script(code + `\n;new ${className}();`);
       const source = script.runInContext(sandbox);
-      loaded.set(source.key, { source, sandbox, name });
+      // v115：标记远程来源库来源，便于前端显示"来自哪个库"及一键更新
+      try { source.__remote = remote ? (installedMap()[name.replace(/\.js$/, '')]?.repoId || 'remote') : null; } catch { /* 忽略 */ }
+      loaded.set(source.key, { source, sandbox, name, remote });
     } catch (err) {
       console.error('[js-sources] 实例化失败:', name, err.message);
     }
@@ -563,16 +592,32 @@ export function loadJsSources() {
 }
 
 export function allJsSources() {
-  return [...loaded.values()].map(({ source }) => ({
-    id: `js:${source.key}`,
-    name: source.name,
-    baseUrl: source.baseUrl,
-    version: source.version || '',
-    mediaType: source.mediaType === 'novel' ? 'novel' : 'comic',
-    kind: 'js',
-    builtin: true,
-  }));
+  const out = [];
+  for (const { source, remote } of loaded.values()) {
+    // Venera 源的某些字段是 getter，可能依赖沙箱缺失的对象（如 baseUrl→undefined.NaN）。
+    // 逐个安全读取，避免单个源拖垮整个列表。
+    const safe = (fn, fallback = '') => { try { return fn(); } catch { return fallback; } };
+    out.push({
+      id: `js:${safe(() => source.key)}`,
+      name: safe(() => source.name) || '未命名源',
+      baseUrl: safe(() => source.baseUrl),
+      version: safe(() => source.version),
+      mediaType: safe(() => source.mediaType) === 'novel' ? 'novel' : 'comic',
+      kind: 'js',
+      builtin: !remote,
+      remote: !!remote,
+    });
+  }
+  return out;
 }
+
+/** v115：更新远程源后重新加载（清 loaded，重建）。返回最新源数量。 */
+export function reloadJsSources() {
+  clearHttpCacheAll();
+  loadJsSources();
+  return allJsSources().length;
+}
+function clearHttpCacheAll() { try { HTTP_CACHE.clear(); } catch { /* 忽略 */ } }
 
 export function getJsSource(idOrKey) {
   const key = String(idOrKey || '').replace(/^js:/, '');

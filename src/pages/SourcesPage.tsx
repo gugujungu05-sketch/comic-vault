@@ -20,6 +20,8 @@ import type {
   SourceTagStat,
   LotteryItem,
   LotteryGenre,
+  RemoteRepo,
+  RemoteSourceItem,
 } from '../lib/api';
 import type { Chapter, Page } from '../types';
 
@@ -1805,6 +1807,134 @@ function OnlineReader({
   );
 }
 
+/* ------------------------------ v115 远程来源库订阅面板 ------------------------------ */
+function RemoteSourcePanel({
+  onChanged,
+  toast,
+  errorToast,
+}: {
+  onChanged: () => void;
+  toast: (msg: string, kind?: 'ok' | 'err') => void;
+  errorToast: (err: unknown, title?: string) => void;
+}) {
+  const [repos, setRepos] = useState<RemoteRepo[]>([]);
+  const [index, setIndex] = useState<{ repoId: string; repoName: string; ok: boolean; error?: string; sources: RemoteSourceItem[] }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [newId, setNewId] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newBase, setNewBase] = useState('');
+  const [openRepo, setOpenRepo] = useState<string | null>('venera-official');
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      const [r, idx] = await Promise.all([sourcesApi.remoteRepos(), sourcesApi.remoteIndex()]);
+      setRepos(r.repos || []);
+      setIndex(idx.repos || []);
+    } catch (err) { errorToast(err, '加载来源库失败'); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { void refresh(); /* eslint-disable-next-line */ }, []);
+
+  async function doInstall(s: RemoteSourceItem) {
+    setBusy(true);
+    try {
+      await sourcesApi.installRemoteSource(s.repoId, s.key, s.fileName);
+      toast(`已安装 ${s.name} v${s.version}`);
+      await refresh();
+      onChanged();
+    } catch (err) { errorToast(err, '安装失败'); }
+    finally { setBusy(false); }
+  }
+  async function doUpdateAll() {
+    setBusy(true);
+    try {
+      const r = await sourcesApi.updateAllRemote();
+      toast(r.updated.length ? `已更新 ${r.updated.length} 个源` : '所有源已是最新');
+      await refresh();
+      onChanged();
+    } catch (err) { errorToast(err, '更新失败'); }
+    finally { setBusy(false); }
+  }
+  async function doAddRepo() {
+    if (!newId.trim() || !newBase.trim()) return toast('请填写库 ID 和地址', 'err');
+    setBusy(true);
+    try {
+      await sourcesApi.saveRemoteRepo({ id: newId.trim(), name: newName.trim() || newId.trim(), base: newBase.trim(), enabled: true });
+      toast('来源库已添加');
+      setShowAdd(false); setNewId(''); setNewName(''); setNewBase('');
+      await refresh();
+    } catch (err) { errorToast(err, '添加失败'); }
+    finally { setBusy(false); }
+  }
+
+  const installedCount = index.reduce((n, r) => n + r.sources.filter((s) => s.installed).length, 0);
+  const updateCount = index.reduce((n, r) => n + r.sources.filter((s) => s.hasUpdate).length, 0);
+
+  return (
+    <div className="remote-panel">
+      <div className="row" style={{ gap: 8, alignItems: 'center', marginBottom: 8 }}>
+        <div style={{ flex: 1 }}>
+          <b style={{ fontSize: 13 }}>来源库订阅（Venera 式，源可更新）</b>
+          <div className="muted" style={{ fontSize: 11 }}>
+            从来源库拉取最新漫画源；源站改版后点「更新全部」即可自动换用新脚本，无需等软件发版。
+            {installedCount > 0 && ` 已安装 ${installedCount} 个源`}
+            {updateCount > 0 && ` · ${updateCount} 个有更新`}
+          </div>
+        </div>
+        <button className="btn sm ghost" onClick={() => void refresh()} disabled={busy}>刷新</button>
+        <button className="btn sm primary" onClick={() => void doUpdateAll()} disabled={busy || !installedCount}>更新全部</button>
+        <button className="btn sm ghost" onClick={() => setShowAdd((v) => !v)} disabled={busy}>+ 添加库</button>
+      </div>
+      {showAdd && (
+        <div className="remote-add" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+          <input className="input" style={{ flex: 1, minWidth: 90 }} placeholder="库 ID" value={newId} onChange={(e) => setNewId(e.target.value)} />
+          <input className="input" style={{ flex: 1, minWidth: 90 }} placeholder="名称" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          <input className="input" style={{ flex: 2, minWidth: 180 }} placeholder="https://…/index.json 所在目录" value={newBase} onChange={(e) => setNewBase(e.target.value)} />
+          <button className="btn sm primary" onClick={() => void doAddRepo()} disabled={busy}>保存</button>
+        </div>
+      )}
+      <div className="remote-repos">
+        {repos.map((repo) => {
+          const r = index.find((x) => x.repoId === repo.id);
+          const expanded = openRepo === repo.id;
+          return (
+            <div key={repo.id} className="remote-repo" style={{ marginBottom: 6 }}>
+              <button className="remote-repo-head" onClick={() => setOpenRepo(expanded ? null : repo.id)}>
+                <span>{expanded ? '▾' : '▸'} {repo.name}</span>
+                <span className="muted" style={{ fontSize: 11 }}>
+                  {r ? (r.ok ? `${r.sources.length} 个源` : '连接失败') : '未加载'}
+                  {repo.id === 'venera-official' && ' · 官方'}
+                </span>
+              </button>
+              {expanded && r && (
+                <div className="remote-source-list">
+                  {!r.ok && <div className="muted" style={{ fontSize: 11, padding: 6 }}>{r.error}</div>}
+                  {r.sources.map((s) => (
+                    <div key={s.localKey} className="remote-source-row">
+                      <span style={{ flex: 1, fontSize: 12 }}>
+                        {s.name} <span className="muted">v{s.version}</span>
+                        {s.installed && <span className="remote-badge ok">已装{s.installedVersion && ` v${s.installedVersion}`}</span>}
+                        {s.hasUpdate && <span className="remote-badge upd">有更新</span>}
+                      </span>
+                      {(!s.installed || s.hasUpdate) && (
+                        <button className="btn sm ghost" disabled={busy} onClick={() => void doInstall(s)}>
+                          {s.installed ? '更新' : '安装'}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------ 书源管理弹窗 ------------------------------ */
 function SourceManager({
   list,
@@ -1867,13 +1997,19 @@ function SourceManager({
         内置 JS 来源来自开源项目 Ciallo-Reader（MIT），随软件更新维护。
         你也可以添加自己的规则书源（选择器写法：<code>.thumb img@data-src</code> 取属性，<code>@text</code> 取文本，<code>|</code> 列多个兜底）。
       </p>
+      <RemoteSourcePanel onChanged={onChanged} toast={toast} errorToast={errorToast} />
       <div className="field" style={{ marginBottom: 10 }}>
-        <label>内置 JS 来源</label>
-        {list.filter((s) => s.kind === 'js').map((s) => (
-          <div key={s.id} className="row" style={{ gap: 8, marginBottom: 4 }}>
-            <span style={{ flex: 1 }}>{s.name} <span className="muted">（{(s.mediaType || 'comic') === 'novel' ? '小说' : '漫画'} · {s.baseUrl}）</span></span>
-          </div>
-        ))}
+        <label>已加载的 JS 来源（{list.filter((s) => s.kind === 'js').length}）</label>
+        <div style={{ maxHeight: 160, overflow: 'auto' }}>
+          {list.filter((s) => s.kind === 'js').map((s) => (
+            <div key={s.id} className="row" style={{ gap: 8, marginBottom: 4 }}>
+              <span style={{ flex: 1, fontSize: 12 }}>
+                {s.name} <span className="muted">（{(s.mediaType || 'comic') === 'novel' ? '小说' : '漫画'} · v{s.version || '-'}）</span>
+                {s.remote && <span className="remote-badge" title="来自远程来源库，可一键更新">来源库</span>}
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
       <div className="row" style={{ gap: 8 }}>
         <div className="field" style={{ flex: 1 }}>

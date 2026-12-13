@@ -67,7 +67,7 @@ const UA_DEFAULT =
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
 // v112：纯 JS 字形级消字（线上无 LaMa 也能补底图）+ 黑字不加白描边（根治空心字/白线）。
 // 升级版本号使所有旧译文缓存 key 失效——否则用户仍看到旧的色块/空心字译文。
-const PROMPT_VERSION = 'v114-adaptive-ink-clean-overlap';
+const PROMPT_VERSION = 'v116-venera-white-ratio-art';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -1964,27 +1964,57 @@ async function translateBuffer(buf, conf) {
   //   注意：日文新闻标题/招牌纯汉字有可能语义不同（如「大丈夫」「勉強」），只在字数少≤8 且
   //   译文本身就是同义复述时才走③，长句纯汉字仍翻译（长句多半是繁体中文漫画，需简化）。
   const pageArea = width * height; // v114：保留判定与消字共用
+  // v115：提前建画布取全图像素，用于「白底气泡 vs 非白底美术字」判定
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const keepPix = ctx.getImageData(0, 0, width, height);
+  /** 框内近白像素占比（白气泡≈1，招牌/彩底/黑白底≈0） */
+  const whiteRatio = (r) => {
+    const x1 = clamp(Math.floor(r.x1), 0, width - 1), y1 = clamp(Math.floor(r.y1), 0, height - 1);
+    const x2 = clamp(Math.ceil(r.x2), 0, width - 1), y2 = clamp(Math.ceil(r.y2), 0, height - 1);
+    const sx = Math.max(1, Math.floor((x2 - x1) / 10)), sy = Math.max(1, Math.floor((y2 - y1) / 10));
+    let white = 0, n = 0;
+    for (let y = y1; y <= y2; y += sy) for (let x = x1; x <= x2; x += sx) {
+      const i = (y * width + x) * 4;
+      const rr = keepPix.data[i], gg = keepPix.data[i + 1], bb = keepPix.data[i + 2];
+      if (rr > 208 && gg > 208 && bb > 208 && Math.max(rr, gg, bb) - Math.min(rr, gg, bb) < 28) white++;
+      n++;
+    }
+    return n ? white / n : 0;
+  };
   for (const r of regions) {
     const a = String(r.text || r.original || '').trim();
     const b = String(r.translation || '').trim();
     if (a && b && a === b) { r.keepOriginal = true; continue; }
     if (a && b && normalizeCJK(a) === normalizeCJK(b) && normalizeCJK(a).length >= 2) { r.keepOriginal = true; continue; }
     if (isDirectReadableCJK(a) && [...a].length <= 8) { r.keepOriginal = true; continue; }
-    // ④ v114：封面/标题的巨幅书法美术字——是装饰不是对白，消字必然毁底图、译文必然叠原文糊一坨
-    //    （用户实测封面右侧竖排书法「言葉で四成」被翻成黑字叠在上面）。
-    //    判定：特效字类型 且（面积>12% 页 或 竖排且面积>7%）。普通横排拟声词（「嘎啦啦啦」ratio≈7%）
-    //    不受影响照常翻译；封面竖排书法字（ratio≈9.6%）保留原美术最忠实。
     const bw = r.x2 - r.x1, bh = r.y2 - r.y1;
     const ratio = (bw * bh) / pageArea;
     const isDecorFx = ['sound', 'explosion', 'outline'].includes(r.effect);
-    // 竖长条大书法字：高>页高30% 且 高/宽>2（不依赖模型 vertical 字段，实测模型常漏标）
     const tallCalligraphy = bh > height * 0.30 && bh > bw * 2;
     if (isDecorFx && (ratio > 0.12 || tallCalligraphy)) { r.keepOriginal = true; continue; }
+    const charCount = [...a.replace(/\s/g, '')].length;
+    // ⑤ v115 Venera式：美术字保留的核心——「单字面积大」= 标题/招牌/特效大字。
+    //    判据 perChar = 框面积占比 / 字数。招牌「浅草地下第一賭場」8字占6.8% → perChar≈0.0085；
+    //    普通白气泡对白 8字约占1.5% → perChar≈0.0019。差4倍，能干净区分。
+    //    白底小字对白（旁白/对话）perChar 很小，照常翻译；大字招牌保留原样，根治「译文叠原文糊一坨」。
+    const perChar = charCount > 0 ? ratio / charCount : 0;
+    if (charCount > 0 && charCount <= 12 && perChar > 0.004) { r.keepOriginal = true; continue; }
+    // ⑥ 字数少的美术字整体（封面「新連載」「田中ストライク」），框占比大也算
+    if (charCount > 0 && charCount <= 8 && ratio > 0.05) { r.keepOriginal = true; continue; }
+    // ⑥ 拟声词/特效字（即便面积不大）保留原美术，避免把「ポ」「上」涂成色块
+    if (isDecorFx && charCount > 0 && charCount <= 4) { r.keepOriginal = true; continue; }
+    // ⑦ v116 Venera式：接入 whiteRatio——"非白底上的大字招牌/标题"一律保留原美术。
+    //    白气泡对白 wr≈1（黑字落在纯白上）；招牌/彩底/黑白场景美术字 wr 明显低。
+    //    实测「浅草地下第一賭場」(8字,建筑底 wr≈0.4)、封面「田中ストライク」(彩色底) 都被
+    //    模型框成普通文本而漏判，译文叠原文糊成一坨。用像素判据兜底：
+    //    非白底(wr<0.62) + 面积占比大(ratio>0.035) + 字数≤16 → 保留原样。
+    //    长句白底对白(wr≈1)不受影响；短对白即便 wr 偏低但框小(ratio<0.035)也不误伤。
+    const wr = whiteRatio(r);
+    if (wr < 0.62 && ratio > 0.035 && charCount > 0 && charCount <= 16) { r.keepOriginal = true; continue; }
   }
 
-  const canvas = createCanvas(width, height);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(img, 0, 0);
 
   /* ===== v15 分级消字：白气泡纯白 / 彩色文字（含大字特效字）走「字形级」LaMa 掩膜 ===== */
   const useAI = conf.eraseMode !== 'off' && Date.now() >= _lamaDownUntil;

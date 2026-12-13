@@ -878,6 +878,20 @@ export interface SourceInfo {
   version?: string;
   /** 后台自动探测的健康状态（每 20 分钟复检） */
   health?: SourceHealth | null;
+  /** v115：是否来自远程来源库订阅（可一键更新） */
+  remote?: boolean;
+}
+/** v115 远程来源库：一个库提供 index.json + 多个可更新的 .js 源 */
+export interface RemoteRepo {
+  id: string;
+  name: string;
+  base: string;
+  enabled: boolean;
+}
+export interface RemoteSourceItem {
+  repoId: string; localKey: string; key: string; name: string; fileName: string;
+  version: string; description: string; installedVersion: string | null;
+  hasUpdate: boolean; installed: boolean;
 }
 export interface SourceSearchItem {
   title: string;
@@ -996,6 +1010,21 @@ export const sources = {
 
   /** 所有源的健康状态（后台自动探测） */
   healthAll: () => request<{ health: Record<string, SourceHealth> }>('/api/sources/health/all'),
+
+  /* ---- v115 远程来源库订阅 / 热更新（Venera 式） ---- */
+  remoteRepos: () => request<{ repos: RemoteRepo[] }>('/api/sources/remote/repos'),
+  saveRemoteRepo: (repo: Partial<RemoteRepo>) => request<{ ok: boolean; repos: RemoteRepo[] }>('/api/sources/remote/repos', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(repo),
+  }),
+  removeRemoteRepo: (id: string) => request<{ ok: boolean }>(`/api/sources/remote/repos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  remoteIndex: () => request<{
+    ok: boolean; repos: { repoId: string; repoName: string; ok: boolean; error?: string; sources: RemoteSourceItem[] }[];
+  }>('/api/sources/remote/index'),
+  installRemoteSource: (repoId: string, key: string, fileName: string) => request<{ ok: boolean }>('/api/sources/remote/install', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoId, key, fileName }),
+  }),
+  updateAllRemote: () => request<{ ok: boolean; updated: { name: string; version: string }[]; failed: { name: string; error: string }[]; checked: number }>('/api/sources/remote/update-all', { method: 'POST' }),
+  uninstallRemoteSource: (localKey: string) => request<{ ok: boolean }>(`/api/sources/remote/source/${encodeURIComponent(localKey)}`, { method: 'DELETE' }),
 
   /** 手动触发重新探测所有源（自动修复：失效源恢复后即时回血） */
   recheckHealth: () => request<{ ok: boolean }>('/api/sources/health/recheck', { method: 'POST' }),

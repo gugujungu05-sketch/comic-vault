@@ -4194,3 +4194,13 @@ html, body, #root { overscroll-behavior-x: none; }
 .retx-menu button:hover { background: var(--surface-2, rgba(127,127,127,.14)); }
 .retx-menu button b { font-size: 13px; font-weight: 600; }
 .retx-menu button span { font-size: 11px; color: var(--muted, #999); }
+
+/* v115 远程来源库订阅面板 */
+.remote-panel { border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; padding: 10px; margin-bottom: 12px; background: var(--surface-2, rgba(127,127,127,.05)); }
+.remote-repo-head { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text, #e8e8ec); cursor: pointer; font-size: 13px; font-weight: 600; }
+.remote-repo-head:hover { background: var(--surface-3, rgba(127,127,127,.12)); }
+.remote-source-list { max-height: 200px; overflow: auto; padding: 2px 8px 6px; }
+.remote-source-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--border, rgba(127,127,127,.12)); }
+.remote-badge { display: inline-block; padding: 1px 6px; margin-left: 5px; border-radius: 8px; font-size: 10px; font-weight: 600; background: rgba(124,108,255,.18); color: #9c8cff; vertical-align: middle; }
+.remote-badge.ok { background: rgba(46,204,113,.16); color: #2ecc71; }
+.remote-badge.upd { background: rgba(230,126,34,.18); color: #e67e22; }

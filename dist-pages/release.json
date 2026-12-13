@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "version": "3.4.0.101.0",
+  "webVersion": "2.7.0.112.0",
+  "versions": {
+    "web": "2.7.0.112.0",
+    "desktop": "3.4.0.101.0",
+    "android": "3.4.0.102.0"
+  },
+  "buildVersion": "3.4.0",
+  "build": 111,
+  "releasedAt": 1797121391352,
+  "generatedAt": 1797121430156,
+  "driveUrl": "https://github.com/gugujungu05-sketch/comic-vault/releases/latest",
+  "versionRule": {
+    "major": "第 1 段：架构 / 数据格式不兼容的重大改版",
+    "minor": "第 2 段：成体系的新功能（如多选导入、条漫模式）",
+    "patch": "第 3 段：一次完整发版里的一组修复",
+    "build": "第 4 段：小改动 / 小修复，日常发版默认只加这一段",
+    "hotfix": "第 5 段：同一天内的热修或补丁，不改其它段"
+  },
+  "packages": [
+    {
+      "id": "windows-x64-setup",
+      "platform": "win",
+      "arch": "x64",
+      "file": "ComicVault-3.4.0.101.0-windows-x64-setup.exe",
+      "sizeBytes": null,
+      "sha256": null,
+      "local": false,
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.101.0/ComicVault-3.4.0.101.0-windows-x64-setup.exe",
+      "updatedAt": 1797121430156
+    },
+    {
+      "id": "windows-x64-portable",
+      "platform": "win",
+      "arch": "x64",
+      "file": "ComicVault-3.4.0.101.0-windows-x64-portable.exe",
+      "sizeBytes": null,
+      "sha256": null,
+      "local": false,
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.101.0/ComicVault-3.4.0.101.0-windows-x64-portable.exe",
+      "updatedAt": 1797121430156
+    },
+    {
+      "id": "linux-x64",
+      "platform": "linux",
+      "arch": "x64",
+      "file": "ComicVault-3.4.0.101.0-linux-x64.AppImage",
+      "sizeBytes": null,
+      "sha256": null,
+      "local": false,
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.101.0/ComicVault-3.4.0.101.0-linux-x64.AppImage",
+      "updatedAt": 1797121430156
+    },
+    {
+      "id": "android-apk",
+      "platform": "android",
+      "arch": "universal",
+      "file": "ComicVault-3.4.0.102.0-android.apk",
+      "sizeBytes": null,
+      "sha256": null,
+      "local": false,
+      "url": "https://github.com/gugujungu05-sketch/comic-vault/releases/download/v3.4.0.101.0/ComicVault-3.4.0.102.0-android.apk",
+      "updatedAt": 1797121430156
+    }
+  ],
+  "mirror": true,
+  "note": "公开镜像，安装包直链指向 GitHub Release 资产文件"
+}
