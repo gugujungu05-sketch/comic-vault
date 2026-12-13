@@ -125,6 +125,9 @@ export default function SourcesPage() {
   /* 浏览器返回键：把「详情(1)/阅读器(2)」当作历史层压入 history.state，
      popstate 时按目标层卸载对应 UI，而不是让浏览器退回主页。 */
   const viewLayerRef = useRef(0);
+  /** 发现/搜索/分类加载的竞态守卫：每次发起新请求自增，旧请求返回时序号不匹配即丢弃，
+   *  避免切源后旧的慢请求覆盖新源结果，或失败请求清空当前已展示的内容。 */
+  const loadSeqRef = useRef(0);
   const toast = useToast();
   const errorToast = useErrorToast();
 
@@ -245,6 +248,7 @@ export default function SourcesPage() {
   async function searchTagNow(tag: string) {
     const targets = isAll ? tabSources : (active ? [active] : []);
     if (!targets.length) return;
+    const seq = ++loadSeqRef.current;
     setSearching(true);
     resetToList();
     setResults([]);
@@ -252,6 +256,7 @@ export default function SourcesPage() {
       const rs = await Promise.all(targets.map((s) =>
         sourcesApi.search(s.id, tag, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
       ));
+      if (seq !== loadSeqRef.current) return;
       const seen = new Set<string>();
       const merged: SourceSearchItem[] = [];
       for (let i = 0; i < rs.length; i++) {
@@ -266,9 +271,9 @@ export default function SourcesPage() {
       setSearchMode('fuzzy');
       if (!merged.length) toast(`没有找到标签「${tag}」相关的作品`);
     } catch (err) {
-      errorToast(err, '按标签搜索失败');
+      if (seq === loadSeqRef.current) errorToast(err, '按标签搜索失败');
     } finally {
-      setSearching(false);
+      if (seq === loadSeqRef.current) setSearching(false);
     }
   }
   /** 把某个标签直接加入当前视图的屏蔽列表（结果卡片上点 ⊘ 触发） */
@@ -299,6 +304,7 @@ export default function SourcesPage() {
   /** 点击某个分类选项 → 加载该分类的书（复刻原网站筛选） */
   async function loadCategory(part: string, name: string, param: string) {
     if (!activeId || isAll) return;
+    const seq = ++loadSeqRef.current;
     setActiveCategory({ part, name, param });
     resetToList();
     setDetail(null);
@@ -306,10 +312,11 @@ export default function SourcesPage() {
     setSearching(true);
     try {
       const r = await sourcesApi.categoryBooks(activeId, part, param, 1, blockedTags.get(activeId));
+      if (seq !== loadSeqRef.current) return;
       setResults(r.items || []);
       setSearched(true);
-    } catch (err) { errorToast(err, '分类加载失败'); }
-    finally { setSearching(false); }
+    } catch (err) { if (seq === loadSeqRef.current) errorToast(err, '分类加载失败'); }
+    finally { if (seq === loadSeqRef.current) setSearching(false); }
   }
 
   /* ---- 历史层管理：详情=1，阅读器=2，列表=0 ---- */
@@ -375,7 +382,14 @@ export default function SourcesPage() {
 
   async function loadDiscover(sid: string, tab = 0, page = 1) {
     if (!sid) return;
+    // 竞态守卫 + 加载即清空：切换来源时立刻把上一个源（如爱漫画）的列表/分类清掉，
+    // 绝不让旧内容停留在屏幕上被误认成「所有源都是爱漫画」；旧请求返回时序号不匹配直接丢弃。
+    const seq = ++loadSeqRef.current;
     setDiscovering(true);
+    setResults([]);
+    setDiscoverTabs([]);
+    setSearched(false);
+    setActiveCategory(null);
     try {
       if (sid === ALL_SOURCES) {
         // 聚合发现：并发拉所有同类书源，按标题去重。
@@ -385,12 +399,9 @@ export default function SourcesPage() {
         const sources = tabSources;
         const seen = new Set<string>();
         const tabsSeen: NonNullable<Disco['tabs']> = [];
-        setResults([]);
-        setDiscoverTabs([]);
         setDiscoverMaxPage(1);
         setDiscoverTab(tab);
         setDiscoverPage(page);
-        setSearched(false);
         const withTimeout = (p: Promise<Disco | null>) => Promise.race([
           p,
           new Promise<null>((r) => setTimeout(() => r(null), 12000)),
@@ -399,7 +410,7 @@ export default function SourcesPage() {
           const r = await withTimeout(
             sourcesApi.discover(s.id, tab, page, blockedTags.get(s.id)).catch(() => null),
           );
-          if (!r) return;
+          if (seq !== loadSeqRef.current || !r) return; // 已被更新的请求取代，丢弃旧结果
           // 按源批量去重后一次性追加，减少 setState 次数
           const add: SourceSearchItem[] = [];
           for (const it of r.items || []) {
@@ -414,15 +425,20 @@ export default function SourcesPage() {
         }));
       } else {
         const r = await sourcesApi.discover(sid, tab, page, blockedTags.get(sid));
+        if (seq !== loadSeqRef.current) return; // 已被更新的请求取代，丢弃旧结果
         setDiscoverTabs(r.tabs || []);
         setResults(r.items || []);
         setDiscoverMaxPage(r.maxPage || 1);
         setDiscoverTab(r.tab ?? tab);
         setDiscoverPage(page);
-        setSearched(false);
       }
-    } catch { setResults([]); setDiscoverTabs([]); }
-    finally { setDiscovering(false); }
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return; // 旧请求失败不得清空当前新请求的内容
+      setDiscoverTabs([]);
+      errorToast(err, '该来源加载失败，可点「切换来源」换一个试试');
+    } finally {
+      if (seq === loadSeqRef.current) setDiscovering(false);
+    }
   }
 
   /** 打开抽奖机：题材清单只拉一次 */
@@ -464,6 +480,7 @@ export default function SourcesPage() {
     const mode = modeOverride || searchMode;
     const targets = isAll ? tabSources : (active ? [active] : []);
     if (!targets.length) return;
+    const seq = ++loadSeqRef.current;
     setSearching(true);
     // 从书籍详情里再次搜索时，先退出详情，否则结果被详情面板遮住，看起来像「搜索没反应」
     resetToList();
@@ -472,6 +489,7 @@ export default function SourcesPage() {
       const rs = await Promise.all(targets.map((s) =>
         sourcesApi.search(s.id, kw.trim(), 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
       ));
+      if (seq !== loadSeqRef.current) return;
       const seen = new Set<string>();
       const merged: SourceSearchItem[] = [];
       for (let i = 0; i < rs.length; i++) {
@@ -493,9 +511,9 @@ export default function SourcesPage() {
       if (!finalResults.length) toast(mode === 'exact' ? '精准搜索无完全匹配，试试模糊搜索' : '没有搜到结果，试试别的关键词或换个书源');
       else if (isAll) toast(`合并 ${targets.length} 个来源，找到 ${finalResults.length} 个结果`);
     } catch (err) {
-      errorToast(err, '搜索失败');
+      if (seq === loadSeqRef.current) errorToast(err, '搜索失败');
     } finally {
-      setSearching(false);
+      if (seq === loadSeqRef.current) setSearching(false);
     }
   }
 
