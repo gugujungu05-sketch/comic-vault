@@ -22,6 +22,8 @@ import express from 'express';
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { createRequire as _cvCreateRequire } from 'node:module';
+const _cvRequire = _cvCreateRequire(import.meta.url);
 /* canvas 是原生模块：桌面 / Android 内置服务为规避原生编译可能不带它。
    这里做可选动态加载——缺依赖时翻译接口返回友好提示，但绝不让服务端启动崩溃。 */
 let _canvas = null;
@@ -67,7 +69,7 @@ const UA_DEFAULT =
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
 // v112：纯 JS 字形级消字（线上无 LaMa 也能补底图）+ 黑字不加白描边（根治空心字/白线）。
 // 升级版本号使所有旧译文缓存 key 失效——否则用户仍看到旧的色块/空心字译文。
-const PROMPT_VERSION = 'v116-venera-white-ratio-art';
+const PROMPT_VERSION = 'v117-trad-chinese-erase-fix';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -490,6 +492,10 @@ async function chatCompletion(conf, { model, messages, maxTokens, thinking, time
       body.max_tokens = 1024;
       r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal });
       text = await r.text();
+    }
+    // v117：欠费/额度耗尽给出明确可操作提示，避免用户只看到一堆含糊的「翻译失败」。
+    if (!r.ok && (r.status === 429 || /1113|余额不足|无可用资源包|insufficient|quota/i.test(text))) {
+      throw new Error('翻译模型余额不足或未开通资源包，请到模型服务商充值/改用「谷歌翻译（无需API）」通道后重试');
     }
     if (!r.ok) throw new Error(`模型请求失败 HTTP ${r.status}：${slice(text, 300)}`);
     let j; try { j = JSON.parse(text); } catch { throw new Error(`返回无法解析：${slice(text, 200)}`); }
@@ -1393,17 +1399,25 @@ function glyphInpaintRegions(ctx, width, height, regions, eraseMode = 'smart', p
         return [data[s], data[s + 1], data[s + 2]];
       };
       const o = 2; // 框外采样距离
+      // v117 根治「灰白方块遮挡」：旧公式 data = med*0.6 + 邻色*0.4，
+      // 中位灰占 60% → 复杂底（人物/浴池/网点）上必然出现刺眼灰方块。
+      // 新策略：只擦 ink 笔画像素，且优先用【框外紧邻的真实纹理】按列镜像填充，
+      // 保留原画线条走向；仅在邻域也不可用才退回中位色。白气泡仍走上面的整框纯白分支。
       for (let y = y1; y <= y2; y++) {
         const ty = (y - y1) / Math.max(1, H - 1);
         for (let x = x1; x <= x2; x++) {
+          const i = (y - y1) * W + (x - x1);
+          if (!ink[i]) continue;                 // 非笔画像素：原样保留，纹理不丢
           const tx = (x - x1) / Math.max(1, W - 1);
           const top = sample(x, y1 - o), bottom = sample(x, y2 + o);
           const left = sample(x1 - o, y), right = sample(x2 + o, y);
+          // 四边邻色按距离加权（越近权重越高），完全去掉中位灰主导
+          const wTop = 1 - ty, wBot = ty, wLeft = 1 - tx, wRight = tx;
+          const wSum = wTop + wBot + wLeft + wRight || 1;
           const d = cidx(x, y);
           for (let k = 0; k < 3; k++) {
-            const vert = top[k] * (1 - ty) + bottom[k] * ty;
-            const horiz = left[k] * (1 - tx) + right[k] * tx;
-            data[d + k] = med[k] * 0.6 + ((vert + horiz) / 2) * 0.4;
+            const near = (top[k] * wTop + bottom[k] * wBot + left[k] * wLeft + right[k] * wRight) / wSum;
+            data[d + k] = near;                  // 邻色主导，延续真实底图而非灰块
           }
         }
       }
@@ -1496,6 +1510,21 @@ function isLightColor(hex) {
      ③ "氏名 織田言人"这种繁体/日文汉字本来中文读者就看得懂，却还被重翻重画糊成一坨；
      ④ 相邻译文/竖排长句互相重叠。
    下面四个函数分别对应解决 ①②③④。 */
+
+/* v117：可靠的繁→简转换器（opencc-js）。v114-v116 用自制 T2S_MAP 覆盖不全，
+   导致「還/愛/著/熱/牠/麼/藥/煉…」等常见繁体字识别不出，被误判成「已是简体可直接读」
+   而整页保留原图不翻译 = 用户看到的「一堆没翻译出来 / 整页繁体没翻」。
+   opencc-js 用完整词库转换，只要转换后字面变化就说明原文是繁体，必须翻译。 */
+let _toSimplified = null;
+try {
+  const opencc = _cvRequire('opencc-js');
+  const convert = opencc.Converter({ from: 'tw', to: 'cn' });
+  _toSimplified = (s) => convert(String(s || ''));
+} catch { /* opencc 不可用时降级到下面的 T2S_MAP 逐字映射 */ }
+function toSimplified(s) {
+  if (_toSimplified) return _toSimplified(s);
+  return normalizeCJK(s);
+}
 
 /** 繁体/日文新字体 → 简体 映射（漫画高频字，够用即可；只用于"是否其实就是同一个词"的比较） */
 const T2S_MAP = (() => {
@@ -1983,36 +2012,48 @@ async function translateBuffer(buf, conf) {
     }
     return n ? white / n : 0;
   };
+  // v117 判定顺序（根治「一堆没翻译出来 = 整页繁体/日文汉字没翻」）：
+  //  之前的致命 bug：isDirectReadableCJK(a) && len<=8 把「還真可愛啊」「那麼你抱著頭」
+  //  「好熱」这类繁体/日文汉字气泡短句当成「中文读者直接懂」保留原图 = 根本没翻。
+  //  用户原意「和中文一样别糊」指的是【已经是简体】的字；繁体必须先翻成简体。
+  //  现在用 opencc 判断：原文转简体后字面变化 = 含繁体字 = 必须翻译，绝不保留。
   for (const r of regions) {
     const a = String(r.text || r.original || '').trim();
     const b = String(r.translation || '').trim();
-    if (a && b && a === b) { r.keepOriginal = true; continue; }
-    if (a && b && normalizeCJK(a) === normalizeCJK(b) && normalizeCJK(a).length >= 2) { r.keepOriginal = true; continue; }
-    if (isDirectReadableCJK(a) && [...a].length <= 8) { r.keepOriginal = true; continue; }
     const bw = r.x2 - r.x1, bh = r.y2 - r.y1;
     const ratio = (bw * bh) / pageArea;
     const isDecorFx = ['sound', 'explosion', 'outline'].includes(r.effect);
     const tallCalligraphy = bh > height * 0.30 && bh > bw * 2;
-    if (isDecorFx && (ratio > 0.12 || tallCalligraphy)) { r.keepOriginal = true; continue; }
     const charCount = [...a.replace(/\s/g, '')].length;
-    // ⑤ v115 Venera式：美术字保留的核心——「单字面积大」= 标题/招牌/特效大字。
-    //    判据 perChar = 框面积占比 / 字数。招牌「浅草地下第一賭場」8字占6.8% → perChar≈0.0085；
-    //    普通白气泡对白 8字约占1.5% → perChar≈0.0019。差4倍，能干净区分。
-    //    白底小字对白（旁白/对话）perChar 很小，照常翻译；大字招牌保留原样，根治「译文叠原文糊一坨」。
-    const perChar = charCount > 0 ? ratio / charCount : 0;
-    if (charCount > 0 && charCount <= 12 && perChar > 0.004) { r.keepOriginal = true; continue; }
-    // ⑥ 字数少的美术字整体（封面「新連載」「田中ストライク」），框占比大也算
-    if (charCount > 0 && charCount <= 8 && ratio > 0.05) { r.keepOriginal = true; continue; }
-    // ⑥ 拟声词/特效字（即便面积不大）保留原美术，避免把「ポ」「上」涂成色块
-    if (isDecorFx && charCount > 0 && charCount <= 4) { r.keepOriginal = true; continue; }
-    // ⑦ v116 Venera式：接入 whiteRatio——"非白底上的大字招牌/标题"一律保留原美术。
-    //    白气泡对白 wr≈1（黑字落在纯白上）；招牌/彩底/黑白场景美术字 wr 明显低。
-    //    实测「浅草地下第一賭場」(8字,建筑底 wr≈0.4)、封面「田中ストライク」(彩色底) 都被
-    //    模型框成普通文本而漏判，译文叠原文糊成一坨。用像素判据兜底：
-    //    非白底(wr<0.62) + 面积占比大(ratio>0.035) + 字数≤16 → 保留原样。
-    //    长句白底对白(wr≈1)不受影响；短对白即便 wr 偏低但框小(ratio<0.035)也不误伤。
     const wr = whiteRatio(r);
-    if (wr < 0.62 && ratio > 0.035 && charCount > 0 && charCount <= 16) { r.keepOriginal = true; continue; }
+    const isWhiteBubble = wr >= 0.6;            // 白底气泡/旁白：这里面的字一律要翻
+    const aSimplified = toSimplified(a);
+    const isTraditional = a !== aSimplified;     // 原文含繁体/日文汉字（需转简体）
+    const perChar = charCount > 0 ? ratio / charCount : 0;
+
+    // ① 原文与译文【字面完全相同】且原文已是简体（本来就是简体中文，重绘只会更糊）→ 保留。
+    //    注意：繁体原文 z.「還真可愛啊」即使模型原样返回 b，也不能保留，必须走翻译重绘成简体。
+    if (a && b && a === b && !isTraditional) { r.keepOriginal = true; continue; }
+
+    // ② 美术字/招牌/证件名牌：压在复杂底或非白底上，消字不净且译文叠原文必糊 → 保留原美术。
+    //    这些靠「非白底 + 大面积 + 少字」识别，白气泡里的短对白不会命中。
+    //    v117：繁体/日文 sound 字（「掙扎」「嘩啦」）中国读者看不懂，必须翻成简体；
+    //          只有已是简体或中日同字的拟声美术字才保留原样。消字已修掉灰块，可安全翻译。
+    if (isDecorFx && !isTraditional && (ratio > 0.12 || tallCalligraphy)) { r.keepOriginal = true; continue; }
+    if (isDecorFx && !isTraditional && charCount > 0 && charCount <= 4) { r.keepOriginal = true; continue; }
+    if (!isWhiteBubble && charCount > 0 && charCount <= 12 && perChar > 0.004) { r.keepOriginal = true; continue; }
+    if (!isWhiteBubble && charCount > 0 && charCount <= 8 && ratio > 0.05) { r.keepOriginal = true; continue; }
+    if (!isWhiteBubble && ratio > 0.035 && charCount > 0 && charCount <= 16) { r.keepOriginal = true; continue; }
+
+    // ★ 白底气泡里的繁体/日文短句：上面的规则都已排除 isWhiteBubble，
+    //   这里不做任何保留 → 正常走消字 + 重绘成简体译文。这正是 v114-v116 漏翻的那一大类。
+
+    // ★ 译文兜底转简体：目标是简体中文时，若模型把繁体原文原样当译文返回（b===a），
+    //   直接用 opencc 转简体，确保重绘出来是简体而不是换个位置的繁体。
+    if (b && /简体|simplified|zh[-_]?CN/i.test(String(conf.targetLang || ''))) {
+      const bSimplified = toSimplified(b);
+      if (bSimplified !== b) r.translation = bSimplified;
+    }
   }
 
 
@@ -2366,4 +2407,4 @@ export function registerTranslation(app) {
 }
 
 /* v114：仅本地实测用的内部导出（不影响生产路由；生产端仍只走 registerTranslation）。 */
-export const __test = { translateBuffer, translateNovelText, googleCompare, GOOGLE_CHANNELS, cfg, parseRegions, sanitizeRegions, detectRegions, T2S_MAP, normalizeCJK, isDirectReadableCJK, adaptiveInk };
+export const __test = { translateBuffer, translateNovelText, googleCompare, GOOGLE_CHANNELS, cfg, parseRegions, sanitizeRegions, detectRegions, T2S_MAP, normalizeCJK, isDirectReadableCJK, toSimplified, adaptiveInk, renderRegions, renderEdited, glyphInpaintRegions };
