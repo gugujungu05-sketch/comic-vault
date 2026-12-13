@@ -743,9 +743,25 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public String openReader(String comic, String chapter) {
-            runOnUiThread(() -> web.loadUrl("file:///android_asset/app/reader.html?comic="
-                    + Uri.encode(comic) + "&chapter=" + Uri.encode(chapter)));
+            // 修复：旧实现跳到 file:///android_asset/app/reader.html，但/assets 里
+            // 根本没有 reader.html（只有 android-bridge.js），点阅读必定 404。
+            // 网站版阅读器路由是 /read/:id?chapter=xxx，直接复用它，功能与网站 100% 一致。
+            // 保留 sharecode 凭据，否则站点的带凭据入口会判定「链接不完整」。
+            final String target = readerUrl(comic, chapter);
+            runOnUiThread(() -> web.loadUrl(target));
             return "{}";
+        }
+
+        /** 构造网站阅读器 URL：当前站点 origin + /read/{comic}?chapter={chapter}&sharecode=... */
+        private String readerUrl(String comic, String chapter) {
+            Uri base = Uri.parse(currentUrl);
+            Uri.Builder b = base.buildUpon();
+            // path 用 appendEncodedPath，先清掉原站点可能带的 path（app.workbuddy.host 根路径）
+            b.path("").appendEncodedPath("read").appendEncodedPath(String.valueOf(comic));
+            String code = base.getQueryParameter("sharecode");
+            if (chapter != null && !chapter.trim().isEmpty()) b.appendQueryParameter("chapter", chapter);
+            if (code != null) b.appendQueryParameter("sharecode", code);
+            return b.build().toString();
         }
 
         @JavascriptInterface public String closeReader() {
