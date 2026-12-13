@@ -23,6 +23,8 @@ import { loadDb, saveDbSoon, newId, getComic, comicDir, DATA_DIR, TMP_DIR } from
 import { storePage } from './page-store.js';
 import { normalizeSourceImage } from './media.js';
 import { requireUser } from './social.js';
+import { registerRoutes as registerRemoteSourceRoutes } from './remote-sources.js';
+import { reloadJsSources } from './js-sources.js';
 import {
   loadJsSources, allJsSources, getJsSource,
   jsSearch, jsComicDetail, jsChapterImages, jsImageHeaders, jsImageDecode,
@@ -1360,5 +1362,7 @@ export function registerSources(app) {
     }
   });
 
+  // v115 远程来源库订阅/热更新（Venera 式）：/api/sources/remote/*
+  registerRemoteSourceRoutes(router, requireUser, reloadJsSources);
   app.use('/api/sources', router);
 }

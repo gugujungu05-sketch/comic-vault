@@ -22,6 +22,7 @@ import * as cheerio from 'cheerio';
 import crypto from 'node:crypto';
 import iconv from 'iconv-lite';
 import { DATA_DIR } from './store.js';
+import { remoteDir, installedMap, setCacheClearer } from './remote-sources.js';
 
 /* MangaFire 源需要动态 VRF token（站点 VM 混淆算法 + Cloudflare），
    由独立桥接模块按需启动无头浏览器生成并磁盘缓存。此处仅在沙箱里暴露一个
@@ -162,6 +163,11 @@ function cookiesFor(key, url) {
 
 /* ------------------------------ HtmlDocument：cheerio 适配 ------------------------------ */
 
+/* CSS id 选择器里的特殊字符转义（#id 中含 . : 等时避免报 invalid selector） */
+function cssId(id) {
+  return String(id).replace(/([^\w-])/g, '\\$1');
+}
+
 class HtmlElement {
   constructor($, el) {
     this.$ = $;
@@ -169,6 +175,21 @@ class HtmlElement {
     const node = el ? (el.type === 'root' ? null : el) : null;
     this.attributes = node && node.attribs ? { ...node.attribs } : {};
     this.text = el ? $(el).text() : '';
+    this.innerHTML = el ? $(el).html() : '';
+    this.id = node && node.attribs ? (node.attribs.id || '') : '';
+    this.className = node && node.attribs ? (node.attribs.class || '') : '';
+  }
+  // Venera 源常用 element.children[0] / firstChild / parentElement
+  get children() {
+    if (!this.raw) return [];
+    return this.$(this.raw).children().toArray().map((e) => new HtmlElement(this.$, e));
+  }
+  get firstChild() { return this.children[0] || null; }
+  get lastChild() { const c = this.children; return c[c.length - 1] || null; }
+  get parentElement() {
+    if (!this.raw) return null;
+    const p = this.$(this.raw).parent().get(0);
+    return p && p.type !== 'root' ? new HtmlElement(this.$, p) : null;
   }
   querySelector(sel) {
     const found = this.$(this.raw || ':root').find(sel).first();
@@ -179,6 +200,17 @@ class HtmlElement {
       .find(sel)
       .toArray()
       .map((e) => new HtmlElement(this.$, e));
+  }
+  getElementById(id) {
+    const found = this.$(this.raw || ':root').find(`#${cssId(id)}`).first();
+    return found.length ? new HtmlElement(this.$, found.get(0)) : null;
+  }
+  getElementsByClassName(cn) {
+    return this.$(this.raw || ':root').find(`.${cssId(cn)}`).toArray().map((e) => new HtmlElement(this.$, e));
+  }
+  getAttribute(name) {
+    const n = this.raw && this.raw.attribs ? this.raw.attribs[String(name)] : undefined;
+    return n === undefined ? null : n;
   }
   dispose() { /* cheerio 无需释放 */ }
 }
@@ -196,6 +228,13 @@ class HtmlDocument {
     return this.$(sel)
       .toArray()
       .map((e) => new HtmlElement(this.$, e));
+  }
+  getElementById(id) {
+    const found = this.$(`#${cssId(id)}`).first();
+    return found.length ? new HtmlElement(this.$, found.get(0)) : null;
+  }
+  getElementsByClassName(cn) {
+    return this.$(`.${cssId(cn)}`).toArray().map((e) => new HtmlElement(this.$, e));
   }
   dispose() { /* noop */ }
 }
@@ -405,6 +444,9 @@ function cvBytes(v) {
 const Convert = {
   encodeUtf8: (s) => new Uint8Array(Buffer.from(String(s ?? ''), 'utf8')),
   decodeUtf8: (v) => cvBytes(v).toString('utf8'),
+  /* Venera 源用的 hexEncode：把字节/字符串编码为小写十六进制字符串。 */
+  hexEncode: (v) => cvBytes(v).toString('hex'),
+  hexDecode: (s) => new Uint8Array(Buffer.from(String(s ?? ''), 'hex')),
   encodeGbk: (s) => new Uint8Array(iconv.encode(String(s ?? ''), 'gbk')),
   decodeGbk: (v) => iconv.decode(cvBytes(v), 'gbk'),
   encodeBase64: (v) => cvBytes(v).toString('base64'),
@@ -452,10 +494,47 @@ function buildSandbox(sourceKey) {
       saveSoon(COOKIE_FILE, cookieMap);
     },
   };
+  /* Venera 源用 fetchBytes(method,url,headers) 拿二进制（hitomi 等），返回 {status, body:Uint8Array}。
+     与 Ciallo 源用的 Network.get 分开，避免 body 解码方式冲突。 */
+  const fetchBytes = async (method, url, headers) => {
+    const r = await httpRequest(String(method || 'GET').toUpperCase(), String(url || ''), headers || {}, undefined, sourceKey);
+    return { status: r.status, url: r.url, body: r.bytes, bytes: r.bytes };
+  };
+  /* Web Fetch 兼容层：部分 Venera 源（manga_dex/jm 等）直接调用全局 fetch 并 .json()/.text()。
+     基于 httpRequest，保证与源站 cookie 罐 / 缓存 / 自愈重试一致。 */
+  const webFetch = async (url, opts = {}) => {
+    const o = opts || {};
+    const method = String(o.method || 'GET').toUpperCase();
+    const r = await httpRequest(method, String(url || ''), o.headers || {}, o.body, sourceKey);
+    const mk = () => ({
+      ok: r.status >= 200 && r.status < 300,
+      status: r.status,
+      url: r.url,
+      headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? (r.contentType || '') : null) },
+      text: async () => r.body,
+      json: async () => JSON.parse(r.body),
+      arrayBuffer: async () => r.bytes ? r.bytes.buffer.slice(r.bytes.byteOffset, r.bytes.byteOffset + r.bytes.byteLength) : new ArrayBuffer(0),
+    });
+    return mk();
+  };
+  /* Venera 源的简易 KV：loadData/saveData 由 ComicSource 提供，但部分源独立用 localStorage。 */
+  const storage = {
+    getItem: (k) => { const m = dataMap['__localStorage__'] || (dataMap['__localStorage__'] = {}); return Object.prototype.hasOwnProperty.call(m, k) ? String(m[k]) : null; },
+    setItem: (k, v) => { const m = dataMap['__localStorage__'] || (dataMap['__localStorage__'] = {}); m[k] = String(v); saveSoon(DATA_FILE, dataMap); },
+    removeItem: (k) => { const m = dataMap['__localStorage__'] || (dataMap['__localStorage__'] = {}); delete m[k]; saveSoon(DATA_FILE, dataMap); },
+    clear: () => { dataMap['__localStorage__'] = {}; saveSoon(DATA_FILE, dataMap); },
+  };
+
   const sandbox = {
+    fetch: webFetch,
+    localStorage: storage,
+    atob: (s) => Buffer.from(String(s || ''), 'base64').toString('binary'),
+    btoa: (s) => Buffer.from(String(s || ''), 'binary').toString('base64'),
+    XMLHttpRequest: undefined,
     Network: {
       get: (url, headers) => httpRequest('GET', url, headers, undefined, sourceKey),
       post: (url, headers, body) => httpRequest('POST', url, headers, body, sourceKey),
+      fetchBytes,
       /* Venera 系源（漫蛙等）用的通用请求：method/url/headers/payload。 */
       sendRequest: (method, url, headers, payload) => {
         const m = String(method || 'GET').toUpperCase();
@@ -493,6 +572,15 @@ function buildSandbox(sourceKey) {
       return lo + Math.floor(Math.random() * (hi - lo + 1));
     },
     console: { log: () => {}, warn: () => {}, error: () => {} },
+    /* Venera 源兼容层：UI 提示 / 日志 / 全局 log()。服务端无界面，showMessage 只记日志；
+       showInputDialog 返回 null（需要交互登录的源在服务端会走现有 cookies 注入路径）。 */
+    UI: {
+      showMessage: (msg) => { console.log('[源提示]', sourceKey, String(msg)); },
+      showInputDialog: async () => null,
+      showConfirmDialog: async () => false,
+      toast: (msg) => { console.log('[源提示]', sourceKey, String(msg)); },
+    },
+    log: (level, ...args) => { console.log(`[源:${sourceKey}:${level}]`, ...args); },
     JSON, Math, Date, URL, URLSearchParams, Number, String, Array, Object, Map, Set, RegExp,
     Error, TypeError, parseInt, parseFloat, isNaN, encodeURIComponent, decodeURIComponent,
     Uint8Array, Promise, Symbol, Boolean,
@@ -504,9 +592,23 @@ function buildSandbox(sourceKey) {
 const loaded = new Map(); // key -> { source, script, version }
 
 export function loadJsSources() {
-  if (!fs.existsSync(SRC_DIR)) return [];
-  for (const name of fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.js'))) {
-    const file = path.join(SRC_DIR, name);
+  loaded.clear();
+  // v115：先加载本地内置源，再加载远程来源库订阅的源（同 key 时远程覆盖——用户装新版就是为替换旧源）
+  const files = [];
+  if (fs.existsSync(SRC_DIR)) {
+    for (const name of fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.js'))) {
+      files.push({ file: path.join(SRC_DIR, name), name, remote: false });
+    }
+  }
+  try {
+    const rdir = remoteDir();
+    if (fs.existsSync(rdir)) {
+      for (const name of fs.readdirSync(rdir).filter((f) => f.endsWith('.js'))) {
+        files.push({ file: path.join(rdir, name), name, remote: true });
+      }
+    }
+  } catch { /* 远程目录不可用忽略 */ }
+  for (const { file, name, remote } of files) {
     const code = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     const classNameMatch = code.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/);
     if (!classNameMatch) continue;
@@ -554,7 +656,23 @@ export function loadJsSources() {
       vm.createContext(sandbox);
       const script = new vm.Script(code + `\n;new ${className}();`);
       const source = script.runInContext(sandbox);
-      loaded.set(source.key, { source, sandbox, name });
+      // v118：Venera 系源在 init() 里初始化 headers / fetchJson / 登录态等。
+      // Ciallo 宿主原本不调用 init，导致 manwaba/zaimanhua/copy_manga 等一半远程源直接报错。
+      // 采用「懒初始化」：不在加载时执行（部分源 init 内部有 fire-and-forget 的异步抛错，
+      // 会崩掉整个服务），而在首次操作时经 Promise.resolve().then 调用，任何同步/异步异常
+      // 都转成 rejected 并被 catch，绝不外泄。用 __inited 保证只执行一次。
+      try {
+        source.__inited = false;
+        source.__initPromise = Promise.resolve().then(async () => {
+          if (source.__inited || typeof source.init !== 'function') return;
+          source.__inited = true;
+          try { await source.init(); }
+          catch (e) { console.error('[js-sources] init 失败:', source.key, e?.message || e); }
+        }).catch((e) => { console.error('[js-sources] init 外层失败:', source.key, e?.message || e); });
+      } catch { /* 忽略 */ }
+      // v115：标记远程来源库来源，便于前端显示"来自哪个库"及一键更新
+      try { source.__remote = remote ? (installedMap()[name.replace(/\.js$/, '')]?.repoId || 'remote') : null; } catch { /* 忽略 */ }
+      loaded.set(source.key, { source, sandbox, name, remote });
     } catch (err) {
       console.error('[js-sources] 实例化失败:', name, err.message);
     }
@@ -563,20 +681,43 @@ export function loadJsSources() {
 }
 
 export function allJsSources() {
-  return [...loaded.values()].map(({ source }) => ({
-    id: `js:${source.key}`,
-    name: source.name,
-    baseUrl: source.baseUrl,
-    version: source.version || '',
-    mediaType: source.mediaType === 'novel' ? 'novel' : 'comic',
-    kind: 'js',
-    builtin: true,
-  }));
+  const out = [];
+  for (const { source, remote } of loaded.values()) {
+    // Venera 源的某些字段是 getter，可能依赖沙箱缺失的对象（如 baseUrl→undefined.NaN）。
+    // 逐个安全读取，避免单个源拖垮整个列表。
+    const safe = (fn, fallback = '') => { try { return fn(); } catch { return fallback; } };
+    out.push({
+      id: `js:${safe(() => source.key)}`,
+      name: safe(() => source.name) || '未命名源',
+      baseUrl: safe(() => source.baseUrl),
+      version: safe(() => source.version),
+      mediaType: safe(() => source.mediaType) === 'novel' ? 'novel' : 'comic',
+      kind: 'js',
+      builtin: !remote,
+      remote: !!remote,
+    });
+  }
+  return out;
 }
+
+/** v115：更新远程源后重新加载（清 loaded，重建）。返回最新源数量。 */
+export function reloadJsSources() {
+  clearHttpCacheAll();
+  loadJsSources();
+  return allJsSources().length;
+}
+function clearHttpCacheAll() { try { HTTP_CACHE.clear(); } catch { /* 忽略 */ } }
 
 export function getJsSource(idOrKey) {
   const key = String(idOrKey || '').replace(/^js:/, '');
   return loaded.get(key)?.source || null;
+}
+
+/** v118：等待源的 init() 完成（Venera 系源在 init 里初始化 headers/fetchJson/登录态）。
+ *  加载时已启动 init，这里只 await 缓存的 Promise，重复调用无副作用。 */
+async function ensureInit(source) {
+  if (!source) return;
+  try { if (source.__initPromise && typeof source.__initPromise.then === 'function') await source.__initPromise; } catch { /* init 失败不阻断，让操作自行报错 */ }
 }
 
 /* ------------------------------ 面向路由的高层操作 ------------------------------ */
@@ -588,6 +729,7 @@ function headersOf(config) {
 
 /** 搜索：返回统一结构 { title, link, cover, author?, latestChapter? } */
 export async function jsSearch(source, keyword, page = 1) {
+  await ensureInit(source);
   const out = await source.search.load(keyword, [], page);
   const comics = Array.isArray(out) ? out : out?.comics || [];
   return comics.map((c) => ({
@@ -627,6 +769,7 @@ function sortChaptersByNumber(chapters) {
 
 /** 详情：ComicDetails → {title, cover, url, chapters:[{title,url}], author, description, tags} */
 export async function jsComicDetail(source, bookId) {
+  await ensureInit(source);
   const info = await source.comic.loadInfo(bookId);
   const chaptersMap = info.chapters && typeof info.chapters === 'object' ? info.chapters : null;
   const tagsObj = info.tags && !Array.isArray(info.tags) ? info.tags : null;
@@ -669,6 +812,7 @@ export async function jsComicDetail(source, bookId) {
 
 /** 某一话的图片地址列表（在线阅读 / 导入共用） */
 export async function jsChapterImages(source, bookId, chapterPath) {
+  await ensureInit(source);
   const r = await source.comic.loadEp(bookId, chapterPath);
   const images = Array.isArray(r) ? r : r?.images || [];
   if (!images.length) throw new Error('这一话没有解析到图片');
@@ -728,6 +872,7 @@ export function jsDiscoverTabs(source) {
   return tabs;
 }
 export async function jsDiscoverLoad(source, tabIndex, page = 1) {
+  await ensureInit(source);
   const ex = source.explore || source.discover || [];
   // category tab（index >= explore 长度）：走原站题材分类加载
   if (tabIndex >= ex.length && source.categoryComics && typeof source.categoryComics.load === 'function') {

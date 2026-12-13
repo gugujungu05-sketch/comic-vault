@@ -1,10 +1,8 @@
 {
   "comment": "当前可用的漫画库服务器地址（本机服务探测失败时使用）。由发版流程自动更新。",
   "candidates": [
-    "https://innocent-coleman-null-extreme.trycloudflare.com"
-    , "https://florists-msgstr-exhibits-stranger.trycloudflare.com"
-    , "https://combines-pct-third-mainland.trycloudflare.com"
+    "https://discovery-cumulative-lease-cardiovascular.trycloudflare.com"
   ],
   "local": "http://127.0.0.1:8787",
-  "updatedAt": 1797120356000
+  "updatedAt": 1797124385513
 }

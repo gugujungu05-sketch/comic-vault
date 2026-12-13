@@ -1,4 +1,13 @@
 import './env.js';
+/* v118：在线书源在 VM 里运行，部分源（jm/manga_dex 等）内部有 fire-and-forget 的异步
+   请求，偶发抛错会触发 unhandledRejection 直接杀死整个 Node 进程（表现为"服务突然挂了、
+   在线来源全不能用"）。这里全局兜底：只记录日志，绝不因单个源的异常中断服务。 */
+process.on('unhandledRejection', (reason) => {
+  console.error('[兜底] unhandledRejection:', String(reason?.message || reason).slice(0, 200));
+});
+process.on('uncaughtException', (err) => {
+  console.error('[兜底] uncaughtException:', String(err?.stack || err).slice(0, 400));
+});
 import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
