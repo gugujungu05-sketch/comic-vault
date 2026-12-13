@@ -691,29 +691,7 @@ public class MainActivity extends Activity {
             if (!u.startsWith("http://") && !u.startsWith("https://")) {
                 return "{\"ok\":false,\"error\":\"下载地址不合法\"}";
             }
-            runOnUiThread(() -> {
-                try {
-                    DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-                    if (dm == null) throw new IllegalStateException("no download service");
-                    String name = u.substring(u.lastIndexOf('/') + 1);
-                    int q = name.indexOf('?');
-                    if (q > 0) name = name.substring(0, q);
-                    if (!name.endsWith(".apk")) name = "ComicVault-update.apk";
-                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(u));
-                    req.setTitle("漫画库 新版本安装包");
-                    req.setDescription("下载完成后点击通知，按提示完成安装");
-                    req.setNotificationVisibility(
-                            DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setMimeType("application/vnd.android.package-archive");
-                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-                    dm.enqueue(req);
-                    android.widget.Toast.makeText(MainActivity.this,
-                            "开始下载新版本，完成后请点通知栏安装",
-                            android.widget.Toast.LENGTH_LONG).show();
-                } catch (Exception e) {
-                    openExternally(Uri.parse(u));
-                }
-            });
+            doInstallUpdate(u);
             return "{\"ok\":true,\"installed\":false}";
         }
 
@@ -738,7 +716,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public String openDownload() {
-            runOnUiThread(() -> openExternally(Uri.parse(DRIVE_ZIP_URL)));
+            doOpenDownload();
             return "{}";
         }
 
@@ -1097,6 +1075,38 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 下载新版 APK（MainActivity 级别，供 JsBridge 和「检查更新」弹窗共用）。
+     *  交给系统 DownloadManager，完成后点通知安装。 */
+    private void doInstallUpdate(String u) {
+        if (u == null || (!u.startsWith("http://") && !u.startsWith("https://"))) return;
+        runOnUiThread(() -> {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm == null) throw new IllegalStateException("no download service");
+                String name = u.substring(u.lastIndexOf('/') + 1);
+                int q = name.indexOf('?');
+                if (q > 0) name = name.substring(0, q);
+                if (!name.endsWith(".apk")) name = "ComicVault-update.apk";
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(u));
+                req.setTitle("漫画库 新版本安装包");
+                req.setDescription("下载完成后点击通知，按提示完成安装");
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setMimeType("application/vnd.android.package-archive");
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                dm.enqueue(req);
+                android.widget.Toast.makeText(this, "开始下载新版本，完成后请点通知栏安装",
+                        android.widget.Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                openExternally(Uri.parse(u));
+            }
+        });
+    }
+
+    /** 打开软件下载页（供 JsBridge 和「检查更新」弹窗共用） */
+    private void doOpenDownload() {
+        runOnUiThread(() -> openExternally(Uri.parse(DRIVE_ZIP_URL)));
+    }
+
     private void handleUpdateResult(JSONObject info, boolean silent) {
         String latest = info.optString("latest", APP_VERSION);
         boolean has = info.optBoolean("hasUpdate", false);
@@ -1121,13 +1131,24 @@ public class MainActivity extends Activity {
         String shown = prefs().getString(KEY_UPDATE_HINT, "");
         if (silent && latest.equals(shown)) return;
         prefs().edit().putString(KEY_UPDATE_HINT, latest).apply();
-        new AlertDialog.Builder(this)
+        // 修复：旧代码只有「知道了/稍后」两个取消按钮，检测到新版本也根本无法下载安装。
+        // 加「下载安装」按钮，直接调系统 DownloadManager 拉取后端返回的 APK 直链。
+        final String downloadUrl = info.optString("downloadUrl", "");
+        final String apkUrl = info.optString("apkUrl", "");
+        final String url = !downloadUrl.isEmpty() ? downloadUrl : apkUrl;
+        AlertDialog.Builder dlg = new AlertDialog.Builder(this)
                 .setTitle("发现新版本 v" + latest)
                 .setMessage("当前客户端 v" + APP_VERSION + "\n\n" + sb.toString().trim()
-                        + "\n\n" + hint)
-                .setPositiveButton("知道了", null)
-                .setNegativeButton("稍后", null)
-                .show();
+                        + "\n\n" + hint);
+        if (!url.isEmpty()) {
+            dlg.setPositiveButton("立即下载安装", (d, w) -> doInstallUpdate(url));
+            dlg.setNegativeButton("稍后", null);
+        } else {
+            // 没有可用 APK 直链时，退回打开软件下载页（至少能手动拿到安装包）
+            dlg.setPositiveButton("打开下载页", (d, w) -> doOpenDownload());
+            dlg.setNegativeButton("稍后", null);
+        }
+        dlg.show();
     }
 
     @Override
