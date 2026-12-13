@@ -702,7 +702,13 @@ export function warmupDiscover() {
         .catch(async (err) => {
           // 探测失败不立刻判死：若此前成功过且有缓存，标记为 stale（仍可用旧缓存）
           const wasOk = !!sourceHealth[js.key]?.ok;
-          sourceHealth[js.key] = { ok: false, stale: wasOk, ms: Date.now() - t0, err: String(err?.message || err).slice(0, 80), at: Date.now() };
+          const errMsg = String(err?.message || err);
+          // 区分「网络不可达」与「源脚本坏了」：托管/在线后端访问不到站点时，
+          // 源本身可能是好的（用户在本机/VeneraX 里能正常用）。这类错误不当成红叉故障，
+          // 标记为 netFail，前端显示「当前网络不可达」而非「源异常」，避免误导用户以为源坏了。
+          const netFail = /fetch failed|探测超时|重试超时|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|socket hang up|network|线路已迁移|探测失败/i.test(errMsg)
+            || /^https?:\/\//i.test(errMsg);
+          sourceHealth[js.key] = { ok: false, stale: wasOk, netFail, ms: Date.now() - t0, err: errMsg.slice(0, 80), at: Date.now() };
           // 热修复：原本正常的源偶发抖动时，延迟重试一次，尽量当场回血（像 VeneraX 那样自动换可用状态）
           if (wasOk) {
             try {

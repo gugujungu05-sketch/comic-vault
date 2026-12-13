@@ -271,15 +271,17 @@ function cfg() {
   let model = String(t.model || def.model || '');
   const userModelRaw = model; // 保留用户原始配置：降级视觉模型后仍要用它判断能否当文本翻译模型
   const isBigmodel = /bigmodel\.cn/i.test(String(t.baseUrl || ''));
-  // 视觉识别模型选择（实测 2026-12-05 真实漫画页）：
-  //  - glm-4.6v：真实页 120s 超时无响应（"翻译本章只翻一两页"的真凶）——不再作为默认。
-  //  - glm-5.3-flash / glm-5.4 / glm-5：是纯文本模型，看图直接 400 Bad Request——不可用。
-  //  - glm-4v-flash/plus：坐标编造（挤角落/均匀网格）——不可用。
-  //  - glm-4.1v-thinking-flash：thinking 吃掉 token 且慢——不可用。
-  //  - glm-4.5v：真实页 9s 返回、坐标准、能框住整段正文——当前 BigModel 最佳视觉模型。
-  // 解耦模式下 model 用于视觉识别；只把「已知不可用」的模型修到 glm-4.5v，保留用户自定义的有效模型。
-  const BAD_VISION = /^(glm-4v-flash|glm-4\.1v-thinking-flash|glm-4\.6v|glm-4v-plus|glm-5\.3-flash|glm-5\.4|glm-5)$/i;
-  if (isBigmodel && BAD_VISION.test(model)) model = 'glm-4.5v';
+  // 视觉识别模型选择（v119 免费优先改造）：
+  //  - glm-4.5v / glm-4v-plus / glm-4.6v：付费，余额不足时直接 1113/429 不可用。
+  //  - glm-4.1v-thinking-flash：官方免费，真实 One Piece 页实测 20 框坐标准、台词识别准，
+  //    输出带裸思考链但 extractJson 已专门兼容（从后往前挑含 regions 的 JSON 块）——当前免费首选。
+  //  - glm-4.6v-flash：官方免费视觉，但共享池常 1305 限流，作降级候选。
+  //  - glm-5.3-flash / glm-5.4 / glm-5：纯文本模型，看图 400——不可用。
+  //  - glm-4v-flash：坐标编造——不可用。
+  // 免费常量：BigModel 无余额时也能翻译，避免「欠费=整页不翻」。
+  const FREE_VISION = 'glm-4.1v-thinking-flash';
+  const BAD_VISION = /^(glm-4v-flash|glm-4\.6v|glm-4\.5v|glm-4v-plus|glm-5\.3-flash|glm-5\.4|glm-5)$/i;
+  if (isBigmodel && BAD_VISION.test(model)) model = FREE_VISION;
   // 文本翻译模型（解耦模式专用）——修复「用户配了强模型却没用在翻译上」：
   //  实测用户配置 model=glm-5.3-flash（纯文本强模型）被当成视觉模型→降级 glm-4.5v，
   //  而真正做翻译的 textModel 仍是默认弱模型 glm-4-flash → 机翻腔「监视和追踪自律式发射机」。
@@ -287,20 +289,17 @@ function cfg() {
   //        视觉永远交给稳定的 glm-4.5v。textModel 显式配置优先。
   let textModel = String(t.textModel || '');
   if (!textModel) {
-    // 文本翻译模型实测（2026-12-11 真实台词批量对照 VeneraX）：
-    //  - glm-4-plus  ：「如果我赢了，你就必须放了西莉亚 / 莱昂哈特大人…… / 想再和你谈一次」——口语、自然，最佳。
-    //  - glm-5.3-flash：无 prompt 时「还西莉亚自由」机翻腔；有完整 prompt 时反而不错，但不稳定。
-    //  - glm-4-flash ：「释放西莉亚」书面腔；glm-4.6/4.5-air 输出空/截断——均不可用。
-    // 关键：即使 model 配成 glm-5.3-flash（纯文本），textModel 也必须独立选实测最佳的 glm-4-plus，
-    //       不能 fallback 到 userModelRaw=glm-5.3-flash（那是检测模型的坏配置，不是翻译模型）。
-    textModel = isBigmodel ? 'glm-4-plus' : (userModelRaw || 'glm-4-plus');
+    // v119 免费优先：glm-4.7-flash 官方免费、200K 上下文、官方定位「复杂文本翻译」场景，
+    // 实测可正常返回译文；glm-4-plus/glm-4.5v 等付费模型余额不足会 1113 直接失败。
+    // 保留用户显式配置的 textModel；未配置时 BigModel 走免费 glm-4.7-flash。
+    textModel = isBigmodel ? 'glm-4.7-flash' : (userModelRaw || 'gemini-2.5-flash');
   }
-  // 文本模型若被误配成视觉/思考模型（会输出空或截断），统一修到 glm-4-plus。
-  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-4\.6v|glm-5\.3-flash|glm-4\.1v-thinking-flash)$/i.test(textModel)) textModel = 'glm-4-plus';
-  // 视觉检测模型：必须用 glm-4.5v（实测坐标准、不输出思考链污染 JSON）。
-  // glm-4.1v-thinking-flash 会在 JSON 前输出一大段「不对，应该…逐个列出」思考文本 → extractJson 提取失败 = 漏框/不翻。
-  let detectorModel = String(t.detectorModel || 'glm-4.5v');
-  if (isBigmodel && BAD_VISION.test(detectorModel)) detectorModel = 'glm-4.5v';
+  // 文本模型若被误配成视觉/思考模型（会输出空或截断），统一修到免费默认值。
+  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-4\.6v|glm-4\.6v-flash|glm-5\.3-flash|glm-4\.1v-thinking-flash)$/i.test(textModel)) textModel = 'glm-4.7-flash';
+  // 视觉检测模型：v119 默认免费 glm-4.1v-thinking-flash（实测坐标准 + extractJson 已兼容思考链）。
+  // 用户显式配置的有效视觉模型保留；纯文本/付费欠费模型修到免费默认。
+  let detectorModel = String(t.detectorModel || FREE_VISION);
+  if (isBigmodel && BAD_VISION.test(detectorModel)) detectorModel = FREE_VISION;
   const sourceLang = String(t.sourceLang || 'auto');
   return {
     provider,
@@ -603,8 +602,10 @@ async function detectRegions(conf, buf, overridePrompt = null) {
   }
   if (!segments.length) segments.push({ buf, yOffset: 0, ySpan: 1 });
 
-  // 视觉模型候选：首选用户配置（cfg 已把坏模型修成 glm-4.5v），再依次降级
-  const candidates = [primary, 'glm-4.5v', 'glm-4.1v-thinking-flash', 'glm-4v-plus'].filter(Boolean);
+  // 视觉模型候选（v119 免费优先）：首选用户配置（cfg 已把坏模型修成免费默认），
+  // 再降级到免费 glm-4.6v-flash，最后才是付费模型（用户充值后可用）。
+  // 免费模型排付费前，避免余额不足时 primary 失败后降级到付费仍 1113 失败=整页不翻。
+  const candidates = [primary, 'glm-4.6v-flash', 'glm-4.1v-thinking-flash', 'glm-4.5v', 'glm-4v-plus'].filter(Boolean);
   let lastErr;
   for (const model of [...new Set(candidates)]) {
     try {
@@ -675,7 +676,7 @@ async function translateTexts(conf, texts, sourceName) {
     + (force ? '\n\n【强制】上面的每一条都必须翻译成' + conf.targetLang + '；英文、日文假名、韩文台词一个字都不能原样保留！只输出 JSON 数组。' : '');
   // 文本模型候选：用户配置优先（可能是他特意选的强模型），失败时依次降级。
   // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
-  const candidates = [...new Set([conf.textModel, 'glm-4-plus', 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  const candidates = [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-plus', 'glm-4-flash', 'glm-4'].filter(Boolean))];
   const callBatch = async (list, force) => {
     let lastErr;
     for (const m of candidates) {
@@ -797,7 +798,7 @@ async function translateNovelBatch(conf, texts, prevTail) {
     if (force) p += `\n【强制重译】上面每一段都必须完整翻译成${conf.targetLang}，逐字翻译、不许原样照抄、不许只翻一半！每段输出都必须是汉字。只输出 JSON 数组。`;
     return p;
   };
-  const candidates = [...new Set([conf.textModel, 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  const candidates = [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-flash', 'glm-4'].filter(Boolean))];
   const callBatch = async (list, force) => {
     let lastErr;
     for (const model of candidates) {

@@ -864,6 +864,8 @@ export interface SourceHealth {
   ms?: number;
   items?: number;
   stale?: boolean;
+  /** 网络不可达（托管后端访问不到站点），源本身可能是好的，不当成红叉故障 */
+  netFail?: boolean;
   err?: string;
   at?: number;
 }

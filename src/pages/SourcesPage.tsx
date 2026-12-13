@@ -979,9 +979,13 @@ export default function SourcesPage() {
             </button>
             {tabSources.map((s) => {
               const h = s.health;
-              const bad = h && !h.ok && !h.stale;
+              // 网络不可达（托管后端访问不到站点）不标红叉：源本身可能是好的，
+              // 用户在本机 / VeneraX 里能正常用。只在 tooltip 里说明是当前网络问题。
+              const bad = h && !h.ok && !h.stale && !h.netFail;
               const healthTitle = h
-                ? `${h.ok ? '正常' : (h.stale ? '曾异常（有缓存可降级）' : '异常')}${h.ms ? ` · ${(h.ms / 1000).toFixed(1)}s` : ''}${h.items ? ` · ${h.items} 本` : ''}${h.err ? ` · ${h.err}` : ''}`
+                ? (h.netFail
+                    ? `当前网络不可达（源本身可能正常，可在本机客户端使用）${h.err ? ` · ${h.err}` : ''}`
+                    : `${h.ok ? '正常' : (h.stale ? '曾异常（有缓存可降级）' : '异常')}${h.ms ? ` · ${(h.ms / 1000).toFixed(1)}s` : ''}${h.items ? ` · ${h.items} 本` : ''}${h.err ? ` · ${h.err}` : ''}`)
                 : '尚未探测';
               return (
                 <button
