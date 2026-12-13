@@ -99,6 +99,11 @@ export default function SourcesPage() {
   const [loginStatus, setLoginStatus] = useState<Record<string, { loggedIn: boolean; cookieCount: number; credentialCount: number }>>({});
   const activeLogin = activeId ? loginStatus[activeId] : undefined;
   const [onlineReader, setOnlineReader] = useState<OnlineReaderState | null>(null);
+  /** 书源选择器是否展开：手机上 65 个源按钮平铺会占满首屏、把漫画列表挤到几屏之外，
+   *  默认收起只显示当前源，点「切换来源」才展开。 */
+  const [showSourcePicker, setShowSourcePicker] = useState(false);
+  /** 官网筛选区是否展开：维度多选时默认收起，避免挤压漫画列表首屏 */
+  const [showFilters, setShowFilters] = useState(false);
   /* 抽奖机：按类型/题材从所有源抽取书籍，跨源去重 */
   const [showLottery, setShowLottery] = useState(false);
   const [lotteryGenres, setLotteryGenres] = useState<LotteryGenre[]>([]);
@@ -968,59 +973,70 @@ export default function SourcesPage() {
 
       {!onlineReader && (
         <>
-          {/* 书源选择 */}
-          <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-            <button
-              className={`btn sm ${isAll ? 'primary' : ''}`}
-              onClick={() => { setActiveId(ALL_SOURCES); resetToList(); setKw(''); setSearched(false); loadDiscover(ALL_SOURCES, 0, 1); }}
-              title="跨所有来源聚合搜索与发现，按标题去重"
-            >
-              <Icon name="grid" size={14} /> 全部{tab === 'comic' ? '漫画' : '小说'}（{tabSources.length} 源）
-            </button>
-            {tabSources.map((s) => {
-              const h = s.health;
-              // 网络不可达（托管后端访问不到站点）不标红叉：源本身可能是好的，
-              // 用户在本机 / VeneraX 里能正常用。只在 tooltip 里说明是当前网络问题。
-              const bad = h && !h.ok && !h.stale && !h.netFail;
-              const healthTitle = h
-                ? (h.netFail
-                    ? `当前网络不可达（源本身可能正常，可在本机客户端使用）${h.err ? ` · ${h.err}` : ''}`
-                    : `${h.ok ? '正常' : (h.stale ? '曾异常（有缓存可降级）' : '异常')}${h.ms ? ` · ${(h.ms / 1000).toFixed(1)}s` : ''}${h.items ? ` · ${h.items} 本` : ''}${h.err ? ` · ${h.err}` : ''}`)
-                : '尚未探测';
-              return (
-                <button
-                  key={s.id}
-                  className={`btn sm ${s.id === activeId ? 'primary' : ''}`}
-                  onClick={() => { setActiveId(s.id); resetToList(); setKw(''); loadDiscover(s.id, 0, 1); }}
-                  title={`${s.name} · ${healthTitle}`}
-                  style={bad ? { borderColor: 'var(--danger, #e5484d)' } : undefined}
-                >
-                  <Icon name="globe" size={14} /> {s.name}
-                  {bad && <span title="源异常，点此可尝试重新检测" style={{ color: 'var(--danger, #e5484d)', marginLeft: 4 }}>●</span>}
-                </button>
-              );
-            })}
-            <button
-              className="btn sm ghost"
-              title="重新探测所有源的健康状态（失效源恢复后即时回血）"
-              onClick={async () => {
-                try {
-                  await sourcesApi.recheckHealth();
-                  toast('正在重新检测所有源…');
-                  // 稍后刷新列表以拿到最新健康状态
-                  setTimeout(() => load(), 4000);
-                } catch { toast('重新检测失败', 'err'); }
-              }}
-            >
-              <Icon name="refresh" size={14} /> 重新检测
-            </button>
-            {!tabSources.length && (
-              loadError ? (
-                <span className="muted" style={{ color: 'var(--danger, #e5484d)' }}>
-                  书源加载失败：{loadError}
-                  <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => { setLoadError(''); load(); }}>重试</button>
-                </span>
-              ) : <span className="muted">这个分类还没有来源</span>
+          {/* 书源选择：默认只显示当前源 + 「切换来源」，点开才展开全部，避免手机上 65 个按钮淹没首屏 */}
+          <div style={{ marginBottom: 16 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                className={`btn sm ${isAll ? 'primary' : ''}`}
+                onClick={() => { setActiveId(ALL_SOURCES); resetToList(); setKw(''); setSearched(false); setShowSourcePicker(false); loadDiscover(ALL_SOURCES, 0, 1); }}
+                title="跨所有来源聚合搜索与发现，按标题去重"
+              >
+                <Icon name="grid" size={14} /> 全部{tab === 'comic' ? '漫画' : '小说'}（{tabSources.length} 源）
+              </button>
+              <button
+                className="btn sm"
+                onClick={() => setShowSourcePicker((v) => !v)}
+                title="展开/收起来源列表"
+              >
+                <Icon name="globe" size={14} /> {isAll ? '选择来源' : (active?.name || '选择来源')}
+                <span style={{ marginLeft: 4, fontSize: 11 }}>{showSourcePicker ? '▲' : '▼'}</span>
+              </button>
+              <button
+                className="btn sm ghost"
+                title="重新探测所有源的健康状态（失效源恢复后即时回血）"
+                onClick={async () => {
+                  try {
+                    await sourcesApi.recheckHealth();
+                    toast('正在重新检测所有源…');
+                    setTimeout(() => load(), 4000);
+                  } catch { toast('重新检测失败', 'err'); }
+                }}
+              >
+                <Icon name="refresh" size={14} /> 检测
+              </button>
+            </div>
+            {showSourcePicker && (
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border, #333)' }}>
+                {tabSources.map((s) => {
+                  const h = s.health;
+                  const bad = h && !h.ok && !h.stale && !h.netFail;
+                  const healthTitle = h
+                    ? (h.netFail
+                        ? `当前网络不可达（源本身可能正常，可在本机客户端使用）${h.err ? ` · ${h.err}` : ''}`
+                        : `${h.ok ? '正常' : (h.stale ? '曾异常（有缓存可降级）' : '异常')}${h.ms ? ` · ${(h.ms / 1000).toFixed(1)}s` : ''}${h.items ? ` · ${h.items} 本` : ''}${h.err ? ` · ${h.err}` : ''}`)
+                    : '尚未探测';
+                  return (
+                    <button
+                      key={s.id}
+                      className={`btn sm ${s.id === activeId ? 'primary' : ''}`}
+                      onClick={() => { setActiveId(s.id); resetToList(); setKw(''); setShowSourcePicker(false); loadDiscover(s.id, 0, 1); }}
+                      title={`${s.name} · ${healthTitle}`}
+                      style={bad ? { borderColor: 'var(--danger, #e5484d)' } : undefined}
+                    >
+                      <Icon name="globe" size={14} /> {s.name}
+                      {bad && <span style={{ color: 'var(--danger, #e5484d)', marginLeft: 4 }}>●</span>}
+                    </button>
+                  );
+                })}
+                {!tabSources.length && (
+                  loadError ? (
+                    <span className="muted" style={{ color: 'var(--danger, #e5484d)' }}>
+                      书源加载失败：{loadError}
+                      <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => { setLoadError(''); load(); }}>重试</button>
+                    </span>
+                  ) : <span className="muted">这个分类还没有来源</span>
+                )}
+              </div>
             )}
           </div>
 
@@ -1061,21 +1077,25 @@ export default function SourcesPage() {
             </div>
           )}
 
-          {/* 原网站分类筛选：复刻每个源官网的题材/状态/地区/BL-BG 等筛选维度 */}
+          {/* 原网站分类筛选：默认折叠成一行「筛选」按钮，点开才展开所有维度，避免手机上挤压列表 */}
           {!detail && !isAll && !!categories.length && (
             <div className="panel" style={{ padding: 10, marginBottom: 12 }}>
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <b style={{ fontSize: 13 }}>{active?.name} · 官网筛选</b>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <button className="btn sm ghost" onClick={() => setShowFilters((v) => !v)} title="展开/收起官网筛选">
+                  <Icon name="filter" size={14} /> 官网筛选（{active?.name || ''}）
+                  <span style={{ marginLeft: 4, fontSize: 11 }}>{showFilters ? '▲' : '▼'}</span>
+                  {activeCategory && <span className="chip-count" style={{ marginLeft: 6 }}>1</span>}
+                </button>
                 {activeCategory && (
                   <button className="btn sm ghost" onClick={() => { setActiveCategory(null); setResults([]); setSearched(false); if (activeId) loadDiscover(activeId, discoverTab, 1); }}>清除筛选</button>
                 )}
               </div>
-              {categories.map((g) => (
-                <div key={g.name} className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+              {showFilters && categories.map((g) => (
+                <div key={g.name} className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6, marginTop: 8 }}>
                   <span className="muted" style={{ fontSize: 12, minWidth: 42 }}>{g.name}</span>
                   {g.options.map((o) => (
                     <button key={o.param} className={`chip ${activeCategory?.param === o.param ? 'active' : ''}`}
-                      onClick={() => loadCategory(g.name, o.name, o.param)}>{o.name}</button>
+                      onClick={() => { loadCategory(g.name, o.name, o.param); setShowFilters(false); }}>{o.name}</button>
                   ))}
                 </div>
               ))}
