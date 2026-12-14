@@ -2659,8 +2659,18 @@ app.get('/api/runtime', (_req, res) => {
       pwa: true, desktop: true, community: true, share: true,
       discovery: true, ranking: true, activity: true, announcements: true, software: true,
       webtoon: true, chapterNav: true, shareLanding: true, multiImport: true,
+      maintenance: true,
     },
   });
+});
+
+// 自动巡检报告（每日两次由守护/云端任务更新），前端与用户可读取最近一次结果
+app.get('/api/maintenance/report', (_req, res) => {
+  try {
+    const f = path.join(process.cwd(), 'data', 'maintenance-report.json');
+    if (!fs.existsSync(f)) return res.json({ at: null, summary: '尚无巡检记录', steps: {} });
+    res.json(JSON.parse(fs.readFileSync(f, 'utf8')));
+  } catch { res.json({ at: null, summary: '巡检报告读取失败', steps: {} }); }
 });
 
 /* ------------------------------ 静态资源 & SPA ------------------------------ */
