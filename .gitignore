@@ -25,3 +25,6 @@ server.pid
 
 # LaMa AI 消字模型权重（391M+，本地下载，不入库）
 models/
+
+# WorkBuddy 自动化同步用 GitHub token（禁止提交）
+.github-token
