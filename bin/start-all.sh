@@ -78,8 +78,15 @@ if ! flock -n 9; then
 fi
 
 log "漫画库服务总控启动（$ROOT，端口 $PORT）"
+# 巡检到期补跑：唤醒后若距上次巡检 ≥12h，自动跑一次并把源库/报告发布到线上。
+# 守护脚本自带 12h 节流 + 单实例锁，沙箱休眠期间不跑，唤醒后首次循环即补上。
+NEED_MAINTENANCE=1
 while true; do
   ensure_backend || true
   ensure_supervisor || true
+  if [ "$NEED_MAINTENANCE" = "1" ]; then
+    bash "$ROOT/bin/maintain-daemon.sh" || true
+    NEED_MAINTENANCE=0
+  fi
   sleep 20
 done
