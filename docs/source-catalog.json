@@ -1,0 +1,31 @@
+{
+  "at": "2026-12-14T14:24:58.334Z",
+  "discovered": 33,
+  "installedCount": 33,
+  "repos": [
+    {
+      "id": "venera-official",
+      "name": "Venera 官方",
+      "base": "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main"
+    }
+  ],
+  "added": [],
+  "updated": [
+    {
+      "localKey": "venera-official__ehentai",
+      "name": "ehentai",
+      "version": "1.2.0"
+    },
+    {
+      "localKey": "venera-official__manwaba",
+      "name": "漫蛙吧",
+      "version": "1.0.3"
+    },
+    {
+      "localKey": "venera-official__lanraragi",
+      "name": "Lanraragi",
+      "version": "1.2.0"
+    }
+  ],
+  "note": "从 GitHub 上 Venera 等开源漫画/小说软件的配置仓库筛选；脚本必须继承 ComicSource 才被采纳"
+}
