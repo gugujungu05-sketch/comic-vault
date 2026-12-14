@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "at": "2026-12-14T14:24:49.479Z",
+  "at": "2026-12-14T14:36:40.948Z",
   "mode": "local",
-  "durationMs": 8855,
+  "durationMs": 8834,
   "steps": {
     "sources": {
       "status": "ok",
@@ -83,7 +83,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 36,
+          "items": 38,
           "err": ""
         },
         {
@@ -164,7 +164,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 18,
+          "items": 17,
           "err": ""
         },
         {
@@ -191,7 +191,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 168,
+          "items": 166,
           "err": ""
         },
         {
