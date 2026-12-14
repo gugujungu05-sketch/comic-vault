@@ -855,15 +855,15 @@ export default function SourcesPage() {
   }
 
   return (
-    <main className="page">
-      <div className="page-head" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div>
+    <main className="page sources-page">
+      <div className="page-head sources-head" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div className="sources-head-title">
           <h1>在线来源</h1>
-          <p className="muted" style={{ marginTop: 4 }}>
+          <p className="muted sources-subtitle" style={{ marginTop: 4 }}>
             内置多来源：搜到即可收藏到书架在线看，也能一键加入自己的书库离读、编辑
           </p>
         </div>
-        <div className="row" style={{ marginLeft: 'auto', gap: 8, flexWrap: 'wrap' }}>
+        <div className="row sources-head-actions" style={{ marginLeft: 'auto', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn primary" onClick={openLottery} title="从所有来源按题材抽取多本书推荐">
             <Icon name="dice" size={16} /> 抽奖机
           </button>
@@ -1059,7 +1059,7 @@ export default function SourcesPage() {
           </div>
 
           {/* 搜索 */}
-          <div className="row" style={{ gap: 8, marginBottom: 18 }}>
+          <div className="row sources-search" style={{ gap: 8, marginBottom: 18 }}>
             <input
               className="input"
               style={{ maxWidth: 420 }}
@@ -1085,9 +1085,9 @@ export default function SourcesPage() {
             </button>
           </div>
 
-          {/* 发现分类（未搜索时显示） */}
+          {/* 发现分类（未搜索时显示）：手机端横向滚动单行，避免铺满首屏 */}
           {!searched && !detail && !!discoverTabs.length && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+            <div className="row discover-tabs" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               {discoverTabs.map((t) => (
                 <button key={t.index} className={`chip ${discoverTab === t.index ? 'active' : ''}`}
                   onClick={() => loadDiscover(activeId, t.index, 1)}>{t.title}</button>

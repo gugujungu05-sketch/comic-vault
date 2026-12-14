@@ -4204,3 +4204,32 @@ html, body, #root { overscroll-behavior-x: none; }
 .remote-badge { display: inline-block; padding: 1px 6px; margin-left: 5px; border-radius: 8px; font-size: 10px; font-weight: 600; background: rgba(124,108,255,.18); color: #9c8cff; vertical-align: middle; }
 .remote-badge.ok { background: rgba(46,204,113,.16); color: #2ecc71; }
 .remote-badge.upd { background: rgba(230,126,34,.18); color: #e67e22; }
+
+/* ============================================================
+   v118 手机端「在线来源」首屏压缩：让漫画列表直接进入首屏
+   问题：发现分类标签 flexWrap 铺 3 行 + page-head 说明/3 大按钮 203px，
+        导致第 1 本漫画落到 Y=843（视口外），用户要翻很久才看到漫画。
+   方案：手机端隐藏非必要说明、按钮改小、分类横向滚动单行、间距收紧。
+   桌面端（>600px）完全不受影响。
+   ============================================================ */
+@media (max-width: 600px) {
+  .sources-page { padding-top: 14px; }
+  /* 顶部：标题 + 一行小按钮，隐藏长说明 */
+  .sources-head { margin-bottom: 10px !important; gap: 8px !important; }
+  .sources-head-title h1 { font-size: 20px; }
+  .sources-subtitle { display: none !important; }
+  .sources-head-actions { width: 100%; margin-left: 0 !important; gap: 6px !important; flex-wrap: nowrap !important; }
+  .sources-head-actions .btn { flex: 1 1 0; min-width: 0; padding: 7px 4px; font-size: 12px; justify-content: center; }
+  .sources-head-actions .btn .icon,
+  .sources-head-actions .btn svg { width: 14px; height: 14px; }
+  /* 搜索行：输入框占满一行，按钮紧随其后不换行 */
+  .sources-search { flex-wrap: nowrap !important; margin-bottom: 10px !important; gap: 6px !important; }
+  .sources-search .input { flex: 1 1 auto; min-width: 0; max-width: none !important; }
+  .sources-search .btn { flex: 0 0 auto; padding: 8px 12px; }
+  /* 发现分类标签：横向滚动单行，不再铺 3 行 */
+  .discover-tabs { flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+  .discover-tabs::-webkit-scrollbar { display: none; }
+  .discover-tabs .chip { flex: 0 0 auto; white-space: nowrap; }
+  /* 官网筛选面板收紧 */
+  .sources-page .panel { padding: 8px !important; margin-bottom: 10px !important; }
+}
