@@ -37,7 +37,9 @@ ensure_backend() {
     return 1
   fi
   log "本地后端未运行，拉起 node server/index.js ..."
-  setsid node "$ROOT/server/index.js" --host 0.0.0.0 >> "$BACKEND_LOG" 2>&1 < /dev/null &
+  # 9>&- 关键：关闭从总控继承的 fd 9（start-all 的单实例锁），否则后端 node
+  # 会一直持有锁，导致总控重启后永远拿不到锁、调度停摆。
+  setsid node "$ROOT/server/index.js" --host 0.0.0.0 >> "$BACKEND_LOG" 2>&1 < /dev/null 9>&- &
   for _ in $(seq 1 20); do
     sleep 1
     if backend_ok; then log "后端已就绪"; return 0; fi
@@ -54,7 +56,7 @@ ensure_supervisor() {
   if [ -n "$fixed" ]; then return 0; fi
   if supervisor_running; then return 0; fi
   log "隧道守护未运行，拉起 bin/tunnel-supervisor.sh ..."
-  setsid bash "$ROOT/bin/tunnel-supervisor.sh" >> "$SUP_LOG" 2>&1 < /dev/null &
+  setsid bash "$ROOT/bin/tunnel-supervisor.sh" >> "$SUP_LOG" 2>&1 < /dev/null 9>&- &
   sleep 2
 }
 
@@ -78,15 +80,39 @@ if ! flock -n 9; then
 fi
 
 log "漫画库服务总控启动（$ROOT，端口 $PORT）"
-# 巡检到期补跑：唤醒后若距上次巡检 ≥12h，自动跑一次并把源库/报告发布到线上。
-# 守护脚本自带 12h 节流 + 单实例锁，沙箱休眠期间不跑，唤醒后首次循环即补上。
-NEED_MAINTENANCE=1
+# 巡检每日两次调度（内置于常驻循环，随 npm start / 沙箱唤醒存活）
+# ------------------------------------------------------------
+# 之前用独立的 scheduler-loop.sh 做调度，但它是独立后台进程，会话结束/沙箱
+# 清理时被杀，导致调度停摆。现把时段判断直接放进这个有保活的总控循环里：
+#   - 每轮检查北京时间，命中 08/20 点且当天该时段未记账，就强制巡检+publish
+#   - 记账文件 data/.maintain-schedule-mark 记录 "YYYY-MM-DD_HH"，防重复
+#   - 沙箱休眠时循环暂停，唤醒后本循环恢复，立即补上错过的时段
+RUNMARK="$ROOT/data/.maintain-schedule-mark"
+touch "$RUNMARK" 2>/dev/null || true
+check_maintenance_slot() {
+  local H H10 DAY SLOT KEY
+  H=$(TZ=Asia/Shanghai date +%H); H10=$((10#$H))
+  DAY=$(TZ=Asia/Shanghai date +%F)
+  # 补跑：取当前已到期的最近时段（00-07 无；08-19→08；20-23→20）
+  SLOT=""
+  if [ "$H10" -ge 20 ]; then SLOT="20"
+  elif [ "$H10" -ge 8 ]; then SLOT="08"
+  fi
+  [ -z "$SLOT" ] && return 0
+  KEY="${DAY}_${SLOT}"
+  grep -qxF "$KEY" "$RUNMARK" 2>/dev/null && return 0   # 该时段已执行
+  log "命中巡检时段 $KEY，开始巡检修复（源/检索/GitHub开源源 + 同步）…"
+  rm -f "$ROOT/data/.maintain-last-run"                  # 清 12h 节流，强制巡检
+  if bash "$ROOT/bin/maintain-daemon.sh"; then
+    echo "$KEY" >> "$RUNMARK"
+    log "$KEY 巡检完成并记账"
+  else
+    log "$KEY 巡检失败，下轮重试"
+  fi
+}
 while true; do
   ensure_backend || true
   ensure_supervisor || true
-  if [ "$NEED_MAINTENANCE" = "1" ]; then
-    bash "$ROOT/bin/maintain-daemon.sh" || true
-    NEED_MAINTENANCE=0
-  fi
+  check_maintenance_slot || true
   sleep 20
 done
