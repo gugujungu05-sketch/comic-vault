@@ -6,6 +6,8 @@ import { LibraryPage } from './pages/LibraryPage';
 import { ComicPage } from './pages/ComicPage';
 import { ReaderPage } from './pages/ReaderPage';
 import { SharePage } from './pages/SharePage';
+import { DrivePage } from './pages/DrivePage';
+import { DriveSharePage } from './pages/DriveSharePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuthPage } from './pages/AuthPage';
 import { CommunityPage } from './pages/CommunityPage';
@@ -68,6 +70,9 @@ function Header({ theme, onToggleTheme }: { theme: string; onToggleTheme: () => 
         <NavLink to="/sources" className={({ isActive }) => (isActive ? 'active' : '')}>
           在线来源
         </NavLink>
+        <NavLink to="/drive" className={({ isActive }) => (isActive ? 'active' : '')}>
+          网盘
+        </NavLink>
         <NavLink to="/search" className={({ isActive }) => (isActive ? 'active' : '')}>
           全站检索
         </NavLink>
@@ -124,6 +129,7 @@ function MobileTabs() {
     { to: '/sources', label: '来源', icon: 'link' },
     { to: '/search', label: '检索', icon: 'search' },
     { to: '/plaza', label: '广场', icon: 'message' },
+    { to: '/drive', label: '网盘', icon: 'folder' },
     { to: '/settings', label: '设置', icon: 'settings' },
   ] as const;
   // 「软件下载」在设置页里保留入口（设置→软件下载），底栏只留 5 个高频 tab，小屏不再拥挤。
@@ -338,6 +344,8 @@ function Shell() {
         <Route path="/search" element={<SearchPage />} />
         <Route path="/read/:id" element={<ReaderPage />} />
         <Route path="/s/:token" element={<SharePage />} />
+        <Route path="/drive" element={<DrivePage />} />
+        <Route path="/drive/s/:token" element={<DriveSharePage />} />
         <Route path="/downloads" element={<DownloadsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<LibraryPage />} />

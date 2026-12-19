@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, discover, social, networkDiag, translation, VPN_HINT } from '../lib/api';
+import { api, discover, social, networkDiag, translation, getApiBase, VPN_HINT } from '../lib/api';
 import { useSession } from '../lib/session';
 import type { Announcement, Stats, UpdateInfo, TranslateConfig } from '../types';
 import { Icon } from '../components/Icon';
@@ -12,8 +12,15 @@ type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 };
-type DesktopBridge = { version?: string };
-type AndroidBridge = { version?: string; platform?: string };
+type DesktopBridge = {
+  version?: string;
+  installUpdate?: (url: string) => Promise<{ ok?: boolean; error?: string }>;
+};
+type AndroidBridge = {
+  version?: string;
+  platform?: string;
+  installUpdate?: (url: string) => Promise<{ ok?: boolean; error?: string }>;
+};
 
 export function SettingsPage() {
   const toast = useToast();
@@ -22,10 +29,11 @@ export function SettingsPage() {
   const [runtime, setRuntime] = useState<{ version: string } | null>(null);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
-  const bridge = (window as unknown as { desktop?: DesktopBridge }).desktop;
+  const hostWin = window as unknown as { cvApp?: DesktopBridge; desktop?: DesktopBridge; CVAndroid?: AndroidBridge };
+  const bridge = hostWin.cvApp || hostWin.desktop;
   /* 安卓客户端的 WebView 桥：window.CVAndroid（不认识它就会按「网页版」查更新，
      返回网页版本号 2.7.x —— 看起来比客户端 3.4.x 还旧，用户以为没有新版本） */
-  const androidBridge = (window as unknown as { CVAndroid?: AndroidBridge }).CVAndroid;
+  const androidBridge = hostWin.CVAndroid;
   const clientKind: 'desktop' | 'android' | 'web' = bridge ? 'desktop' : androidBridge ? 'android' : 'web';
   const clientVersion = bridge?.version || androidBridge?.version || '';
   const { user, setUser, codeLogin } = useSession();
@@ -34,6 +42,7 @@ export function SettingsPage() {
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [canAnnounce, setCanAnnounce] = useState(false);
   const [annTitle, setAnnTitle] = useState('');
@@ -136,7 +145,7 @@ export function SettingsPage() {
 
   async function installApp() {
     if (!installPrompt) {
-      toast('请使用浏览器菜单中的「安装应用 / 添加到主屏幕」');
+      toast('当前浏览器不支持一键安装，请到「软件下载」获取桌面 / 手机客户端');
       return;
     }
     try {
@@ -217,6 +226,32 @@ export function SettingsPage() {
       errorToast(err, '检查更新失败');
     } finally {
       setChecking(false);
+    }
+  }
+
+  /** 软件内直接下载并安装更新：桌面走 Electron 主进程（下载完自动打开安装程序），
+   *  安卓走系统 DownloadManager（通知栏安装），绝不再把用户踢去浏览器。 */
+  async function installUpdateNow() {
+    const url = update?.installerUrl || update?.downloadUrl || update?.apkUrl;
+    const host = bridge || androidBridge;
+    if (!url) {
+      toast('没有可用的安装包地址');
+      return;
+    }
+    if (!host?.installUpdate) {
+      toast('当前环境不支持软件内安装，正在打开下载页');
+      try { window.open(url, '_blank', 'noopener'); } catch { /* 忽略 */ }
+      return;
+    }
+    setUpdating(true);
+    try {
+      const r = await host.installUpdate(url);
+      if (r && r.ok === false) throw new Error(r.error || '下载失败');
+      toast(androidBridge ? '已开始下载安装包，完成后点通知安装' : '已开始下载，完成后自动打开安装程序');
+    } catch (err) {
+      errorToast(err, '下载安装失败');
+    } finally {
+      setUpdating(false);
     }
   }
 
@@ -713,31 +748,41 @@ export function SettingsPage() {
           <div className="app-panel">
             <div className="app-panel-row">
               <span className="app-panel-label">当前数据源</span>
-              <code className="app-panel-value">{window.location.origin}</code>
+              <code className="app-panel-value">{getApiBase() || window.location.origin}</code>
               <span className="badge">{runtime ? `服务端 v${runtime.version}` : '连接中…'}</span>
             </div>
             <div className="app-panel-row">
               <span className="app-panel-label">运行形态</span>
               <span className="app-panel-value">
                 {bridge
-                  ? `桌面软件 v${bridge.version || '1.0'}`
+                  ? `桌面客户端 v${bridge.version || '1.0'}`
                   : androidBridge
                     ? `安卓客户端 v${androidBridge.version || '1.0'}`
                     : installed
-                      ? '已安装的应用'
+                      ? '网页应用快捷方式（PWA）'
                       : '浏览器网页'}
               </span>
             </div>
           </div>
-          <div className="row">
-            {!installed && (
-              <button className="btn primary" onClick={installApp}>
-                <Icon name="download" size={15} /> 安装到本机
+          {installed && !bridge && !androidBridge && (
+            <div className="chapter-sub" style={{ color: 'var(--warn)' }}>
+              当前打开的是「网页快捷方式」（PWA），不是独立的桌面 / 手机客户端。
+              需要原生软件（可离线启动、软件内直接下载安装更新）请点右侧「软件下载」获取安装包。
+            </div>
+          )}
+          <div className="row wrap">
+            <Link className="btn primary" to="/downloads">
+              <Icon name="download" size={15} /> 下载桌面 / 手机客户端
+            </Link>
+            {!installed && !bridge && !androidBridge && (
+              <button className="btn" onClick={installApp} title="仅创建一个打开网页的快捷方式，不是独立客户端">
+                <Icon name="download" size={15} /> 安装为网页快捷方式
               </button>
             )}
             <button className="btn" onClick={copySiteUrl}>复制网址</button>
-            <button className="btn ghost" onClick={openInBrowser}>在浏览器中打开</button>
-            <Link className="btn" to="/downloads"><Icon name="download" size={15} /> 软件下载</Link>
+            {!bridge && !androidBridge && (
+              <button className="btn ghost" onClick={openInBrowser}>在浏览器中打开</button>
+            )}
             <button className="btn" onClick={checkUpdate} disabled={checking}>
               <Icon name="refresh" size={15} /> {checking ? '检查中…' : '检查更新'}
             </button>
@@ -748,6 +793,20 @@ export function SettingsPage() {
                 {update.hasUpdate ? `发现新版本 ${update.latest}` : `已是最新版本 ${update.latest}`}
               </div>
               <div className="muted sm-text">{update.hint}</div>
+              {update.hasUpdate && (bridge || androidBridge) && (
+                <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
+                  <button className="btn primary" onClick={installUpdateNow} disabled={updating}>
+                    <Icon name="download" size={15} /> {updating ? '下载中…' : androidBridge ? '⬇ 立即下载安装' : '⬇ 一键下载并安装'}
+                  </button>
+                </div>
+              )}
+              {update.hasUpdate && !bridge && !androidBridge && (
+                <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
+                  <Link className="btn primary" to="/downloads">
+                    <Icon name="download" size={15} /> 去软件下载页获取新版本
+                  </Link>
+                </div>
+              )}
             </div>
           )}
           <div className="row" style={{ alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -763,8 +822,8 @@ export function SettingsPage() {
             )}
           </div>
           <div className="chapter-sub">
-            电脑上想用独立窗口：运行项目 <code>desktop/</code> 里的「启动软件.bat」（Windows）或「启动软件.command」（macOS / Linux），
-            也可打包成 exe / dmg 安装包。软件菜单里可随时切换服务器地址，指向线上或本机服务。
+            桌面客户端（Windows 安装版 / 便携版、Linux AppImage）与安卓客户端都把网站同款界面打包在软件里，
+            不是网页快捷方式；打开后账号、书架、进度与网站实时互通，更新也直接在软件内下载安装。
           </div>
         </div>
 

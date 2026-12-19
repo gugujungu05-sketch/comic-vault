@@ -7,7 +7,7 @@
  * 只通过 /api 与同一台服务器交换数据，因此账号、漫画与网站/手机端实时互通。
  */
 const {
-  app, BrowserWindow, Menu, Tray, shell, dialog, ipcMain, clipboard, net, nativeImage, session,
+  app, BrowserWindow, Menu, Tray, shell, dialog, ipcMain, clipboard, net, nativeImage, session, protocol,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -15,7 +15,7 @@ const { spawn } = require('node:child_process');
 const http = require('node:http');
 const https = require('node:https');
 
-const VERSION = '3.4.0.105.0';
+const VERSION = '3.4.0.106.0';
 /** 只有旧版临时隧道地址才需要强制回退本机，固定云端地址不能被误清 */
 const OLD_TUNNEL_RE = /trycloudflare\.com|ngrok|loca\.lt|cloudflare-tunnel/i;
 /** 项目自己的公开入口：软件里所有「打开网站 / 分享链接」都用它，不再出现 workbuddy 网盘地址 */
@@ -25,6 +25,16 @@ const RELEASES_URL = 'https://github.com/gugujungu05-sketch/comic-vault/releases
 const CLOUD_SERVER = 'https://a3375579f1d0038dc.app.workbuddy.host/?sharecode=HDZTNNHTBW';
 const DRIVE_ZIP_URL = RELEASES_URL;
 const APP_DIR = path.join(__dirname, 'app');
+/** 网站同款界面（Vite 构建产物 dist/ 的副本）：打包进软件、经 app:// 协议本地提供，
+ *  不是打开远程网站，而是把同一份 React 界面装进独立窗口，后端仍走 /api 同一份数据。 */
+const UI_DIR = path.join(__dirname, 'ui');
+const UI_ORIGIN = 'app://comicvault';
+const UI_URL = UI_ORIGIN + '/comic-vault/';
+/** Chromium 要求自定义协议在 ready 之前声明为安全标准协议，fetch/CORS/Storage 才会按普通网页处理 */
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'app',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+}]);
 const IMG_RE = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?)$/i;
 const ARCHIVE_RE = /\.(zip|cbz|rar|cbr|7z|cb7|tar|tgz|gz)$/i;
 const NATURAL = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
@@ -227,6 +237,54 @@ function multipart(files, fields = {}) {
   return { body: Buffer.concat(chunks), type: `multipart/form-data; boundary=${boundary}` };
 }
 
+/* ------------------------------ 内置网站界面（app://） ------------------------------ */
+const UI_MIME = {
+  html: 'text/html; charset=utf-8', js: 'application/javascript; charset=utf-8',
+  mjs: 'application/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
+  json: 'application/json; charset=utf-8', svg: 'image/svg+xml', png: 'image/png',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+  ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf',
+  txt: 'text/plain; charset=utf-8', map: 'application/json',
+};
+function registerUiProtocol() {
+  protocol.handle('app', (req) => {
+    try {
+      const u = new URL(req.url);
+      if (u.host !== 'comicvault') return new Response('Not Found', { status: 404 });
+      let p = decodeURIComponent(u.pathname || '/');
+      if (p.startsWith('/comic-vault/')) p = p.slice('/comic-vault/'.length);
+      else if (p === '/comic-vault') p = '';
+      if (p.startsWith('/')) p = p.slice(1);
+      if (!p) p = 'index.html';
+      const root = path.resolve(UI_DIR);
+      let fp = path.resolve(root, p);
+      if (fp !== root && !fp.startsWith(root + path.sep)) return new Response('Forbidden', { status: 403 });
+      if (!fs.existsSync(fp) || fs.statSync(fp).isDirectory()) {
+        // 带扩展名的静态资源缺失返回 404；其余前端路由（/comic/xxx、/read/xxx）回落 index.html
+        if (/\.[a-z0-9]+$/i.test(p)) return new Response('Not Found', { status: 404 });
+        fp = path.join(root, 'index.html');
+      }
+      const ext = path.extname(fp).slice(1).toLowerCase();
+      return new Response(fs.readFileSync(fp), { headers: { 'content-type': UI_MIME[ext] || 'application/octet-stream' } });
+    } catch (err) {
+      return new Response(String((err && err.message) || err), { status: 500 });
+    }
+  });
+}
+/** 页面脚本运行前由 preload 同步取走：后端地址 / 网关凭据 / 已登录会话令牌 */
+function bootConfig() {
+  try {
+    const raw = new URL(serverUrl());
+    const cfg = readConfig();
+    return {
+      apiBase: raw.origin,
+      apiCredential: raw.searchParams.get('sharecode') || '',
+      token: cfg.authToken || '',
+    };
+  } catch { return { apiBase: '', apiCredential: '', token: '' }; }
+}
+ipcMain.on('cv:boot', (e) => { e.returnValue = bootConfig(); });
+
 /* ------------------------------ 主窗口 ------------------------------ */
 function createMainWindow() {
   const cfg = readConfig();
@@ -241,7 +299,7 @@ function createMainWindow() {
       webSecurity: true, spellcheck: false,
     },
   });
-  mainWindow.loadFile(path.join(APP_DIR, 'index.html'));
+  mainWindow.loadURL(UI_URL);
   mainWindow.on('close', (e) => {
     if (!quitting) { e.preventDefault(); mainWindow.hide(); return; }
     try { writeConfig({ bounds: mainWindow.getBounds() }); } catch { /* 忽略 */ }
@@ -686,6 +744,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     // 先把内置服务跑起来再开窗口：界面一进来就有可用的 API，不会白屏/卡按钮
     await startLocalServer();
+    registerUiProtocol();
     buildMenu();
     createMainWindow();
     buildTray();

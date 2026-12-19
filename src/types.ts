@@ -301,6 +301,22 @@ export interface TranslateEdit {
   color?: string;
   fontSizeOffset?: number;
   hide?: boolean;
+  /** 位置偏移（原图像素），用于把译文框挪到正确位置 */
+  dx?: number;
+  dy?: number;
+  /** 字体风格 */
+  fontType?: 'sans' | 'serif' | 'hand' | 'decor' | 'round' | 'kai' | 'ming' | 'mono' | 'gothic';
+  /** 特效字类型 */
+  effect?: 'none' | 'sound' | 'explosion' | 'speed' | 'outline';
+  /** 渐变字 */
+  gradient?: 'none' | 'linear';
+  gradientColor?: string;
+  /** 描边色 */
+  stroke?: string;
+  bold?: boolean;
+  italic?: boolean;
+  glow?: boolean;
+  vertical?: boolean;
 }
 
 /** 全品类聚合检索结果（多语言 + 正版信息） */
@@ -518,6 +534,8 @@ export interface UpdateInfo {
   hasUpdate: boolean;
   notes: string[];
   downloadUrl: string;
+  installerUrl?: string;
+  installerFile?: string | null;
   apkUrl: string;
   releasedAt: number | null;
   alwaysLatest: boolean;

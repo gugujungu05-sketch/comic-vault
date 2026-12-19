@@ -77,6 +77,17 @@ export function ComicPage() {
     return map;
   }, [comic]);
 
+  // v120：统计每话首图 URL 出现次数，用于识别「被误抓进每话的整本书封面」
+  const chapterFirstCount = useMemo(() => {
+    const cnt = new Map<string, number>();
+    comic?.chapters.forEach((ch) => {
+      const p = ch.pages[0];
+      const src = p?.thumbUrl || p?.url;
+      if (src) cnt.set(src, (cnt.get(src) || 0) + 1);
+    });
+    return cnt;
+  }, [comic]);
+
   if (loading) {
     return (
       <main className="page">
@@ -568,7 +579,13 @@ export function ComicPage() {
 
       <div className="chapter-list">
         {comic.chapters.map((ch, i) => {
+          // v120：章节封面修复。部分书源（如 rawkuma）把作品封面误抓进每话第一页，
+          // 导致每话缩略图都是整本书封面。若某张首图在「多话」中重复出现，判定为封面误抓，
+          // 改用该话第二页做缩略图；单话出现的首图正常保留。
           const first = ch.pages[0];
+          const firstSrc = first?.thumbUrl || first?.url;
+          const dupFirst = firstSrc && (chapterFirstCount.get(firstSrc) || 0) > 1;
+          const thumb = dupFirst ? (ch.pages[1] || first) : first;
           const open = expanded === ch.id;
           return (
             <div key={ch.id}>
@@ -586,7 +603,7 @@ export function ComicPage() {
                   />
                 )}
                 <div className="chapter-thumb">
-                  {first && <img src={first.thumbUrl || first.url} alt="" loading="lazy" />}
+                  {thumb && <img src={thumb.thumbUrl || thumb.url} alt="" loading="lazy" />}
                 </div>
                 <div className="chapter-main">
                   <div className="chapter-title">

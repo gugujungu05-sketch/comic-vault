@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Modal } from './Modal';
 import { Icon } from './Icon';
 import { QrCode, qrExportDataUrl, QR_EXPORT_SIZES, QR_EXPORT_FORMATS, type QrExportSize, type QrExportFormat } from './QrCode';
@@ -227,6 +228,18 @@ export function ShareDialog({
           <span className="knob" />
         </button>
       </div>
+
+      {/* v120：书架分享两种形式——① 在线阅读分享（本弹窗，token 链接）；② 文件网盘分享（跳网盘，可转存/下载/订阅） */}
+      <div className="share-form-row">
+        <span className="share-form-label">分享形式</span>
+        <span className="share-form-chip active"><Icon name="link" size={13} /> ① 在线阅读分享</span>
+        <Link className="share-form-chip" to="/drive" onClick={onClose}>
+          <Icon name="folder" size={13} /> ② 文件网盘分享 <Icon name="right" size={12} />
+        </Link>
+      </div>
+      <p className="muted sm-text" style={{ margin: '4px 0 8px' }}>
+        形式一：别人点链接在线阅读本书（可在下方设置范围/密码/下载）。形式二：把书导出成文件传到网盘，支持转存、直接下载和订阅更新提醒。
+      </p>
 
       <div className="row" style={{ gap: 6, marginTop: 4 }}>
         {(

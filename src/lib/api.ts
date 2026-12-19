@@ -20,13 +20,55 @@ import { getShareCode } from './util';
  */
 const LS_API_BASE = 'cv-api-base';
 const LS_API_CREDENTIAL = 'cv-api-credential';
+const LS_SESSION_TOKEN = 'cv-session-token';
 
 let apiBase = '';
 let apiCredential = '';
+let sessionToken = '';
 try {
   apiBase = localStorage.getItem(LS_API_BASE) || '';
   apiCredential = localStorage.getItem(LS_API_CREDENTIAL) || '';
+  sessionToken = localStorage.getItem(LS_SESSION_TOKEN) || '';
 } catch { /* 忽略 */ }
+
+/**
+ * 独立客户端壳里的网站同款界面（桌面 Electron 的 app://、安卓打包在本地的站点）：
+ * - 壳在页面脚本运行前注入启动配置（window.cvBoot 或同步的 AndroidHost.getConfig()），
+ *   直接告诉前端后端地址与网关凭据，不用再等探测；localStorage 里用户手改的配置优先。
+ * - 跨源壳（app:// → https 后端）在部分 WebView 里拿不到第三方 cookie，
+ *   因此额外把登录接口返回的会话 token 存下来，随请求带 x-cv-token，服务端三路并列校验。
+ */
+function readBootConfig() {
+  try {
+    const w = window as unknown as {
+      cvBoot?: { apiBase?: string; apiCredential?: string; token?: string };
+      AndroidHost?: { getConfig?: () => string };
+    };
+    let cfg: { apiBase?: string; apiCredential?: string; token?: string } | null = w.cvBoot || null;
+    if (!cfg && w.AndroidHost?.getConfig) {
+      try { cfg = JSON.parse(w.AndroidHost.getConfig() || '{}'); } catch { cfg = null; }
+    }
+    if (!cfg) return;
+    if (!apiBase && cfg.apiBase) apiBase = String(cfg.apiBase).replace(/\/+$/, '');
+    if (!apiCredential && cfg.apiCredential) apiCredential = String(cfg.apiCredential);
+    if (!sessionToken && cfg.token) sessionToken = String(cfg.token);
+  } catch { /* 忽略 */ }
+}
+
+export function setSessionToken(token: string | null | undefined): void {
+  sessionToken = String(token || '');
+  try {
+    if (sessionToken) localStorage.setItem(LS_SESSION_TOKEN, sessionToken);
+    else localStorage.removeItem(LS_SESSION_TOKEN);
+  } catch { /* 忽略 */ }
+}
+
+/** 给所有 API 请求补上会话 token 头（cookie 被跨源拦截时的兜底鉴权） */
+function authHeaders(init?: RequestInit): Record<string, string> | undefined {
+  if (!sessionToken) return init?.headers as Record<string, string> | undefined;
+  const base = (init?.headers as Record<string, string> | undefined) || {};
+  return { ...base, 'x-cv-token': sessionToken };
+}
 
 /**
  * 静态站首屏兜底：GitHub Pages 上页面一加载就要知道后端在哪、带什么凭据。
@@ -41,6 +83,16 @@ export const DEFAULT_API_CREDENTIAL = 'HDZTNNHTBW';
 try {
   if (typeof location !== 'undefined' && /github\.io$/i.test(location.hostname)) {
     if (!apiBase) apiBase = DEFAULT_API_BASE;
+    if (!apiCredential) apiCredential = DEFAULT_API_CREDENTIAL;
+  }
+} catch { /* 忽略 */ }
+// 独立外壳（桌面 app:// / 安卓本地打包站点）读取壳注入的启动配置；
+// 没有任何注入时（如 appassets 域名下）也直接落到固定后端，绝不打向本地假源。
+readBootConfig();
+try {
+  const host = typeof location !== 'undefined' ? location.hostname : '';
+  if (!apiBase && (host === 'appassets.androidplatform.net' || location.protocol === 'app:')) {
+    apiBase = DEFAULT_API_BASE;
     if (!apiCredential) apiCredential = DEFAULT_API_CREDENTIAL;
   }
 } catch { /* 忽略 */ }
@@ -218,6 +270,7 @@ function requestXHR<T>(
     xhr.withCredentials = true;
     const headers = init.headers as Record<string, string> | undefined;
     if (headers) for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    if (sessionToken) xhr.setRequestHeader('x-cv-token', sessionToken);
     if (onUpload && xhr.upload) {
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && e.total > 0) onUpload(e.loaded, e.total);
@@ -274,6 +327,7 @@ async function request<T>(url: string, init?: RequestInit, retried = false, time
     const base = getApiBase();
     res = await fetchWithTimeout(base ? withBackendCredential(`${base}${url}`) : url, {
       ...init,
+      headers: authHeaders(init),
       // 跨域（GitHub Pages → 固定托管后端）也要带会话 cookie，否则登录态无法保持
       credentials: 'include',
     }, timeoutMs);
@@ -327,6 +381,10 @@ async function request<T>(url: string, init?: RequestInit, retried = false, time
     const message = (data as { error?: string })?.error || res.statusText || '请求失败';
     throw new Error(message);
   }
+  // 登录 / 注册 / 验证码登录接口都会返回会话 token：记下来随请求带 x-cv-token，
+  // WebView / app:// 壳拿不到第三方 cookie 时也能保持登录态。
+  const issued = (data as { token?: unknown })?.token;
+  if (typeof issued === 'string' && issued.length >= 16) setSessionToken(issued);
   return transformResponse(data as T, getShareCode());
 }
 
@@ -678,12 +736,12 @@ export const social = {
     }>('/api/auth/status'),
 
   register: (body: { email: string; password: string; name?: string }) =>
-    request<{ user: User; first: boolean }>('/api/auth/register', {
+    request<{ user: User; first: boolean; token?: string }>('/api/auth/register', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
 
   login: (body: { email: string; password: string }) =>
-    request<{ user: User }>('/api/auth/login', {
+    request<{ user: User; token?: string }>('/api/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
 
@@ -719,7 +777,7 @@ export const social = {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
 
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }).finally(() => setSessionToken('')),
 
   me: () => request<{ user: User; comics: ComicSummary[]; postCount: number }>('/api/me'),
 
@@ -1480,3 +1538,80 @@ export function shareExportUrl(token: string, format: string, chapterIds?: strin
   if (password) params.set('password', password);
   return absoluteUrl(`/api/share/${token}/export?${params.toString()}`);
 }
+
+/* ====================== 云盘式文件分享（v120） ====================== */
+export interface DriveFile {
+  id: string;
+  ownerId: string;
+  name: string;
+  size: number;
+  mime: string;
+  ext: string;
+  createdAt: number;
+  downloadUrl: string;
+}
+export interface DriveShare {
+  token: string;
+  title: string;
+  allowDownload: boolean;
+  expiresAt: number | null;
+  hasPassword: boolean;
+  fileCount: number;
+  createdAt: number;
+  rev: number;
+  subscriberCount: number;
+  url: string;
+}
+export interface DriveShareDetail {
+  token: string;
+  title: string;
+  allowDownload: boolean;
+  expiresAt: number | null;
+  hasPassword: boolean;
+  rev: number;
+  needPassword?: boolean;
+  files: { id: string; name: string; size: number; mime: string; ext: string; createdAt: number }[];
+  owner: { id: string; name: string; avatar: string } | null;
+  subscribed: boolean;
+}
+export interface DriveSubscription {
+  id: string;
+  shareToken: string;
+  createdAt: number;
+  lastRev: number;
+  rev: number;
+  hasUpdate: boolean;
+  title: string;
+  owner: { id: string; name: string; avatar: string } | null;
+  url: string;
+}
+
+export const drive = {
+  files: () => request<{ files: DriveFile[] }>('/api/drive/files'),
+  /** 上传文件（FormData，字段名 files，可多个） */
+  upload: (form: FormData) => request<{ files: DriveFile[]; rejected?: string[] }>('/api/drive/upload', {
+    method: 'POST', body: form,
+  }, false, 600000),
+  remove: (id: string) => request<{ ok: boolean }>(`/api/drive/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  shares: () => request<{ shares: DriveShare[] }>('/api/drive/shares'),
+  createShare: (body: { fileIds: string[]; title?: string; allowDownload?: boolean; expiresAt?: number; password?: string; clearPassword?: boolean; token?: string }) =>
+    request<{ ok: boolean; token: string; url: string; rev: number }>('/api/drive/share', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  deleteShare: (token: string) => request<{ ok: boolean }>(`/api/drive/share/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+  shareDetail: (token: string, password?: string) =>
+    request<DriveShareDetail>(`/api/drive/s/${encodeURIComponent(token)}${password ? `?pw=${encodeURIComponent(password)}` : ''}`),
+  saveToMine: (token: string, fileIds?: string[]) => request<{ ok: boolean; saved: number }>(
+    `/api/drive/s/${encodeURIComponent(token)}/save`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileIds }),
+    }),
+  subscribe: (token: string, subscribe: boolean) => request<{ ok: boolean; subscribed: boolean }>(
+    `/api/drive/s/${encodeURIComponent(token)}/subscribe`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscribe }),
+    }),
+  subscriptions: () => request<{ subscriptions: DriveSubscription[] }>('/api/drive/subscriptions'),
+  markRead: (id: string) => request<{ ok: boolean }>(`/api/drive/subscriptions/${encodeURIComponent(id)}/read`, { method: 'POST' }),
+  /** 文件下载直链（绝对地址，跨域部署可用） */
+  downloadUrl: (id: string) => absoluteUrl(`/api/drive/download/${encodeURIComponent(id)}`),
+  sharePageUrl: (token: string) => `${location.origin}${location.pathname.replace(/\/$/, '')}/drive/s/${encodeURIComponent(token)}`,
+};

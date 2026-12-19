@@ -351,7 +351,7 @@ function cfg() {
     // v16：按原文字体类型还原。auto=跟随模型识别的 fontType（sans/serif/hand/decor）；
     // 也可强制指定某一类。用户反馈「字体全一样」——原文明朝体/圆体/手写体应分别还原。
     fontAuto: t.fontAuto !== false,
-    fontTypeForce: ['auto', 'sans', 'serif', 'hand', 'decor'].includes(String(t.fontTypeForce || '')) ? String(t.fontTypeForce) : 'auto',
+    fontTypeForce: ['auto', 'sans', 'serif', 'hand', 'decor', 'round', 'kai', 'ming', 'mono', 'gothic'].includes(String(t.fontTypeForce || '')) ? String(t.fontTypeForce) : 'auto',
     fontSizeOffset: Number(t.fontSizeOffset) || 0,
     inkColor: String(t.inkColor || '#111111'),
     useOutline: t.useOutline !== false,
@@ -1099,7 +1099,7 @@ function parseRegions(raw, width, height) {
     const glow = !!(it.glow || it.shadow);
     const effect = ['none', 'sound', 'explosion', 'speed', 'outline'].includes(String(it.effect || '')) ? String(it.effect) : 'none';
     // v16：字体风格 + 渐变（忠实还原原文字体，不再全部一个字体）
-    const fontType = ['sans', 'serif', 'hand', 'decor'].includes(String(it.fontType || '')) ? String(it.fontType) : 'sans';
+    const fontType = ['sans', 'serif', 'hand', 'decor', 'round', 'kai', 'ming', 'mono', 'gothic'].includes(String(it.fontType || '')) ? String(it.fontType) : 'sans';
     const gradient = ['none', 'linear'].includes(String(it.gradient || '')) ? String(it.gradient) : 'none';
     let gradientColor = '';
     const rawGrad = it.gradientColor ?? it.color2 ?? it.gradientTo;
@@ -1374,7 +1374,7 @@ function inpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 
  *      e. 若笔画占比过高（>58%，判为整框彩色而非文字），退回中位色兜底，避免毁图。
  *   这样线上不再出现「色块直接挡」，白色/彩色气泡都能保住原底。
  * ========================================================================== */
-function glyphInpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 3) {
+function glyphInpaintRegions(ctx, width, height, regions, eraseMode = 'smart', pad = 7) {
   if (eraseMode === 'off' || !regions.length) return;
   const img = ctx.getImageData(0, 0, width, height);
   const data = img.data;
@@ -1412,8 +1412,10 @@ function glyphInpaintRegions(ctx, width, height, regions, eraseMode = 'smart', p
       const R = px[i * 3], G = px[i * 3 + 1], B = px[i * 3 + 2];
       if (R > 206 && G > 206 && B > 206 && Math.max(R, G, B) - Math.min(R, G, B) < 30) nearWhite++;
     }
-    if (nearWhite / N >= 0.55) {
-      // 白气泡：整框纯白（保留 base 的近白值，避免灰边）
+    if (nearWhite / N >= 0.42) {
+      // 白气泡：整框纯白（保留 base 的近白值，避免灰边）。
+      // v120：阈值 0.55→0.42，覆盖「米白/浅灰气泡 + 大量黑字」被误判为纹理框、只擦 ink 留残影的情况。
+      // 纯白填充是零噪点、零毁图的最干净方案，宁可多填白也不要留原文笔画。
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const d = cidx(x1 + x, y1 + y);
         data[d] = 255; data[d + 1] = 255; data[d + 2] = 255;
@@ -1715,10 +1717,16 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
       serif: '"CV Serif","Noto Serif CJK SC",serif',
       hand: '"CV Kai","AR PL UKai CN",serif',
       decor: '"CV Sans","Noto Sans CJK SC",sans-serif',
+      // v120 新增字体档位：用户「字体多加」诉求，覆盖常见汉化风格
+      round: '"WenQuanYi Zen Hei","Noto Sans CJK SC",sans-serif',   // 圆体
+      kai: '"AR PL UKai CN","Noto Serif CJK SC",serif',             // 楷体
+      ming: '"AR PL UMing CN","Noto Serif CJK SC",serif',           // 明朝体
+      mono: '"Noto Sans Mono CJK SC",monospace',                     // 等宽
+      gothic: '"Noto Sans CJK JP","Noto Sans CJK SC",sans-serif',   // 日式ゴシック
     };
     const chosenType = conf.fontAuto !== false && conf.autoStyle
       ? (r.fontType || 'sans')
-      : (['sans', 'serif', 'hand', 'decor'].includes(conf.fontTypeForce) && conf.fontTypeForce !== 'auto' ? conf.fontTypeForce : 'sans');
+      : (['sans', 'serif', 'hand', 'decor', 'round', 'kai', 'ming', 'mono', 'gothic'].includes(conf.fontTypeForce) && conf.fontTypeForce !== 'auto' ? conf.fontTypeForce : 'sans');
     const family = conf.fontAuto !== false && conf.autoStyle ? FONT_BY_TYPE[chosenType] : conf.fontFamily;
     const fontOf = (size) => `${heavy ? 'bold ' : ''}${size}px ${family}`;
     // 倾斜：原文斜体或速度线特效字
@@ -1742,27 +1750,31 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     if (r.vertical) {
       // 竖排：从右到左分列，每列从上到下。字号 = min(列宽, 单列高度容量, 全页硬上限)
       const chars = [...text];
-      // Venera 式填满：二分找最大字号，使 cols*perCol >= 字数，且不超过框宽与全页硬上限
+      // v120：竖排同样根治堆砌——列距/行距可压缩（最小 size*0.86），保证 cols*perCol 恒 >= 字数，
+      // 所有字都落在框内，不再出现字数多于容量时溢出到相邻气泡的乱象；字号下限 6px。
       const vFits = (size) => {
-        const cols = Math.max(1, Math.floor(W / (size + 1)));
-        const perCol = Math.max(1, Math.floor((H - 2) / (size + 1)));
-        return cols * perCol >= chars.length && size + 1 <= W;
+        const cols = Math.max(1, Math.floor(W / size));
+        const perCol = Math.max(1, Math.ceil(chars.length / cols));
+        const stepY = (H - 2) / perCol;
+        return size <= W && stepY >= size * 0.86;
       };
-      let lo = 8, hi = Math.max(8, Math.floor(fxCap));
-      let fontSize = 8;
+      let lo = 6, hi = Math.max(6, Math.floor(fxCap));
+      let fontSize = 6;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         if (vFits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
-      fontSize = clamp(fontSize + (r.fontSizeOffset ?? conf.fontSizeOffset), 8, Math.max(8, Math.floor(fxCap)));
+      fontSize = clamp(fontSize + (r.fontSizeOffset ?? conf.fontSizeOffset), 6, Math.max(6, Math.floor(fxCap)));
       ctx.font = fontOf(fontSize);
-      const cols = Math.max(1, Math.floor(W / (fontSize + 1)));
-      const perCol = Math.max(1, Math.floor((H - 2) / (fontSize + 1)));
+      const cols = Math.max(1, Math.floor(W / fontSize));
+      const perCol = Math.max(1, Math.ceil(chars.length / cols));
+      const stepY = Math.min(fontSize + 1, (H - 2) / perCol);
       let idx = 0;
       for (let c = 0; c < cols && idx < chars.length; c++) {
-        const cx = r.x2 - (c + 1) * (fontSize + 1);
+        // 列从右往左；多出来的空列不渲染
+        const cx = r.x2 - (c + 1) * fontSize;
         for (let row = 0; row < perCol && idx < chars.length; row++, idx++) {
-          drawChar(ctx, chars[idx], cx, r.y1 + row * (fontSize + 1), style, conf, fontSize);
+          drawChar(ctx, chars[idx], cx, r.y1 + row * stepY, style, conf, fontSize);
         }
       }
     } else {
@@ -1771,31 +1783,36 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
       // 在 [MIN, FONT_CAP] 内找最大 size，使 ceil(chars/perLine)*(size+行距) <= H 且每行宽度<=W。
       const chars = [...text];
       const n = chars.length;
+      // v120「堆砌错乱」根治：旧逻辑字号锁死 8px 后用固定 lineH=size+2 逐行 y 累加，
+      // 字多框小时总高远超框高 → 文字溢出框外、叠到相邻气泡 = 用户截图里的一团乱麻。
+      // 新逻辑：行距可压缩（最小 size*0.86），保证 blockH 恒 <= 框高，文字块永远居中落在框内；
+      // 字号下限放到 6px，给密集短句更多空间；实在挤仍优先「框内紧凑」而非「溢出堆砌」。
       const fits = (size) => {
         const perLine = Math.max(1, Math.floor((W - 4) / size));
         const lines = Math.ceil(n / perLine);
-        return lines * (size + 2) <= H + 4 && size <= W;
+        const lineH = Math.min(size + 2, H / Math.max(1, lines));
+        return size <= W && lineH >= size * 0.86;
       };
       // 页边署名/版权行（整框落在顶部/底部 5% 内）用更小的字号上限：
       // 实测红字署名被渲染成 58px 撑满整行、顶到页边，远大于原著的小署名；
       // 缩小到 55% 既贴字又精致，正文气泡不受影响（气泡不会落在页边 5% 内）。
       const isEdgeNote = pageHeight > 0 && (r.y2 < pageHeight * 0.05 || r.y1 > pageHeight * 0.95);
-      const cap = isFxBox ? Math.floor(fxCap) : (isEdgeNote ? Math.max(10, Math.floor(FONT_CAP * 0.55)) : Math.max(8, Math.floor(FONT_CAP)));
-      let lo = 8, hi = cap;
-      // 若字号 8 都放不下（字太多框太小），维持 8 并通过 increased line 显示，不无限缩
-      let fontSize = 8;
+      const cap = isFxBox ? Math.floor(fxCap) : (isEdgeNote ? Math.max(10, Math.floor(FONT_CAP * 0.55)) : Math.max(6, Math.floor(FONT_CAP)));
+      let lo = 6, hi = cap;
+      let fontSize = 6;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         if (fits(mid)) { fontSize = mid; lo = mid + 1; } else hi = mid - 1;
       }
       // 用户字号微调（只影响正向体验，不突破硬上限）
-      fontSize = clamp(fontSize + (r.fontSizeOffset ?? conf.fontSizeOffset), 8, cap);
+      fontSize = clamp(fontSize + (r.fontSizeOffset ?? conf.fontSizeOffset), 6, cap);
       ctx.font = fontOf(fontSize);
       const perLine = Math.max(1, Math.floor((W - 4) / fontSize));
-      let idx = 0;
-      const lineH = fontSize + 2;
-      const blockH = Math.ceil(chars.length / perLine) * lineH;
+      const lines = Math.ceil(n / perLine);
+      const lineH = Math.min(fontSize + 2, H / Math.max(1, lines));
+      const blockH = lines * lineH;
       let y = r.y1 + Math.max(0, (H - blockH) / 2);
+      let idx = 0;
       while (idx < chars.length) {
         const seg = chars.slice(idx, idx + perLine).join('');
         const tw = ctx.measureText(seg).width;
@@ -2214,6 +2231,9 @@ async function translateBuffer(buf, conf) {
 
 /** v114：基于「消字底图 + 用户编辑后的框数据」重新渲染译文（译后编辑核心）。 */
 async function renderEdited(buf, meta, edits, conf) {
+  // 编辑重渲染：用户显式选了字体/特效/渐变/描边，必须让这些字段生效，
+  // 因此强制打开 autoStyle/fontAuto/useOutline，忽略全局「自动样式」开关。
+  conf = { ...conf, autoStyle: true, fontAuto: true, useOutline: true };
   const cv = await getCanvas();
   if (!cv) throw new Error('当前环境未安装图像处理模块');
   const { loadImage, createCanvas } = cv;
@@ -2224,12 +2244,26 @@ async function renderEdited(buf, meta, edits, conf) {
   const regions = (meta.regions || []).map((r, i) => {
     const e = (edits && edits[i]) || {};
     const translation = e.hide ? '' : String(e.translation != null ? e.translation : r.translation);
+    // v120：编辑支持位置偏移（dx/dy，按原图像素），把译文框整体挪到正确位置，
+    // 解决「识别框偏了、译文盖错地方」——这是用户「调位置」诉求的核心。
+    const dx = Number(e.dx) || 0, dy = Number(e.dy) || 0;
     return {
       ...r,
+      x1: r.x1 + dx, y1: r.y1 + dy, x2: r.x2 + dx, y2: r.y2 + dy,
       translation,
       keepOriginal: !!r.keepOriginal || !translation,
       color: e.color != null ? e.color : r.color,
       fontSizeOffset: Number(e.fontSizeOffset) || 0,
+      // 字体 / 特效 / 渐变 / 描边 / 字重：编辑器可覆盖，未改则沿用识别结果
+      fontType: e.fontType != null ? e.fontType : r.fontType,
+      effect: e.effect != null ? e.effect : r.effect,
+      gradient: e.gradient != null ? e.gradient : r.gradient,
+      gradientColor: e.gradientColor != null ? e.gradientColor : r.gradientColor,
+      stroke: e.stroke != null ? e.stroke : r.stroke,
+      bold: e.bold != null ? e.bold : r.bold,
+      italic: e.italic != null ? e.italic : r.italic,
+      glow: e.glow != null ? e.glow : r.glow,
+      vertical: e.vertical != null ? e.vertical : r.vertical,
     };
   });
   // 编辑重渲染时不再铺 backdrop（底图已消字干净，重复铺会发灰）；仅渲染译文

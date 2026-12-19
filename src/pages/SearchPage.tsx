@@ -1494,6 +1494,15 @@ function MediaCard({ m, pref, onOpen, onTagClick }: { m: UniversalMedia; pref: L
         <span>{m.year || '—'}</span>
         {m.countryZh && m.countryZh !== m.country && <span>· {m.countryZh}</span>}
         {watch.length > 0 && <span className="media-watch"><Icon name="play" size={10} /> {watch.length} 个观看源</span>}
+        {/* v120：检索卡片直达链接——内容在在线来源有页面时，给一个直达按钮（不打断卡片打开详情）。
+            优先用第一个观看/在线源链接，退回元数据站 sourceUrl；仅当有链接时显示。 */}
+        {(watch[0]?.url || m.sourceUrl) && (
+          <a className="media-direct-link" href={watch[0]?.url || m.sourceUrl} target="_blank" rel="noreferrer"
+            title={`直达在线来源：${watch[0]?.site || m.source}`}
+            onClick={(e) => e.stopPropagation()}>
+            <Icon name="link" size={11} /> 直达
+          </a>
+        )}
       </div>
     </div>
   );

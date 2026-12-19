@@ -689,14 +689,18 @@ export function ReaderView({
     setTranslateOn(true);
     setTranslateView('auto');
     setTranslating(new Set(todo.map((x) => tkey(x.ci, x.idx))));
+    // v120：驱动全局进度浮窗，用户离开阅读器也能看到「翻译中 N/M 页」进度条。
+    pretranslate.beginLive(todo.length, title, `${chapters[todo[0].ci]?.title || '本页'} · 第 ${todo[0].idx + 1} 页`);
     // 真实漫画页要「视觉模型定位文字 + 文本模型翻译 + 补图」，单页通常 30 秒~2 分多钟，
     // 顶栏会显示「翻译中 N」。提前告知，避免用户以为卡死而反复点/退出导致前功尽弃。
-    toast('正在 AI 翻译，单页约需 1~2 分钟，顶栏「翻译中」消失即完成，请勿退出');
+    toast('正在 AI 翻译，单页约需 1~2 分钟，右下角进度条走完即完成，请勿退出');
     let ok = 0, fail = 0;
     for (const { ci, idx, p } of todo) {
       if (await translateOne(ci, idx, p, true)) ok += 1; else fail += 1;
+      pretranslate.progressLive(ok, fail, `${chapters[ci]?.title || '本页'} · 第 ${idx + 1} 页`);
     }
     setTranslating(new Set());
+    pretranslate.endLive(ok, fail);
     if (fail && !ok) toast('翻译失败：后端未响应或图源不可达，请检查翻译服务或设置', 'err');
     else if (fail) toast(`已翻译 ${ok} 页，${fail} 页失败（可点「重翻」单独重试）`, 'err');
     else if (ok) toast(`已翻译当前页 ${ok} 张（译文在原位显示，可切换原文/译文）`);
@@ -738,17 +742,21 @@ export function ReaderView({
       setTranslateOn(true);
       setTranslateView(scope === 'all' ? 'auto' : 'translated');
       setTranslating(new Set(pages.map((x) => tkey(x.ci, x.idx))));
+      pretranslate.beginLive(pages.length, title, `${scope === 'page' ? '本页' : scope === 'chapter' ? '本章' : '全书'}重翻`);
       let ok = 0, fail = 0;
       for (const { ci, idx, p } of pages) {
         if (await translateOne(ci, idx, p, true)) ok += 1; else fail += 1;
+        pretranslate.progressLive(ok, fail, `第 ${idx + 1}/${pages.length} 页`);
       }
       setTranslating(new Set());
+      pretranslate.endLive(ok, fail);
       healFailStreak.current = 0;
       toast(fail
         ? `重翻完成：成功 ${ok} 页，失败 ${fail} 页（可能是翻译服务暂不可用）`
         : `已用新引擎重翻 ${ok} 页`);
     } catch (err) {
       setTranslating(new Set());
+      pretranslate.endLive(0, 0);
       toast(`重翻失败：${(err as Error)?.message || ''}`, 'err');
     }
   }

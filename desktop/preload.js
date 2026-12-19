@@ -2,7 +2,12 @@
 /** 本地界面专用桥：只暴露最小 API，页面拿不到 Node 能力 */
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const VERSION = '3.4.0.105.0';
+/** 在页面脚本运行前同步拿到后端地址 / 网关凭据（打包界面靠它直接连服务器，不再探测） */
+let cvBoot = { apiBase: '', apiCredential: '', token: '' };
+try { cvBoot = ipcRenderer.sendSync('cv:boot') || cvBoot; } catch { /* 忽略 */ }
+contextBridge.exposeInMainWorld('cvBoot', cvBoot);
+
+const VERSION = '3.4.0.106.0';
 
 contextBridge.exposeInMainWorld('cvApp', {
   version: VERSION,

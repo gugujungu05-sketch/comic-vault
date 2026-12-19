@@ -81,6 +81,22 @@ class PretranslateManager {
     this.patch({ canceled: true, currentLabel: '' });
   }
 
+  /**
+   * 实时翻译任务上报（v120）：阅读器内点「翻译当前页/重翻」时用它驱动全局进度浮窗。
+   * 与 enqueue 的区别：调用方自己逐页翻译（要写缓存、切视图、saveMap），这里只负责进度显示。
+   * beginLive 开一轮；progressLive 更新当前进度；endLive 收尾。
+   */
+  beginLive(total: number, comicTitle: string, label = '本页翻译') {
+    this.cancelFlag = false;
+    this.patch({ running: true, canceled: false, done: 0, failed: 0, total, currentLabel: label, comicTitle });
+  }
+  progressLive(done: number, failed: number, label: string) {
+    this.patch({ done, failed, currentLabel: label });
+  }
+  endLive(done: number, failed: number) {
+    this.patch({ running: false, done, failed, currentLabel: '', comicTitle: '' });
+  }
+
   private async run() {
     if (this.running) return;
     this.running = true;

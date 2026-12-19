@@ -46,6 +46,7 @@ import { registerOnline } from './online.js';
 import { registerTranslation } from './translate.js';
 import { registerUniversalSearch } from './universal-search.js';
 import { registerUpdates } from './updates.js';
+import { registerDrive } from './drive.js';
 import { storePage } from './page-store.js';
 import { snapshotChapter, undoChapter, undoStatus, clearUndo, snapshotChapterMerge, undoChapterMerge, mergeUndoStatus } from './page-undo.js';
 import { recordActivity, recordUpload } from './activity.js';
@@ -139,6 +140,12 @@ const upload = multer({
 const plazaUpload = multer({
   dest: TMP_DIR,
   limits: { fileSize: 60 * 1024 * 1024, files: 12 },
+});
+
+/** 网盘文件：单文件 500MB，单次最多 20 个（v120 云盘式分享） */
+const driveUpload = multer({
+  dest: TMP_DIR,
+  limits: { fileSize: 500 * 1024 * 1024, files: 20 },
 });
 
 const IMAGE_RE = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?)$/i;
@@ -2865,6 +2872,8 @@ registerOnline(app, {
 registerTranslation(app);
 registerUniversalSearch(app);
 registerUpdates(app);
+/* 云盘式文件分享：网盘 / 转存 / 订阅更新提醒（v120） */
+registerDrive(app, { uploadDrive: driveUpload.array('files', 20) });
 
 /* ------------------------ 可安装应用清单 & 客户端运行时 ------------------------ */
 

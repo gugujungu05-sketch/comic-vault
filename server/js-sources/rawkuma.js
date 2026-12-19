@@ -189,6 +189,10 @@ class Rawkuma extends ComicSource {
             try {
                 const images = [];
                 const seen = new Set();
+                // v120：章节详情页顶部会重复展示「作品封面」，旧逻辑把它当正文第一页抓进来，
+                // 排序时封面文件名无数字→排第一→每话缩略图都显示整本书封面。这里主动剔除。
+                const bookCover = String(book?.cover || "").trim();
+                const coverFile = bookCover ? (bookCover.split("/").pop() || "").split("?")[0] : "";
                 for (const img of doc.querySelectorAll('img[src]')) {
                     let src = String(img.attributes.src || "").trim();
                     const real = img.attributes["data-src"] || img.attributes["data-lazy-src"] || src;
@@ -197,6 +201,12 @@ class Rawkuma extends ComicSource {
                     if (/logo|\.svg/i.test(src)) continue;
                     src = this.abs(src, this.baseUrl);
                     if (seen.has(src)) continue;
+                    // 与作品封面同址 → 跳过（避免每话封面都是整本书封面）
+                    if (bookCover && src === bookCover) continue;
+                    const thisFile = (src.split("/").pop() || "").split("?")[0];
+                    if (coverFile && thisFile === coverFile) continue;
+                    // 封面常见命名：作品名本体图（非数字序号页），如 Odaroku.jpg / cover / thumbnail
+                    if (/cover|thumbnail|thumb|poster/i.test(thisFile)) continue;
                     seen.add(src);
                     images.push(src);
                 }

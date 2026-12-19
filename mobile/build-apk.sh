@@ -55,6 +55,14 @@ for name, script in [('index.html', 'app.js'), ('reader.html', 'reader.js')]:
 print('本地界面已适配 Android 桥：%s' % ', '.join(sorted(os.listdir(d))))
 PYBRIDGE
 
+echo "==> [2b/7] 打包网站同款界面（Vite 构建产物 dist/）到 assets/site"
+# 客户端默认加载的就是这份打包在 APK 里的网站界面（appassets.androidplatform.net 拦截提供），
+# 不是远程网页：断网也能进界面，不再像 PWA 网页快捷方式。
+rm -rf "$OUT/assets/site"
+mkdir -p "$OUT/assets/site"
+cp -f "$HERE/../dist/index.html" "$HERE/../dist/sw.js" "$OUT/assets/site/"
+cp -rf "$HERE/../dist/assets" "$HERE/../dist/icons" "$OUT/assets/site/"
+
 echo "==> [2/7] 链接资源并生成 R.java (aapt2 link)"
 mapfile -t FLATS < <(find "$OUT/compiled" -name '*.flat' | sort)
 "$BT/aapt2" link \

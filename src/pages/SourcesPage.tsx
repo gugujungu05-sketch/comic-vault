@@ -1272,6 +1272,13 @@ export default function SourcesPage() {
                 <div key={i} className="comic-card" style={{ cursor: 'pointer' }} onClick={() => openComic(r)}>
                   <div className="cover">
                     <CoverImage src={r.cover ? coverUrl(r.sourceId || activeId, r.cover) : ''} title={r.title} />
+                    {/* v120：在线来源结果直达原站链接（点击不触发openComic） */}
+                    {r.link && (
+                      <a className="comic-card-direct" href={r.link} target="_blank" rel="noreferrer"
+                        title="直达在线来源原页面" onClick={(e) => e.stopPropagation()}>
+                        <Icon name="link" size={12} /> 直达
+                      </a>
+                    )}
                   </div>
                   <div className="card-body">
                     <div className="card-title">{r.title}</div>

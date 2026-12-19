@@ -10,6 +10,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.AssetManager;
 import android.content.ContentValues;
 import android.provider.MediaStore;
 import android.media.MediaScannerConnection;
@@ -79,8 +80,16 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1001;
     /** 独立客户端「多选导入」使用的原生文件选择器 */
     private static final int REQ_PICK_IMPORT = 1002;
-    private static final String APP_VERSION = "3.4.0.107.0";
+    private static final String APP_VERSION = "3.4.0.108.0";
     private static final String LOCAL_APP_URL = "file:///android_asset/app/index.html";
+    /**
+     * 网站同款界面（Vite 构建产物 dist/）打包进 APK 的 assets/site/，由本类在
+     * shouldInterceptRequest 里按这个虚拟域名提供——界面 100% 与网站一致，
+     * 但不是「直接打开远程网站」：断网也能进界面，资源全来自安装包，
+     * 不再像网页快捷方式（PWA）那样只是浏览器壳。
+     */
+    private static final String SITE_ORIGIN = "https://appassets.androidplatform.net";
+    private static final String SITE_URL = SITE_ORIGIN + "/comic-vault/";
     private static final String DRIVE_ZIP_URL = "https://www.workbuddy.cn/space/d/owdGBbPU0yzY2UrQGvierZ";
     private static final String KEY_UPDATE_HINT = "last_update_hint";
 
@@ -209,8 +218,11 @@ public class MainActivity extends Activity {
                 if ("file".equalsIgnoreCase(scheme)) return false;
                 if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
                     String host = uri.getHost();
-                    String baseHost = Uri.parse(currentUrl).getHost();
-                    if (host != null && host.equalsIgnoreCase(baseHost)) return false;
+                    if (host != null && host.equalsIgnoreCase(Uri.parse(SITE_URL).getHost())) return false;
+                    // 同后端域名的链接也留在应用内（安装包 / 图片下载等交给 DownloadListener），
+                    // 只有真正的外部网站才跳系统浏览器。
+                    String apiHost = Uri.parse(prefs().getString(KEY_URL, DEFAULT_URL)).getHost();
+                    if (host != null && host.equalsIgnoreCase(apiHost)) return false;
                 }
                 openExternally(uri);
                 return true;
@@ -219,6 +231,9 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                if (uri != null && SITE_ORIGIN.equalsIgnoreCase(uri.getScheme() + "://" + uri.getHost())) {
+                    return serveBundledSite(uri);
+                }
                 if (uri != null && "/sw.js".equals(uri.getPath())) {
                     return new WebResourceResponse(
                             "application/javascript", "utf-8",
@@ -338,6 +353,61 @@ public class MainActivity extends Activity {
                 openExternally(Uri.parse(url));
             }
         });
+    }
+
+    /** 把打包在 APK assets/site/ 的网站同款界面按请求路径返回；前端路由回落到 index.html */
+    private WebResourceResponse serveBundledSite(Uri uri) {
+        String path = uri.getPath() == null ? "/" : uri.getPath();
+        final String prefix = "/comic-vault/";
+        if (path.startsWith(prefix)) path = path.substring(prefix.length());
+        else if (path.equals("/comic-vault")) path = "";
+        if (path.startsWith("/")) path = path.substring(1);
+        if (path.isEmpty()) path = "index.html";
+        String mime = mimeOf(path);
+        try {
+            AssetManager am = getAssets();
+            java.io.InputStream is;
+            try {
+                is = am.open("site/" + path);
+            } catch (Exception notFound) {
+                // 带扩展名的资源缺失按 404；其余（/comic/xxx、/read/xxx 等前端路由）回落 index.html
+                if (path.contains(".")) {
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
+                            new java.util.HashMap<>(), new ByteArrayInputStream(new byte[0]));
+                }
+                is = am.open("site/index.html");
+                mime = "text/html";
+            }
+            if (mime == null) mime = "application/octet-stream";
+            return new WebResourceResponse(mime, isTextMime(mime) ? "utf-8" : null, 200, "OK",
+                    new java.util.HashMap<>(), is);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String mimeOf(String path) {
+        String p = path.toLowerCase();
+        if (p.endsWith(".html") || p.endsWith(".htm")) return "text/html";
+        if (p.endsWith(".js") || p.endsWith(".mjs")) return "application/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".gif")) return "image/gif";
+        if (p.endsWith(".ico")) return "image/x-icon";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".woff")) return "font/woff";
+        if (p.endsWith(".ttf")) return "font/ttf";
+        if (p.endsWith(".txt")) return "text/plain";
+        return null;
+    }
+
+    private static boolean isTextMime(String mime) {
+        return mime.startsWith("text/") || mime.contains("javascript")
+                || mime.contains("json") || mime.contains("svg");
     }
 
     private void openExternally(Uri uri) {
@@ -662,7 +732,15 @@ public class MainActivity extends Activity {
             try {
                 String saved = prefs().getString(KEY_THEME, "dark");
                 if (!VALID_THEMES.contains(saved)) saved = "dark";
+                // 前端（打包在本地的网站同款界面）模块加载时会同步读这里，
+                // 拿到后端地址与网关凭据后直接发 API 请求，不用等探测。
+                Uri srv = Uri.parse(prefs().getString(KEY_URL, DEFAULT_URL));
+                String apiBase = srv.getScheme() + "://" + srv.getHost()
+                        + (srv.getPort() > 0 ? ":" + srv.getPort() : "");
+                String cred = srv.getQueryParameter("sharecode");
                 return new JSONObject().put("server", currentUrl)
+                        .put("apiBase", apiBase)
+                        .put("apiCredential", cred == null ? "" : cred)
                         .put("mode", "remote")
                         .put("theme", saved).put("version", APP_VERSION).toString();
             } catch (Exception e) { return "{}"; }
@@ -730,20 +808,16 @@ public class MainActivity extends Activity {
             return "{}";
         }
 
-        /** 构造网站阅读器 URL：当前站点 origin + /read/{comic}?chapter={chapter}&sharecode=... */
+        /** 构造阅读器 URL：本地打包站点 + /read/{comic}?chapter={chapter}（SPA 路由由拦截回落 index.html） */
         private String readerUrl(String comic, String chapter) {
-            Uri base = Uri.parse(currentUrl);
-            Uri.Builder b = base.buildUpon();
-            // path 用 appendEncodedPath，先清掉原站点可能带的 path（app.workbuddy.host 根路径）
-            b.path("").appendEncodedPath("read").appendEncodedPath(String.valueOf(comic));
-            String code = base.getQueryParameter("sharecode");
+            Uri.Builder b = Uri.parse(SITE_URL).buildUpon();
+            b.appendEncodedPath("read").appendEncodedPath(String.valueOf(comic));
             if (chapter != null && !chapter.trim().isEmpty()) b.appendQueryParameter("chapter", chapter);
-            if (code != null) b.appendQueryParameter("sharecode", code);
             return b.build().toString();
         }
 
         @JavascriptInterface public String closeReader() {
-            runOnUiThread(() -> web.loadUrl(isLocalUi() ? LOCAL_APP_URL : currentUrl));
+            runOnUiThread(() -> web.loadUrl(SITE_URL));
             return "{}";
         }
 
@@ -898,15 +972,14 @@ public class MainActivity extends Activity {
         loadFailed = false;
         errorView.setVisibility(View.GONE);
         loadingView.setVisibility(View.VISIBLE);
-        boolean useLocal = isLocalUi();
-        if (loadingUrlText != null) loadingUrlText.setText(useLocal ? LOCAL_APP_URL : currentUrl);
-        // 默认直接加载网站（与网页/桌面端 100% 一致，异步 fetch 不卡顿）；
-        // 仅当用户在设置里明确切到「本地界面」时才加载打包的旧界面。
-        web.loadUrl(useLocal ? LOCAL_APP_URL : currentUrl);
+        if (loadingUrlText != null) loadingUrlText.setText("正在加载客户端界面…");
+        // 加载打包在 APK 里的网站同款界面（本地虚拟域名，不访问远程网页），
+        // 数据再通过这个界面里的 fetch 连到 currentUrl 指向的后端服务器。
+        web.loadUrl(SITE_URL);
     }
 
     private boolean isLocalUi() {
-        return "local".equals(prefs().getString(KEY_UI_MODE, "web"));
+        return false;
     }
 
     private void setUiMode(String mode) {

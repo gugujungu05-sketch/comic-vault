@@ -144,7 +144,11 @@ function issueSession(req, res, userId) {
   // 跨站（GitHub Pages 等域名 → 隧道/自有域名）请求需要 sameSite:'none' + secure:true 才能携带会话；
   // 本地 http 同源（桌面软件直连 127.0.0.1:8787）保持 lax，避免 secure cookie 在 http 下被浏览器丢弃。
   const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const isHttps = req.secure || fwdProto === 'https' || (req.headers.origin || '').startsWith('https://');
+  const originHdr = String(req.headers.origin || '');
+  // 桌面客户端壳是 app:// 协议、安卓是本地打包站点（https://appassets...）：
+  // 它们相对后端都是跨站，需要 SameSite=None; Secure 才能随 fetch 携带 cookie。
+  const isHttps = req.secure || fwdProto === 'https'
+    || /^https:\/\//i.test(originHdr) || /^app:\/\//i.test(originHdr);
   const secure = !!isHttps;
   res.cookie(COOKIE, token, {
     httpOnly: true,
