@@ -1551,12 +1551,19 @@ export function shareExportUrl(token: string, format: string, chapterIds?: strin
 export interface DriveFile {
   id: string;
   ownerId: string;
+  folderId?: string | null;
   name: string;
   size: number;
   mime: string;
   ext: string;
   createdAt: number;
   downloadUrl: string;
+}
+export interface DriveFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: number;
 }
 export interface DriveShare {
   token: string;
@@ -1596,10 +1603,28 @@ export interface DriveSubscription {
 
 export const drive = {
   files: () => request<{ files: DriveFile[] }>('/api/drive/files'),
-  /** 上传文件（FormData，字段名 files，可多个） */
-  upload: (form: FormData) => request<{ files: DriveFile[]; rejected?: string[] }>('/api/drive/upload', {
+  folders: () => request<{ folders: DriveFolder[] }>('/api/drive/folders'),
+  createFolder: (name: string, parentId?: string | null) =>
+    request<{ folder: DriveFolder }>('/api/drive/folders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parentId: parentId || null }),
+    }),
+  updateFolder: (id: string, body: { name?: string; parentId?: string | null }) =>
+    request<{ folder: DriveFolder }>(`/api/drive/folders/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  deleteFolder: (id: string) => request<{ ok: boolean }>(`/api/drive/folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  moveFiles: (fileIds: string[], folderId: string | null) =>
+    Promise.all(fileIds.map((id) => request<{ file: DriveFile }>(`/api/drive/files/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folderId: folderId || null }),
+    }))),
+  renameFile: (id: string, name: string) =>
+    request<{ file: DriveFile }>(`/api/drive/files/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+    }),
+  /** 上传文件（FormData，字段名 files，可多个；onProgress 回调 0~1） */
+  upload: (form: FormData, onProgress?: (loaded: number, total: number) => void) => requestXHR<{ files: DriveFile[]; rejected?: string[] }>('/api/drive/upload', {
     method: 'POST', body: form,
-  }, false, 600000),
+  }, onProgress),
   remove: (id: string) => request<{ ok: boolean }>(`/api/drive/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   shares: () => request<{ shares: DriveShare[] }>('/api/drive/shares'),
   createShare: (body: { fileIds: string[]; title?: string; allowDownload?: boolean; expiresAt?: number; password?: string; clearPassword?: boolean; token?: string }) =>
@@ -1609,9 +1634,10 @@ export const drive = {
   deleteShare: (token: string) => request<{ ok: boolean }>(`/api/drive/share/${encodeURIComponent(token)}`, { method: 'DELETE' }),
   shareDetail: (token: string, password?: string) =>
     request<DriveShareDetail>(`/api/drive/s/${encodeURIComponent(token)}${password ? `?pw=${encodeURIComponent(password)}` : ''}`),
-  saveToMine: (token: string, fileIds?: string[]) => request<{ ok: boolean; saved: number }>(
+  saveToMine: (token: string, fileIds?: string[], folderId?: string | null) => request<{ ok: boolean; saved: number }>(
     `/api/drive/s/${encodeURIComponent(token)}/save`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileIds }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileIds, folderId: folderId || null }),
     }),
   subscribe: (token: string, subscribe: boolean) => request<{ ok: boolean; subscribed: boolean }>(
     `/api/drive/s/${encodeURIComponent(token)}/subscribe`, {
@@ -1623,3 +1649,37 @@ export const drive = {
   downloadUrl: (id: string) => absoluteUrl(`/api/drive/download/${encodeURIComponent(id)}`),
   sharePageUrl: (token: string) => `${location.origin}${location.pathname.replace(/\/$/, '')}/drive/s/${encodeURIComponent(token)}`,
 };
+
+/** 带进度下载网盘文件：流式读取，onProgress(已收到字节, 总字节)，完成后触发浏览器保存 */
+export async function downloadDriveFile(url: string, filenameHint: string, onProgress: (loaded: number, total: number) => void) {
+  const base = getApiBase();
+  const target = base && url.startsWith('/api/') ? withBackendCredential(`${base}${url}`) : url;
+  const res = await fetch(target, { credentials: 'include', headers: sessionToken ? { 'x-cv-token': sessionToken } : undefined });
+  if (!res.ok) throw new Error(`下载失败（${res.status}）`);
+  const cd = res.headers.get('content-disposition') || '';
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/);
+  let name = filenameHint;
+  try { if (m?.[1]) name = decodeURIComponent(m[1]); } catch { /* 保留原名 */ }
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const blob = await res.blob();
+    triggerSave(blob, name);
+    return;
+  }
+  const chunks: BlobPart[] = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) { chunks.push(value); loaded += value.byteLength; onProgress(loaded, total || loaded); }
+  }
+  triggerSave(new Blob(chunks), name);
+}
+function triggerSave(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  const href = URL.createObjectURL(blob);
+  a.href = href; a.download = name; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 30000);
+}

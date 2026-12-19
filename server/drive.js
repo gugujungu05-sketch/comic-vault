@@ -30,13 +30,13 @@ const ALLOWED_EXT = new Set([
   'xls', 'xlsx', 'ppt', 'pptx', 'json', 'srt', 'ass',
 ]);
 
-function emptyDrive() { return { files: [], shares: [], subscriptions: [] }; }
+function emptyDrive() { return { files: [], folders: [], shares: [], subscriptions: [] }; }
 let cache = null;
 function readDrive() {
   if (cache) return cache;
   try {
     const d = JSON.parse(fs.readFileSync(DRIVE_FILE, 'utf8'));
-    cache = { files: [], shares: [], subscriptions: [], ...d };
+    cache = { files: [], folders: [], shares: [], subscriptions: [], ...d };
   } catch {
     cache = emptyDrive();
     try { fs.writeFileSync(DRIVE_FILE, JSON.stringify(cache, null, 2)); } catch { /* 忽略 */ }
@@ -102,7 +102,7 @@ export function registerDrive(app, { uploadDrive }) {
   // 所有 /api/drive/* 先解析登录态（资源下载路由单独处理）
   router.use(attachUser);
 
-  /** 我的网盘文件列表 */
+  /** 我的网盘文件列表（含 folderId，前端按当前目录过滤） */
   router.get('/files', requireUser, (req, res) => {
     const files = readDrive().files
       .filter((f) => f.ownerId === req.user.id)
@@ -111,11 +111,110 @@ export function registerDrive(app, { uploadDrive }) {
     res.json({ files });
   });
 
-  /** 上传文件到网盘（可多个） */
+  /* ---------------- 文件夹（v131） ---------------- */
+
+  /** 我的文件夹列表 */
+  router.get('/folders', requireUser, (req, res) => {
+    const folders = readDrive().folders
+      .filter((f) => f.ownerId === req.user.id)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    res.json({ folders });
+  });
+
+  function folderBelongsTo(d, id, userId) {
+    return d.folders.find((f) => f.id === id && f.ownerId === userId);
+  }
+
+  /** 新建文件夹（可指定上级，支持嵌套） */
+  router.post('/folders', requireUser, (req, res) => {
+    const name = safeName(String(req.body?.name || '').trim());
+    if (!name || name === 'file') return res.status(400).json({ error: '请输入文件夹名称' });
+    const d = readDrive();
+    const parentId = req.body?.parentId || null;
+    if (parentId && !folderBelongsTo(d, parentId, req.user.id)) return res.status(400).json({ error: '上级文件夹不存在' });
+    const dup = d.folders.some((f) => f.ownerId === req.user.id
+      && (f.parentId || null) === (parentId || null) && f.name === name);
+    if (dup) return res.status(400).json({ error: '同级已有同名文件夹' });
+    const rec = { id: newId('fld'), ownerId: req.user.id, name, parentId: parentId || null, createdAt: Date.now() };
+    d.folders.push(rec);
+    writeDrive();
+    res.json({ folder: rec });
+  });
+
+  /** 重命名 / 移动文件夹（parentId 换位置，带环检测） */
+  router.patch('/folders/:id', requireUser, (req, res) => {
+    const d = readDrive();
+    const folder = folderBelongsTo(d, req.params.id, req.user.id);
+    if (!folder) return res.status(404).json({ error: '文件夹不存在' });
+    if (typeof req.body?.name === 'string') {
+      const name = safeName(req.body.name.trim());
+      if (!name || name === 'file') return res.status(400).json({ error: '名称不合法' });
+      const dup = d.folders.some((f) => f.id !== folder.id && f.ownerId === req.user.id
+        && (f.parentId || null) === (folder.parentId || null) && f.name === name);
+      if (dup) return res.status(400).json({ error: '同级已有同名文件夹' });
+      folder.name = name;
+    }
+    if ('parentId' in (req.body || {})) {
+      const parentId = req.body.parentId || null;
+      if (parentId === folder.id) return res.status(400).json({ error: '不能移动到自己内部' });
+      if (parentId && !folderBelongsTo(d, parentId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
+      // 环检测：沿 parentId 往上走，若走到自己则拒绝
+      let cur = parentId, hops = 0;
+      while (cur) {
+        if (cur === folder.id) return res.status(400).json({ error: '不能移动到自己的子文件夹里' });
+        const p = d.folders.find((f) => f.id === cur);
+        cur = p?.parentId || null;
+        if (++hops > 64) return res.status(400).json({ error: '文件夹层级异常' });
+      }
+      folder.parentId = parentId || null;
+    }
+    writeDrive();
+    res.json({ folder });
+  });
+
+  /** 删除文件夹：内部文件与子文件夹上移到被删文件夹的上级（不丢数据） */
+  router.delete('/folders/:id', requireUser, (req, res) => {
+    const d = readDrive();
+    const folder = folderBelongsTo(d, req.params.id, req.user.id);
+    if (!folder) return res.status(404).json({ error: '文件夹不存在' });
+    const parent = folder.parentId || null;
+    d.folders = d.folders.filter((f) => f.id !== folder.id);
+    for (const f of d.folders) {
+      if (f.ownerId === req.user.id && f.parentId === folder.id) f.parentId = parent;
+    }
+    for (const f of d.files) {
+      if (f.ownerId === req.user.id && f.folderId === folder.id) f.folderId = parent;
+    }
+    writeDrive();
+    res.json({ ok: true, movedTo: parent });
+  });
+
+  /** 移动 / 重命名文件（folderId = null 表示移回根目录） */
+  router.patch('/files/:id', requireUser, (req, res) => {
+    const d = readDrive();
+    const f = d.files.find((x) => x.id === req.params.id && x.ownerId === req.user.id);
+    if (!f) return res.status(404).json({ error: '文件不存在' });
+    if ('folderId' in (req.body || {})) {
+      const folderId = req.body.folderId || null;
+      if (folderId && !folderBelongsTo(d, folderId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
+      f.folderId = folderId || null;
+    }
+    if (typeof req.body?.name === 'string') {
+      const name = safeName(req.body.name.trim());
+      if (!name || name === 'file') return res.status(400).json({ error: '名称不合法' });
+      f.name = name;
+    }
+    writeDrive();
+    res.json({ file: { ...f, downloadUrl: `/api/drive/download/${f.id}` } });
+  });
+
+  /** 上传文件到网盘（可多个，可指定目标文件夹） */
   router.post('/upload', requireUser, uploadDrive, async (req, res) => {
     const incoming = Array.isArray(req.files) ? req.files : [];
     if (!incoming.length) return res.status(400).json({ error: '请选择要上传的文件' });
     const d = readDrive();
+    const folderId = req.body?.folderId || null;
+    if (folderId && !folderBelongsTo(d, folderId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
     const added = [];
     const rejected = [];
     for (const f of incoming) {
@@ -134,6 +233,7 @@ export function registerDrive(app, { uploadDrive }) {
       const rec = {
         id: newId('df'),
         ownerId: req.user.id,
+        folderId: folderId || null,
         name: safeName(origName),
         size: Number(f.size) || 0,
         mime: String(f.mimetype || '').slice(0, 100),
@@ -238,11 +338,13 @@ export function registerDrive(app, { uploadDrive }) {
     });
   });
 
-  /** 转存：登录用户把分享里的文件复制到自己的网盘 */
+  /** 转存：登录用户把分享里的文件复制到自己的网盘（可指定目标文件夹） */
   router.post('/s/:token/save', requireUser, async (req, res) => {
     const d = readDrive();
     const share = d.shares.find((s) => s.token === req.params.token);
     if (!shareOk(share, req)) return res.status(403).json({ error: '分享不可访问' });
+    const folderId = req.body?.folderId || null;
+    if (folderId && !folderBelongsTo(d, folderId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
     const ids = (Array.isArray(req.body?.fileIds) && req.body.fileIds.length)
       ? req.body.fileIds : share.fileIds;
     let n = 0;
@@ -254,7 +356,8 @@ export function registerDrive(app, { uploadDrive }) {
         await fsp.copyFile(path.join(DRIVE_DIR, src.stored), path.join(DRIVE_DIR, stored));
       } catch { continue; }
       d.files.push({
-        id: newId('df'), ownerId: req.user.id, name: src.name, size: src.size,
+        id: newId('df'), ownerId: req.user.id, folderId: folderId || null,
+        name: src.name, size: src.size,
         mime: src.mime, ext: src.ext, stored, createdAt: Date.now(),
       });
       n++;

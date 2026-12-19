@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { drive, type DriveFile, type DriveShare, type DriveSubscription } from '../lib/api';
+import { drive, downloadDriveFile, type DriveFile, type DriveFolder, type DriveShare, type DriveSubscription } from '../lib/api';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { useErrorToast, useToast } from '../components/Toasts';
 import { copyText, formatBytes, formatDate } from '../lib/util';
 
 /**
- * 云盘（v120）：像网盘软件一样，文件存在这里，可上传、生成分享、订阅别人的分享并接收更新提醒。
+ * 云盘（v120 / v131 文件夹）：像网盘软件一样，文件存在这里，支持文件夹归类、
+ * 带进度的上传 / 下载、生成分享、订阅别人的分享并接收更新提醒。
  * 三个 Tab：我的文件 / 我的分享 / 我的订阅。
  */
 type Tab = 'files' | 'shares' | 'subs';
@@ -17,12 +18,27 @@ export function DrivePage() {
   const errorToast = useErrorToast();
   const [tab, setTab] = useState<Tab>('files');
   const [files, setFiles] = useState<DriveFile[]>([]);
+  const [folders, setFolders] = useState<DriveFolder[]>([]);
   const [shares, setShares] = useState<DriveShare[]>([]);
   const [subs, setSubs] = useState<DriveSubscription[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // 目录导航
+  const [curFolder, setCurFolder] = useState<string | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renaming, setRenaming] = useState<DriveFolder | null>(null);
+  const [renameName, setRenameName] = useState('');
+
+  // 上传 / 下载进度
+  const [uploadPct, setUploadPct] = useState<{ loaded: number; total: number; name: string } | null>(null);
+  const [dlPct, setDlPct] = useState<{ loaded: number; total: number; name: string } | null>(null);
+
+  // 移动到文件夹
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
 
   // 分享对话框
   const [shareOpen, setShareOpen] = useState(false);
@@ -36,8 +52,8 @@ export function DrivePage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [f, s, b] = await Promise.all([drive.files(), drive.shares(), drive.subscriptions()]);
-      setFiles(f.files); setShares(s.shares); setSubs(b.subscriptions);
+      const [f, fd, s, b] = await Promise.all([drive.files(), drive.folders(), drive.shares(), drive.subscriptions()]);
+      setFiles(f.files); setFolders(fd.folders); setShares(s.shares); setSubs(b.subscriptions);
     } catch (e) { errorToast(e, '加载网盘失败'); }
     finally { setLoading(false); }
   }, [errorToast]);
@@ -45,17 +61,45 @@ export function DrivePage() {
 
   const updateCount = subs.filter((s) => s.hasUpdate).length;
 
+  /** 面包屑：从根到当前文件夹 */
+  const crumbs = useMemo(() => {
+    const list: DriveFolder[] = [];
+    let cur = curFolder;
+    let guard = 0;
+    while (cur && guard++ < 64) {
+      const f = folders.find((x) => x.id === cur);
+      if (!f) break;
+      list.unshift(f);
+      cur = f.parentId;
+    }
+    return list;
+  }, [curFolder, folders]);
+
+  const visibleFolders = folders.filter((f) => (f.parentId || null) === curFolder);
+  const visibleFiles = files.filter((f) => (f.folderId || null) === curFolder);
+
   async function onUpload(list: FileList | null) {
     if (!list?.length) return;
-    setUploading(true);
+    const names = [...list].map((f) => f.name);
+    setUploadPct({ loaded: 0, total: [...list].reduce((s, f) => s + f.size, 0), name: names[0] + (list.length > 1 ? ` 等 ${list.length} 个` : '') });
     try {
       const form = new FormData();
       for (let i = 0; i < list.length; i++) form.append('files', list[i]);
-      const r = await drive.upload(form);
+      if (curFolder) form.append('folderId', curFolder);
+      const r = await drive.upload(form, (loaded, total) => setUploadPct({ loaded, total, name: names[0] + (list.length > 1 ? ` 等 ${list.length} 个` : '') }));
       toast(`已上传 ${r.files.length} 个文件${r.rejected?.length ? `，${r.rejected.length} 个类型不支持` : ''}`);
       await load();
     } catch (e) { errorToast(e, '上传失败'); }
-    finally { setUploading(false); if (fileInput.current) fileInput.current.value = ''; }
+    finally { setUploadPct(null); if (fileInput.current) fileInput.current.value = ''; }
+  }
+
+  async function onDownload(f: DriveFile) {
+    setDlPct({ loaded: 0, total: f.size || 0, name: f.name });
+    try {
+      await downloadDriveFile(f.downloadUrl, f.name, (loaded, total) => setDlPct({ loaded, total, name: f.name }));
+      toast(`已下载「${f.name}」`);
+    } catch (e) { errorToast(e, '下载失败'); }
+    finally { setDlPct(null); }
   }
 
   function toggleSel(id: string) {
@@ -66,6 +110,44 @@ export function DrivePage() {
     if (!confirm('确定删除这个文件？删除后所有引用它的分享也会更新。')) return;
     try { await drive.remove(id); toast('已删除'); setSelected((p) => { const n = new Set(p); n.delete(id); return n; }); await load(); }
     catch (e) { errorToast(e, '删除失败'); }
+  }
+
+  async function createFolder() {
+    const name = newFolderName.trim();
+    if (!name) return;
+    try {
+      await drive.createFolder(name, curFolder);
+      toast('文件夹已创建');
+      setCreatingFolder(false); setNewFolderName('');
+      await load();
+    } catch (e) { errorToast(e, '创建文件夹失败'); }
+  }
+
+  async function renameFolder() {
+    if (!renaming) return;
+    try {
+      await drive.updateFolder(renaming.id, { name: renameName.trim() });
+      toast('已重命名');
+      setRenaming(null);
+      await load();
+    } catch (e) { errorToast(e, '重命名失败'); }
+  }
+
+  async function deleteFolder(f: DriveFolder) {
+    if (!confirm(`删除文件夹「${f.name}」？里面的文件和子文件夹会移到上级目录，不会丢失。`)) return;
+    try { await drive.deleteFolder(f.id); toast('文件夹已删除'); await load(); }
+    catch (e) { errorToast(e, '删除文件夹失败'); }
+  }
+
+  async function moveSelected(dest: string | null) {
+    setMoving(true);
+    try {
+      await drive.moveFiles([...selected], dest);
+      toast(`已移动 ${selected.size} 个文件到「${dest ? folders.find((f) => f.id === dest)?.name || '文件夹' : '根目录'}」`);
+      setMoveOpen(false); setSelected(new Set());
+      await load();
+    } catch (e) { errorToast(e, '移动失败'); }
+    finally { setMoving(false); }
   }
 
   function openShareDialog(token?: string) {
@@ -115,19 +197,62 @@ export function DrivePage() {
     catch (e) { errorToast(e, '标记已读失败'); }
   }
 
+  function pct(o: { loaded: number; total: number } | null) {
+    if (!o || !o.total) return 0;
+    return Math.min(100, Math.round((o.loaded / o.total) * 100));
+  }
+
+  /** 移动目标：根目录 + 所有文件夹（缩进层级），排除当前文件夹自身（移到原地无意义） */
+  const moveTargets = useMemo(() => {
+    const depth = (f: DriveFolder): number => {
+      let d = 0; let cur = f.parentId; let guard = 0;
+      while (cur && guard++ < 64) { const p = folders.find((x) => x.id === cur); if (!p) break; d++; cur = p.parentId; }
+      return d;
+    };
+    return folders
+      .filter((f) => f.id !== curFolder)
+      .sort((a, b) => depth(a) - depth(b) || a.name.localeCompare(b.name, 'zh'))
+      .map((f) => ({ folder: f, depth: depth(f) }));
+  }, [folders, curFolder]);
+
   return (
     <main className="page drive-page">
       <div className="drive-head">
         <div>
           <h1><Icon name="folder" size={22} /> 我的网盘</h1>
-          <p className="muted">文件存在这里，可生成分享链接、订阅别人的分享，更新后自动提醒。</p>
+          <p className="muted">文件存在这里，支持文件夹归类、带进度的上传下载，可生成分享链接、订阅别人的分享。</p>
         </div>
-        <input ref={fileInput} type="file" multiple hidden onChange={(e) => void onUpload(e.target.files)} />
-        <button className="btn primary" onClick={() => fileInput.current?.click()} disabled={uploading}>
-          <Icon name={uploading ? 'spinner' : 'plus'} size={16} className={uploading ? 'spin' : ''} />
-          {uploading ? '上传中…' : '上传文件'}
-        </button>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => void onUpload(e.target.files)} />
+          <button className="btn" onClick={() => setCreatingFolder(true)}><Icon name="folder" size={15} /> 新建文件夹</button>
+          <button className="btn primary" onClick={() => fileInput.current?.click()} disabled={!!uploadPct}>
+            <Icon name={uploadPct ? 'spinner' : 'plus'} size={16} className={uploadPct ? 'spin' : ''} />
+            {uploadPct ? `上传中 ${pct(uploadPct)}%` : '上传文件'}
+          </button>
+        </div>
       </div>
+
+      {/* 上传 / 下载进度条 */}
+      {(uploadPct || dlPct) && (
+        <div className="panel drive-progress">
+          {uploadPct && (
+            <div className="drive-progress-row">
+              <Icon name={uploadPct.loaded >= uploadPct.total ? 'spinner' : 'upload'} size={15} className={uploadPct.loaded >= uploadPct.total ? 'spin' : ''} />
+              <span className="drive-progress-name" title={uploadPct.name}>上传 {uploadPct.name}</span>
+              <div className="drive-progress-bar"><div style={{ width: `${pct(uploadPct)}%` }} /></div>
+              <span className="muted sm-text">{formatBytes(uploadPct.loaded)} / {formatBytes(uploadPct.total || uploadPct.loaded)} · {pct(uploadPct)}%</span>
+            </div>
+          )}
+          {dlPct && (
+            <div className="drive-progress-row">
+              <Icon name="download" size={15} />
+              <span className="drive-progress-name" title={dlPct.name}>下载 {dlPct.name}</span>
+              <div className="drive-progress-bar"><div style={{ width: `${pct(dlPct)}%` }} /></div>
+              <span className="muted sm-text">{formatBytes(dlPct.loaded)} / {formatBytes(dlPct.total || dlPct.loaded)} · {pct(dlPct)}%</span>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="drive-tabs">
         <button className={tab === 'files' ? 'active' : ''} onClick={() => setTab('files')}>我的文件 <span className="cnt">{files.length}</span></button>
@@ -139,18 +264,47 @@ export function DrivePage() {
         <div className="empty"><Icon name="spinner" size={26} className="spin" /></div>
       ) : tab === 'files' ? (
         <div className="drive-files">
+          {/* 面包屑 */}
+          {curFolder && (
+            <div className="drive-crumbs">
+              <button className="link-btn" onClick={() => setCurFolder(null)}>全部文件</button>
+              {crumbs.map((f, i) => (
+                <span key={f.id}>
+                  {' / '}
+                  {i < crumbs.length - 1
+                    ? <button className="link-btn" onClick={() => setCurFolder(f.id)}>{f.name}</button>
+                    : <b>{f.name}</b>}
+                </span>
+              ))}
+              <button className="btn sm ghost" onClick={() => setCurFolder(crumbs[crumbs.length - 2]?.id ?? null)} title="返回上级"><Icon name="left" size={13} /> 上级</button>
+            </div>
+          )}
           {selected.size > 0 && (
             <div className="drive-bulk">
               <span>已选 {selected.size} 个</span>
               <button className="btn sm primary" onClick={() => openShareDialog()}><Icon name="share" size={14} /> 生成分享</button>
+              <button className="btn sm" onClick={() => setMoveOpen(true)}><Icon name="folder" size={14} /> 移动到…</button>
               <button className="btn sm ghost" onClick={() => setSelected(new Set())}>取消选择</button>
             </div>
           )}
-          {!files.length ? (
-            <div className="empty"><Icon name="folder" size={40} /><p>网盘里还没有文件</p><p className="muted sm-text">点右上角「上传文件」开始，像网盘一样存储任意文件</p></div>
+          {!visibleFolders.length && !visibleFiles.length ? (
+            <div className="empty"><Icon name="folder" size={40} /><p>{curFolder ? '这个文件夹是空的' : '网盘里还没有文件'}</p><p className="muted sm-text">点右上角「上传文件」开始，或先建个文件夹归类</p></div>
           ) : (
             <div className="drive-file-list">
-              {files.map((f) => (
+              {visibleFolders.map((f) => (
+                <div key={f.id} className="drive-file is-folder" onDoubleClick={() => setCurFolder(f.id)}>
+                  <span className="drive-file-icon"><Icon name="folder" size={20} /></span>
+                  <div className="drive-file-info" style={{ cursor: 'pointer' }} onClick={() => setCurFolder(f.id)}>
+                    <div className="drive-file-name">{f.name}</div>
+                    <div className="muted sm-text">文件夹</div>
+                  </div>
+                  <div className="drive-file-actions">
+                    <button className="btn sm ghost" onClick={() => { setRenaming(f); setRenameName(f.name); }} title="重命名"><Icon name="edit" size={15} /></button>
+                    <button className="btn sm ghost" onClick={() => deleteFolder(f)} title="删除文件夹"><Icon name="trash" size={15} /></button>
+                  </div>
+                </div>
+              ))}
+              {visibleFiles.map((f) => (
                 <div key={f.id} className={`drive-file${selected.has(f.id) ? ' sel' : ''}`}>
                   <input type="checkbox" checked={selected.has(f.id)} onChange={() => toggleSel(f.id)} />
                   <span className="drive-file-icon"><Icon name={/^image\//.test(f.mime) ? 'image' : 'file'} size={20} /></span>
@@ -159,7 +313,7 @@ export function DrivePage() {
                     <div className="muted sm-text">{formatBytes(f.size)} · {formatDate(f.createdAt)}</div>
                   </div>
                   <div className="drive-file-actions">
-                    <a className="btn sm ghost" href={f.downloadUrl} title="下载"><Icon name="download" size={15} /></a>
+                    <button className="btn sm ghost" onClick={() => onDownload(f)} title="下载（显示进度）"><Icon name="download" size={15} /></button>
                     <button className="btn sm ghost" onClick={() => onDelete(f.id)} title="删除"><Icon name="trash" size={15} /></button>
                   </div>
                 </div>
@@ -213,6 +367,61 @@ export function DrivePage() {
             </div>
           ))}
         </div>
+      )}
+
+      {/* 新建文件夹 */}
+      {creatingFolder && (
+        <Modal title="新建文件夹" icon={<Icon name="folder" size={16} />} onClose={() => setCreatingFolder(false)}
+          footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn ghost" onClick={() => setCreatingFolder(false)}>取消</button>
+            <button className="btn primary" onClick={() => void createFolder()}>创建</button>
+          </div>}>
+          <div className="prop-field">
+            <span className="prop-label">名称（创建在{curFolder ? `「${crumbs[crumbs.length - 1]?.name}」内` : '根目录'}）</span>
+            <input className="input" autoFocus value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void createFolder()} placeholder="例如：韩漫 / 烘焙资料" style={{ width: '100%' }} />
+          </div>
+        </Modal>
+      )}
+
+      {/* 重命名文件夹 */}
+      {renaming && (
+        <Modal title="重命名文件夹" icon={<Icon name="edit" size={16} />} onClose={() => setRenaming(null)}
+          footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn ghost" onClick={() => setRenaming(null)}>取消</button>
+            <button className="btn primary" onClick={() => void renameFolder()}>保存</button>
+          </div>}>
+          <div className="prop-field">
+            <span className="prop-label">名称</span>
+            <input className="input" autoFocus value={renameName} onChange={(e) => setRenameName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void renameFolder()} style={{ width: '100%' }} />
+          </div>
+        </Modal>
+      )}
+
+      {/* 移动文件到文件夹 */}
+      {moveOpen && (
+        <Modal title={`移动 ${selected.size} 个文件`} icon={<Icon name="folder" size={16} />} onClose={() => setMoveOpen(false)}
+          footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn ghost" onClick={() => setMoveOpen(false)}>取消</button>
+            <button className="btn primary" onClick={() => void moveSelected(null)} disabled={moving}>移到根目录</button>
+          </div>}>
+          {moveTargets.length === 0 ? (
+            <p className="muted">还没有其他文件夹，可以点「移到根目录」，或先新建文件夹。</p>
+          ) : (
+            <div className="drive-move-list">
+              {moveTargets.map(({ folder, depth }) => (
+                <button key={folder.id} className="drive-move-item" disabled={moving}
+                  style={{ paddingLeft: 12 + depth * 20 }}
+                  onClick={() => void moveSelected(folder.id)}>
+                  <Icon name="folder" size={16} /> <span>{folder.name}</span>
+                  <Icon name="right" size={14} className="drive-move-go" />
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="muted sm-text" style={{ marginTop: 8 }}>点某个文件夹即移动进去；「移到根目录」移回最外层。</p>
+        </Modal>
       )}
 
       {shareOpen && (

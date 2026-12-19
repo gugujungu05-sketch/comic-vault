@@ -4322,6 +4322,20 @@ html, body, #root { overscroll-behavior-x: none; }
 .drive-pw-panel { max-width: 420px; margin: 40px auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px; }
 .drive-pw-panel h2 { margin: 0; }
 .badge.danger { background: var(--danger, #e5484d); color: #fff; padding: 1px 7px; border-radius: 8px; font-size: 11px; }
+/* v131 网盘：进度条 / 面包屑 / 文件夹移动 */
+.drive-progress { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin-bottom: 14px; }
+.drive-progress-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.drive-progress-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32%; flex: 0 0 auto; }
+.drive-progress-bar { flex: 1; height: 7px; border-radius: 4px; background: var(--surface-2, rgba(128,128,128,.2)); overflow: hidden; }
+.drive-progress-bar > div { height: 100%; background: var(--accent, #6c8cff); border-radius: 4px; transition: width .2s ease; }
+.drive-crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; font-size: 14px; }
+.link-btn { background: none; border: none; color: var(--accent, #6c8cff); cursor: pointer; padding: 2px 4px; font-size: 14px; }
+.link-btn:hover { text-decoration: underline; }
+.drive-move-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.drive-move-item { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-1, rgba(128,128,128,.05)); cursor: pointer; font-size: 14px; text-align: left; color: inherit; }
+.drive-move-item:hover { border-color: var(--accent, #6c8cff); background: color-mix(in srgb, var(--accent, #6c8cff) 8%, transparent); }
+.drive-move-item .drive-move-go { margin-left: auto; opacity: .5; }
+.drive-file.is-folder { background: color-mix(in srgb, var(--accent, #6c8cff) 5%, transparent); }
 @media (max-width: 640px) {
   .drive-page, .drive-share-page { padding: 12px 12px 30px; }
   .drive-head, .drive-share-head { flex-direction: column; }
