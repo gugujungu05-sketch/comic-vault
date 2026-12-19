@@ -527,6 +527,10 @@ class CopyManga extends ComicSource {
         if (!force && !this.automaticApi) return false;
         if (this._apiPromise) return this._apiPromise;
         const now = Date.now(), saved = this.number(this.loadData("_api_discovered_at"));
+        // 干扰域名防护：原站「线路发现」接口会返回假域名（如 t66y.com），
+        // 一旦被缓存成 API 线路，所有 App 接口全部 404。发现毒化缓存立即作废。
+        const isBadHost = (h) => !h || /(^|\.)(t66y|caoliu)\.com$/i.test(h) || !/^(api|app)[.-]/i.test(h);
+        if (isBadHost(this.host(this.loadData("_discovered_api")))) { this.deleteData("_discovered_api"); this.deleteData("_api_discovered_at"); }
         if (!force && this.host(this.loadData("_discovered_api")) && now >= saved && now - saved < 6 * 3600000) return true;
         if (!force && this._apiAttemptAt && now - this._apiAttemptAt < 30000) return false;
         this._apiAttemptAt = now;
@@ -536,11 +540,20 @@ class CopyManga extends ComicSource {
                     const d = await this.request("GET", origin + "/api/v3/system/network2?platform=3", null, {public: true, retry: false});
                     const groups = d.results?.api;
                     const hosts = Array.isArray(groups?.[0]) ? groups[0] : [];
-                    const host = hosts.map(h => this.host(h)).find(Boolean);
-                    if (!host) continue;
-                    this.settings.base_url.default = host;
-                    this.saveData("_discovered_api", host); this.saveData("_api_discovered_at", Date.now());
-                    return true;
+                    // 逐候选实探校验：只有真正能返回业务 JSON 的域名才采用，杜绝假域名毒化线路
+                    for (const h of hosts) {
+                        const host = this.host(h);
+                        if (isBadHost(host)) continue;
+                        try {
+                            const probe = await this.request("GET", "https://" + host + "/api/v3/system/network2?platform=3", null, {public: true, retry: false});
+                            if (probe && Number(probe.code) === 200 && probe.results) {
+                                this.settings.base_url.default = host;
+                                this.saveData("_discovered_api", host); this.saveData("_api_discovered_at", Date.now());
+                                return true;
+                            }
+                        } catch { /* 该候选不可用，换下一个 */ }
+                    }
+                    continue;
                 } catch (e) {
                     if ([210, 429, 401, 403].includes(e?.code)) throw e;
                     if (/127\.0\.0\.1|ConnectionRefused|connection refused/i.test(String(e?.message || e))) break;
@@ -637,14 +650,15 @@ class CopyManga extends ComicSource {
             this.saveData("token", token.trim()); return "ok";
         },
         logout: () => { this._accountEpoch++; this.deleteData("token"); this._pageLimits.clear(); },
-        // 云端收藏同步：GET /api/v3/member/collections（需 Token 登录态，request 自动带 authorization）
+        // 云端收藏同步：GET /api/v3/member/collect/comics（官方端点，需 Token 登录态，request 自动带 authorization）
         shelf: async () => {
             const out = [];
             for (let page = 1; page <= 10; page++) {
-                const d = await this.api("GET", "/api/v3/member/collections", {limit: 50, offset: (page - 1) * 50});
-                const list = d.results?.list || [];
+                const d = await this.api("GET", "/api/v3/member/collect/comics", {limit: 50, offset: (page - 1) * 50, free_type: 1, ordering: "-datetime_updated"});
+                const raw = d.results?.list || [];
+                const list = raw.map((c) => c.comic || c);
                 for (const c of list) {
-                    const id = c.path || c.uuid || "";
+                    const id = c.path_word || c.path || c.uuid || "";
                     if (!id) continue;
                     out.push({
                         id,
