@@ -51,6 +51,13 @@ function writeDrive() {
   } catch (e) { console.error('[drive] 写盘失败', e?.message); }
 }
 function safeName(s) { return String(s || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || 'file'; }
+/** multer 把 UTF-8 文件名按 latin1 解码成乱码，这里还原一次（与 index.js utf8Name 一致） */
+function utf8Name(name) {
+  const s = String(name || '');
+  if (!/[\u0080-\u00ff]/.test(s) || /[^\u0000-\u00ff]/.test(s)) return s;
+  try { const t = Buffer.from(s, 'latin1').toString('utf8'); return /\ufffd/.test(t) ? s : t; }
+  catch { return s; }
+}
 function hashPwd(p) { return crypto.createHash('sha256').update(String(p)).digest('hex'); }
 function userPublic(u) { return u ? { id: u.id, name: u.name, avatar: u.avatar || '' } : null; }
 
@@ -112,9 +119,10 @@ export function registerDrive(app, { uploadDrive }) {
     const added = [];
     const rejected = [];
     for (const f of incoming) {
-      const ext = String(f.originalname || '').split('.').pop().toLowerCase();
+      const origName = utf8Name(f.originalname);
+      const ext = String(origName || '').split('.').pop().toLowerCase();
       if (!ALLOWED_EXT.has(ext)) {
-        rejected.push(safeName(f.originalname));
+        rejected.push(safeName(origName));
         await fsp.rm(f.path, { force: true }).catch(() => {});
         continue;
       }
@@ -126,7 +134,7 @@ export function registerDrive(app, { uploadDrive }) {
       const rec = {
         id: newId('df'),
         ownerId: req.user.id,
-        name: safeName(f.originalname),
+        name: safeName(origName),
         size: Number(f.size) || 0,
         mime: String(f.mimetype || '').slice(0, 100),
         ext,
