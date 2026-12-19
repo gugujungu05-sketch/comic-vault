@@ -104,7 +104,7 @@ class PretranslateManager {
       const job = this.queue.shift()!;
       this.patch({ currentLabel: `${job.chapterTitle} · 第 ${job.pageIdx + 1} 页` });
       try {
-        const r = await translation.page(job.url);
+        const r = await translation.page(job.url, false, job.comicId);
         // ★跨域修复：译文图地址用后端域名补全（apiBase），不能用 location.origin（Pages 静态站会 404 裂图）
         const url = absoluteUrl(r.url);
         writeTranslation(job.comicId, job.title, job.chapterId, job.pageIdx, url);

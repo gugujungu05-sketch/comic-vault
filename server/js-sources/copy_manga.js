@@ -637,6 +637,29 @@ class CopyManga extends ComicSource {
             this.saveData("token", token.trim()); return "ok";
         },
         logout: () => { this._accountEpoch++; this.deleteData("token"); this._pageLimits.clear(); },
+        // 云端收藏同步：GET /api/v3/member/collections（需 Token 登录态，request 自动带 authorization）
+        shelf: async () => {
+            const out = [];
+            for (let page = 1; page <= 10; page++) {
+                const d = await this.api("GET", "/api/v3/member/collections", {limit: 50, offset: (page - 1) * 50});
+                const list = d.results?.list || [];
+                for (const c of list) {
+                    const id = c.path || c.uuid || "";
+                    if (!id) continue;
+                    out.push({
+                        id,
+                        title: c.name || c.alias || "",
+                        cover: c.cover || "",
+                        url: String(this.webUrl || "").replace(/\/$/, "") + "/comic/" + id,
+                        category: "comic",
+                    });
+                }
+                const total = this.number(d.results?.total) || out.length;
+                if (!list.length || out.length >= total) break;
+            }
+            if (!out.length) throw this.error(0, "云端收藏为空或接口未返回数据");
+            return out;
+        },
         registerWebsite: "https://www.copy4000.com/login"
     };
     explore = [{

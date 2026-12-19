@@ -2423,10 +2423,12 @@ export function registerTranslation(app) {
       if (!text.trim()) return res.status(400).json({ error: '正文为空' });
       const key = novelCacheKey(c, text);
       const outPath = path.join(CACHE_DIR, `novel-${key}.txt`);
-      try {
-        const cached = await fsp.readFile(outPath, 'utf8');
-        return res.json({ text: cached, count: -1, cached: true });
-      } catch { /* 未缓存，继续翻译 */ }
+      if (req.body?.force !== true) {
+        try {
+          const cached = await fsp.readFile(outPath, 'utf8');
+          return res.json({ text: cached, count: -1, cached: true });
+        } catch { /* 未缓存，继续翻译 */ }
+      }
       const result = await translateNovelText(c, text);
       await fsp.mkdir(CACHE_DIR, { recursive: true });
       const tmp = `${outPath}.${process.pid}.tmp`;
@@ -2444,6 +2446,17 @@ export function registerTranslation(app) {
   router.post('/page', async (req, res) => {
     try {
       let c = cfg();
+      // 漫画链路同样并入书级术语库：模型识别/翻译人名专名时按本书术语表统一译名
+      const bookId = String(req.body?.comicId || '');
+      if (bookId) {
+        const db = loadDb();
+        const book = db.comics.find((x) => x.id === bookId);
+        const bookTerms = (book?.glossary || [])
+          .filter((g) => g && g.from && g.to)
+          .map((g) => `${g.from}=${g.to}`).join('; ');
+        if (bookTerms) c = { ...c, terms: mergeTerms(`${bookTerms}; ${c.terms || ''}`) };
+        c = { ...c, glossaryPairs: (book?.glossary || []).filter((g) => g && g.from && g.to).map((g) => ({ from: g.from, to: g.to })) };
+      }
       const guestFree = req.body?.free === true;
       if (guestFree) {
         c = {

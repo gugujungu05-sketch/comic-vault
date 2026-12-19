@@ -635,7 +635,7 @@ export function ReaderView({
   async function translateOne(ci: number, idx: number, p: Page, silent = false): Promise<boolean> {
     try {
       // 分享访客补译：走谷歌免费通道，绝不消耗主人的付费 AI 额度。
-      const r = await translation.page(p.url!, guestTx);
+      const r = await translation.page(p.url!, guestTx, comicId);
       // ★跨域修复：译文图地址必须用后端域名（absoluteUrl 以 apiBase 补全），
       //   不能用 location.origin——那是 Pages 静态站域名，拼出来 404 裂图。
       //   absoluteUrl 对已转换的绝对地址幂等，绝不重复拼接。
