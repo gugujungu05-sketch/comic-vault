@@ -223,8 +223,11 @@ export async function mergeSpread(bufA, bufB, rtl = false) {
     .toBuffer();
 }
 
-/** 判断一张图是否是跨页（宽 > 高，且明显偏宽） */
-export function isSpread(width, height, minRatio = 1.15) {
+/** 判断一张图是否是跨页（左右对开的宽图，通常接近 2:1）。
+ *  阈值 1.6：普通横向封面/插页常见 1.2~1.5，若按 1.15 会被误判成跨页，
+ *  在「双页对开」或「跨页拆单页」模式下把一张整图切成两半（用户反馈的
+ *  「第一页被切成两页」）。真正对开跨页宽高比约 2:1，1.6 能稳妥区分。 */
+export function isSpread(width, height, minRatio = 1.6) {
   if (!width || !height) return false;
   return width / height >= minRatio;
 }

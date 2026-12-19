@@ -35,13 +35,17 @@ const BASE_PREFS: ReaderPrefs = {
   linkChapters: true,
 };
 
-/** 跨页大图判定：优先用服务端标记，缺失/未刷新时按真实宽高比兜底。
-    合并后的跨页图若后端没来得及标记 wide，仍能正确识别为跨页（独占一行 / 被隐藏）。 */
+/** 跨页大图判定：以真实宽高比为准（左右对开约 2:1，阈值 1.6）。
+ *  p.wide 服务端标记仅在缺尺寸时参考——历史版本用 1.15 阈值把大量普通横向封面
+ *  （1.2~1.5，如 odaroku 封面 700×500=1.4）误标成 wide，若继续无条件信任 p.wide，
+ *  这些整图在「跨页拆单页」模式下会被切成两半（用户反馈「第一页切成两页」）。
+ *  有可靠尺寸时一律按当前 1.6 阈值重判，避免旧的错误标记持续生效。 */
 function isWide(p: { wide?: boolean; width?: number; height?: number } | undefined | null): boolean {
   if (!p) return false;
-  if (p.wide) return true;
-  if (p.width && p.height && p.width / p.height >= 1.15) return true;
-  return false;
+  if (p.width && p.height && p.width > 0 && p.height > 0) {
+    return p.width / p.height >= 1.6;
+  }
+  return !!p.wide;
 }
 
 /** 一个"逻辑显示页"。half=full 为原页；l/r 为把跨页大图按左右半拆出的单页（同一张图，背景裁剪）。
@@ -239,7 +243,10 @@ export function ReaderView({
   const [smartDouble, setSmartDouble] = useState(initialPrefs.smartDouble);
   const [keepPageOrder, setKeepPageOrder] = useState(initialPrefs.keepPageOrder !== false);
   const [scrollCols, setScrollCols] = useState(scrollColsOf(initialPrefs));
-  const [splitWide, setSplitWide] = useState(!!initialPrefs.splitWide);
+  /* 分享访客（readOnly）默认不拆跨页：不同域名 localStorage 隔离，访客在某一站点
+     残留的「跨页拆单页」偏好会让同一分享链接在 A 站正常、B 站被切成两半。访客仍可
+     手动开启，但默认与主人书架/其它站点保持一致的单页视图。 */
+  const [splitWide, setSplitWide] = useState(!!initialPrefs.splitWide && !readOnly);
   const [linkChapters, setLinkChapters] = useState(!!initialPrefs.linkChapters);
   /* AI 翻译：译文统一走 translateStore（与详情页预翻译共用同一份 localStorage），
      按「章::原页」隔离避免跨章串台；translateView 控制显示原文/译文。 */
