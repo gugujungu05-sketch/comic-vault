@@ -588,6 +588,19 @@ function buildSandbox(sourceKey) {
   return sandbox;
 }
 
+/** 版本号安全读取与比较（源角本版本可能是 "1.6.7" / "1.0.6.fix" / "2.33.36" 等）。 */
+function safeVer(v) { return String(v == null ? '' : v); }
+function cmpVersion(a, b) {
+  const pa = String(a).split(/[.\-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = String(b).split(/[.\-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
 /** 每个脚本一个 VM 上下文（脚本间完全隔离），实例化其中 extends ComicSource 的类 */
 const loaded = new Map(); // key -> { source, script, version }
 
@@ -672,6 +685,15 @@ export function loadJsSources() {
       } catch { /* 忽略 */ }
       // v115：标记远程来源库来源，便于前端显示"来自哪个库"及一键更新
       try { source.__remote = remote ? (installedMap()[name.replace(/\.js$/, '')]?.repoId || 'remote') : null; } catch { /* 忽略 */ }
+      /* v125：同 key 时「版本高者优先」，而非简单远程覆盖内置。
+         旧逻辑按文件名顺序加载（内置先、远程后），远程旧版会覆盖内置已修复的新版，
+         导致用户装了新版内置源却仍跑旧代码。现比较版本：新源版本更高才覆盖；
+         版本相同则保留先加载的（内置优先，保证 data/ 运行时目录丢失时仍用内置新版）。 */
+      const prev = loaded.get(source.key);
+      if (prev) {
+        const pv = cmpVersion(safeVer(prev.source.version), safeVer(source.version));
+        if (pv >= 0) continue; // 已有版本 >= 新源版本，保留已有（同版本内置优先）
+      }
       loaded.set(source.key, { source, sandbox, name, remote });
     } catch (err) {
       console.error('[js-sources] 实例化失败:', name, err.message);
