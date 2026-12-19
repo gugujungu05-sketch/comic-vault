@@ -36,8 +36,8 @@ try {
  * 就看到「无法连接到服务器」。内置默认值后首屏请求直接命中固定后端，探测只用于故障转移。
  * 凭据本来就在公开可下载的 backend.json 里，内置不增加任何暴露面。
  */
-const DEFAULT_API_BASE = 'https://a3375579f1d0038dc.app.workbuddy.host';
-const DEFAULT_API_CREDENTIAL = 'HDZTNNHTBW';
+export const DEFAULT_API_BASE = 'https://a3375579f1d0038dc.app.workbuddy.host';
+export const DEFAULT_API_CREDENTIAL = 'HDZTNNHTBW';
 try {
   if (typeof location !== 'undefined' && /github\.io$/i.test(location.hostname)) {
     if (!apiBase) apiBase = DEFAULT_API_BASE;
@@ -491,6 +491,7 @@ export const api = {
       password?: string;
       expiresInDays?: number;
       allowDownload?: boolean;
+      shareTranslations?: boolean;
       chapterIds?: string[];
     },
   ) =>
@@ -980,6 +981,14 @@ export const online = {
     }),
   removeFromShelf: (id: string) =>
     request<{ ok: boolean }>(`/api/online/shelf/${id}`, { method: 'DELETE' }),
+  /** v121 检查收藏漫画是否有源站更新（对比收藏时的章节数） */
+  checkShelfUpdates: (force = false) =>
+    request<{
+      ok: boolean; cached: boolean;
+      updates: Record<string, { newCount: number; latestChapterTitle: string; chaptersTotal: number; fresh: { title: string; url: string }[] }>;
+    }>('/api/online/shelf/check-updates', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force }),
+    }),
   /** 封面加载失败时从源站重拉并落库（应对临时签名 URL 过期） */
   refreshCover: (id: string) =>
     request<{ cover: string; coverProxy: string }>(`/api/online/shelf/${id}/refresh-cover`, { method: 'POST' }),
@@ -1207,7 +1216,7 @@ export const translation = {
     }),
   test: () => request<{ ok: boolean; regions: number; model: string; provider: string }>('/api/translate/test', {
     method: 'POST',
-  }),
+  }, false, 180000),
   /** v13 重新翻译：作废服务端全部译文缓存，使下一次翻译真正重跑 */
   clearCache: () => request<{ ok: boolean; revision: number; removed: number }>('/api/translate/clear', {
     method: 'POST',
@@ -1216,16 +1225,25 @@ export const translation = {
   clearKeys: (keys: string[]) => request<{ ok: boolean; removed: number }>('/api/translate/clear-keys', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys }),
   }),
-  page: (url: string) =>
+  /** free=true（分享访客补译）走谷歌免费通道，不消耗主人付费额度。
+   *  ★一页真实漫画要视觉模型定位+文本模型翻译+补图，实测可达 140 秒；
+   *    前端默认 POST 45 秒超时会把「后端仍在算」误报成「翻译失败」。这里单独放宽到 5 分钟。 */
+  page: (url: string, free = false) =>
     request<TranslateResult>('/api/translate/page', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, ...(free ? { free: true } : {}) }),
+    }, false, 300000),
+  /** 译文分享：把「章节ID::页序号 → 译文图URL」的映射合并保存到服务端漫画，
+   *  供开启译文分享后下发给访客。仅归属者可写，服务端已校验。 */
+  saveMap: (comicId: string, map: Record<string, string>) =>
+    request<{ ok: boolean; added: number; total: number }>(`/api/comics/${encodeURIComponent(comicId)}/translation-map`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map }),
     }),
   /** v114 谷歌免费通道对比测试：一次跑全部 client 端点，挑当前网络最优 */
   googleCompare: (texts?: string[], from?: string, to?: string) =>
     request<{ ok: boolean; channels: { id: string; name: string; ok: boolean; ms: number; translations: string[] }[] }>('/api/translate/google-compare', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ texts, from, to }),
-    }),
+    }, false, 180000),
   /** v114 译后编辑：读取该页译文的文字框数据 */
   meta: (key: string) => request<TranslateMeta>(`/api/translate/meta/${encodeURIComponent(key)}`),
   /** v114 译后编辑：改译文/字色/字号/隐藏某框，基于消字底图秒级重渲染 */
@@ -1239,7 +1257,7 @@ export const translation = {
     request<{ text: string; count: number; cached: boolean }>('/api/translate/novel', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ comicId, chapterId, text }),
-    }),
+    }, false, 300000),
 };
 
 /* ------------------------------ 全品类聚合检索 ------------------------------ */
@@ -1417,10 +1435,13 @@ export interface PublicComic {
   coverUrl: string | null;
   pageCount: number;
   chapters: Chapter[];
+  /** AI 译文映射（分享者开启译文分享后下发）：「章节ID::页序号 → 译文图URL」，否则为 null */
+  translations?: Record<string, string> | null;
   share: {
     allowDownload: boolean;
     expiresAt: number | null;
     hasPassword: boolean;
+    shareTranslations?: boolean;
     chapterIds?: string[];
     partial?: boolean;
     /** 同一访客上次读到的位置，null 表示没有记录 */

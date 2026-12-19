@@ -122,6 +122,29 @@ export function removeTranslations(
   return removedKeys;
 }
 
+/**
+ * 译文分享：把服务端下发的「章节ID::页序号 → 译文图URL」映射合并进本地缓存。
+ * 不覆盖本地已有条目（本地可能是更新的译后编辑版本）；返回合并后的映射。
+ */
+export function mergeTranslations(
+  comicId: string | undefined,
+  title: string | undefined,
+  incoming: Record<string, string> | null | undefined,
+): TransMap {
+  const map = readTranslations(comicId, title);
+  let changed = false;
+  if (incoming && typeof incoming === 'object') {
+    for (const [k, v] of Object.entries(incoming)) {
+      if (typeof v === 'string' && v && !map[k]) { map[k] = v; changed = true; }
+    }
+  }
+  if (changed) {
+    try { localStorage.setItem(transKey(comicId, title), JSON.stringify(map)); } catch { /* 忽略 */ }
+    emit(comicKeyOf(comicId, title));
+  }
+  return map;
+}
+
 /** 某章已翻译页数 */
 export function chapterTranslatedCount(comicId: string | undefined, title: string | undefined, ch: Chapter) {
   const map = readTranslations(comicId, title);

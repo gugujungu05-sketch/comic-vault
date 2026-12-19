@@ -15,7 +15,7 @@ import { DownloadsPage } from './pages/DownloadsPage';
 import SourcesPage from './pages/SourcesPage';
 import { SearchPage } from './pages/SearchPage';
 import { SessionProvider, useSession } from './lib/session';
-import { social, detectApiBase, getApiBase, setApiCredential } from './lib/api';
+import { social, detectApiBase, getApiBase, setApiCredential, DEFAULT_API_BASE, DEFAULT_API_CREDENTIAL } from './lib/api';
 import { rememberShareCode, withShareCode } from './lib/util';
 import { normalizeTheme } from './lib/themes';
 import { Avatar } from './components/Avatar';
@@ -159,11 +159,18 @@ async function probeBackend(): Promise<boolean> {
 
   const tryOnce = async (): Promise<boolean> => {
     const cfg = await readConfig();
-    // 固定托管后端的访问凭据必须在探测之前设置，否则探测请求本身会被网关 403
-    if (typeof cfg?.credential === 'string') setApiCredential(cfg.credential);
+    // 固定托管后端的访问凭据必须在探测之前设置，否则探测请求本身会被网关 403。
+    // ★关键修复：即使 Pages 上的 backend.json 是旧版本（无 credential），也必须回退到
+    //   内置默认凭据，否则固定后端候选会因缺凭据被网关 403 → 探测全失败 → 误报「服务器暂时不可用」。
+    const cred = (typeof cfg?.credential === 'string' && cfg.credential)
+      ? cfg.credential : DEFAULT_API_CREDENTIAL;
+    setApiCredential(cred);
     const remote: string[] = Array.isArray(cfg?.candidates) ? cfg.candidates : [];
     return !!(await detectApiBase([
       typeof localStorage !== 'undefined' ? localStorage.getItem('cv-api-base') || '' : '',
+      // ★稳定后端兜底：它是真实可用的 Express 服务，不依赖 backend.json 是否更新或 CDN 缓存。
+      //   临时隧道仅作补充（可能已失效，探测超时会被自然跳过，不阻塞稳定后端）。
+      DEFAULT_API_BASE,
       ...remote,
       'http://127.0.0.1:8787',
     ]));

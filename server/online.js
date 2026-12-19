@@ -269,6 +269,47 @@ export function registerOnline(app, helpers) {
     res.json({ ok: true, item });
   });
 
+  // v121 收藏更新检测：重抓源站详情，对比收藏时记录的 chaptersTotal，
+  // 发现新章节则下发 newCount / latestChapterTitle，供书架卡片显示"更新导入"提示。
+  // 结果按用户+key 缓存在内存 30 分钟，避免每次进页面都打爆源站。
+  const shelfUpdateCache = new Map(); // userId → { at, map: { key → {newCount, latestChapterTitle, chapters} } }
+  router.post('/shelf/check-updates', requireUser, async (req, res) => {
+    const db = loadDb();
+    const items = shelfOf(db, req.user.id).filter((x) => x.favorite !== false && x.sourceKey && x.bookId);
+    const force = !!(req.body && req.body.force);
+    const cached = shelfUpdateCache.get(req.user.id);
+    if (!force && cached && now() - cached.at < 30 * 60 * 1000) {
+      return res.json({ ok: true, updates: cached.map, cached: true });
+    }
+    const map = {};
+    // 串行 + 每条超时，避免并发打爆站点；最多查 40 本
+    for (const it of items.slice(0, 40)) {
+      try {
+        const src = getJsSource(it.sourceKey);
+        if (!src) continue;
+        const detail = await Promise.race([
+          jsComicDetail(src, String(it.bookId)),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 12000)),
+        ]);
+        const chapters = Array.isArray(detail?.chapters) ? detail.chapters : [];
+        const total = chapters.length;
+        const known = Number(it.chaptersTotal) || 0;
+        const newCount = known > 0 ? Math.max(0, total - known) : 0;
+        if (newCount > 0) {
+          map[it.key] = {
+            newCount,
+            latestChapterTitle: chapters.at(-1)?.title || '',
+            // 下发新增章节（最后 newCount 条），供一键更新导入
+            fresh: chapters.slice(-Math.min(newCount, 20)).map((c) => ({ title: c.title, url: c.url })),
+            chaptersTotal: total,
+          };
+        }
+      } catch { /* 单条失败不影响其他 */ }
+    }
+    shelfUpdateCache.set(req.user.id, { at: now(), map });
+    res.json({ ok: true, updates: map, cached: false });
+  });
+
   // 移出书架
   router.delete('/shelf/:id', requireUser, (req, res) => {
     const db = loadDb();

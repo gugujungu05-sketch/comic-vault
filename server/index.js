@@ -240,6 +240,7 @@ function summarize(comic) {
           allowDownload: !!comic.share.allowDownload,
           expiresAt: comic.share.expiresAt || null,
           hasPassword: !!comic.share.passwordHash,
+          shareTranslations: !!comic.share.shareTranslations,
           views: comic.share.views || 0,
           chapterIds: comic.share.chapterIds || [],
           logCount: (comic.share.logs || []).length,
@@ -250,6 +251,7 @@ function summarize(comic) {
           allowDownload: true,
           expiresAt: null,
           hasPassword: false,
+          shareTranslations: false,
           views: 0,
           chapterIds: [],
           logCount: 0,
@@ -352,10 +354,19 @@ function publicComic(comic, visitorId) {
       allowDownload: !!comic.share?.allowDownload && comic.allowDownload !== false,
       expiresAt: comic.share?.expiresAt || null,
       hasPassword: !!comic.share?.passwordHash,
+      shareTranslations: !!comic.share?.shareTranslations,
       chapterIds: comic.share?.chapterIds || [],
       partial: (comic.share?.chapterIds || []).length > 0,
       resume,
     },
+    // AI 译文映射：仅当分享者显式开启时才下发给访客。
+    // 键为「章节ID::页序号」，值为译文图 URL。译文图接口本身无需鉴权，
+    // 这里再补 share token 以兼容未来可能加鉴权的部署。
+    translations: comic.share?.shareTranslations
+      ? Object.fromEntries(
+          Object.entries(comic.translationMap || {}).map(([k, u]) => [k, withShare(String(u))]),
+        )
+      : null,
   };
 }
 
@@ -1954,6 +1965,8 @@ app.post('/api/comics/:id/share', (req, res) => {
   const share = comic.share || { token: nanoid(14), views: 0, logs: [] };
   share.enabled = body.enabled !== undefined ? !!body.enabled : true;
   share.allowDownload = body.allowDownload !== undefined ? !!body.allowDownload : true;
+  // 是否允许访客切换 AI 译文：默认关闭（隐私/版权保守），显式开启才下发译文映射。
+  share.shareTranslations = body.shareTranslations !== undefined ? !!body.shareTranslations : false;
   share.token = share.token || nanoid(14);
   if (body.password !== undefined) {
     share.passwordHash = body.password ? hashPassword(body.password) : '';
@@ -1973,6 +1986,32 @@ app.post('/api/comics/:id/share', (req, res) => {
   comic.updatedAt = now();
   saveDbSoon();
   res.json(summarize(comic).share);
+});
+
+/**
+ * 上报/合并 AI 译文映射：前端每翻译一页就把「章节ID::页序号 → 译文图URL」存到服务端，
+ * 供分享链接下发给访客（译文图已在服务端持久，缺的只是这份映射）。
+ * 仅漫画归属者可写；按 key 合并，不覆盖他人字段。
+ */
+app.post('/api/comics/:id/translation-map', requireUser, (req, res) => {
+  const comic = getComic(req.params.id);
+  if (!comic) return res.status(404).json({ error: '漫画不存在' });
+  const isOwnerUser = req.user && (comic.ownerId === req.user.id || comic.createdBy === req.user.id);
+  if (!isOwnerUser) return res.status(403).json({ error: '只有漫画归属者可以保存译文映射' });
+  const map = req.body?.map;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) {
+    return res.status(400).json({ error: 'map 格式错误' });
+  }
+  const cur = comic.translationMap || (comic.translationMap = {});
+  let added = 0;
+  for (const [k, v] of Object.entries(map)) {
+    if (!/^.+::\d+$/.test(String(k))) continue; // 键形如 章节ID::页序号（用 :: 分隔）
+    if (typeof v !== 'string' || !v) continue;
+    if (cur[k] !== v) { cur[k] = v; added += 1; }
+  }
+  comic.updatedAt = now();
+  saveDbSoon();
+  res.json({ ok: true, added, total: Object.keys(cur).length });
 });
 
 /** 吊销：重新生成 token，旧链接立即失效 */

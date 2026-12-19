@@ -186,8 +186,10 @@ export function ReaderView({
   headerExtra,
   readOnly = false,
   comicId,
+  shareTranslations = false,
   onPagesChanged,
   ensurePages,
+  onOpenDetail,
 }: {
   title: string;
   chapters: Chapter[];
@@ -196,8 +198,12 @@ export function ReaderView({
   initialPageIndex?: number;
   onProgress?: (chapterId: string, pageIndex: number) => void;
   onExit: () => void;
+  /** 书架阅读时传入：顶栏显示「详情」按钮，点击跳到该漫画详情页 */
+  onOpenDetail?: () => void;
   headerExtra?: ReactNode;
   readOnly?: boolean;
+  /** 分享访客模式且分享者允许切换 AI 译文：显示原文/译文切换与翻本页，隐藏重翻/预翻译/改译文 */
+  shareTranslations?: boolean;
   /** 传入后可启用页面编辑（旋转/裁剪） */
   comicId?: string;
   onPagesChanged?: (chapter: Chapter) => void;
@@ -255,6 +261,10 @@ export function ReaderView({
   const [retxMenu, setRetxMenu] = useState(false); // v115 重翻范围下拉
   const [ptState, setPtState] = useState<PretranslateState>(() => pretranslate.getState());
   useEffect(() => pretranslate.subscribe(setPtState), []);
+  /** 访客译文模式：只读分享且分享者开启了译文切换。
+   *  该模式下允许「翻本页/切换原文译文/缺图自动即时翻译」，但隐藏重翻全书/预翻译/改译文，
+   *  避免访客滥用服务端 AI 额度或改动分享者的译文。 */
+  const guestTx = readOnly && shareTranslations;
   /** 当前显示是否用译文：受显示模式控制 */
   const showTranslated = (ci: number, idx: number) => {
     if (translateView === 'original') return false;
@@ -617,12 +627,20 @@ export function ReaderView({
    *  silent=true 时不逐页弹失败提示（批量/自愈场景由调用方聚合或完全静默），避免失败风暴刷屏。 */
   async function translateOne(ci: number, idx: number, p: Page, silent = false): Promise<boolean> {
     try {
-      const r = await translation.page(p.url!);
+      // 分享访客补译：走谷歌免费通道，绝不消耗主人的付费 AI 额度。
+      const r = await translation.page(p.url!, guestTx);
       // ★跨域修复：译文图地址必须用后端域名（absoluteUrl 以 apiBase 补全），
       //   不能用 location.origin——那是 Pages 静态站域名，拼出来 404 裂图。
       //   absoluteUrl 对已转换的绝对地址幂等，绝不重复拼接。
       const url = absoluteUrl(r.url);
-      writeTranslation(comicId, title, chapters[ci]?.id || String(ci), idx, url);
+      const chId = chapters[ci]?.id || String(ci);
+      writeTranslation(comicId, title, chId, idx, url);
+      // 译文分享：书架漫画翻译成功后，把该页映射合并保存到服务端，
+      // 供主人在分享设置里开启「允许访客切换译文」后下发给访客。
+      // 分享访客（readOnly，无真实 comicId）不上报；失败静默，不影响翻译主流程。
+      if (comicId && !readOnly) {
+        void translation.saveMap(comicId, { [`${chId}::${idx}`]: r.url }).catch(() => {});
+      }
       return true;
     } catch (err) {
       if (!silent) toast(`第 ${idx + 1} 页翻译失败：${(err as Error)?.message || '请检查翻译设置'}`, 'err');
@@ -664,6 +682,9 @@ export function ReaderView({
     setTranslateOn(true);
     setTranslateView('auto');
     setTranslating(new Set(todo.map((x) => tkey(x.ci, x.idx))));
+    // 真实漫画页要「视觉模型定位文字 + 文本模型翻译 + 补图」，单页通常 30 秒~2 分多钟，
+    // 顶栏会显示「翻译中 N」。提前告知，避免用户以为卡死而反复点/退出导致前功尽弃。
+    toast('正在 AI 翻译，单页约需 1~2 分钟，顶栏「翻译中」消失即完成，请勿退出');
     let ok = 0, fail = 0;
     for (const { ci, idx, p } of todo) {
       if (await translateOne(ci, idx, p, true)) ok += 1; else fail += 1;
@@ -1110,6 +1131,11 @@ export function ReaderView({
         <button className="btn sm ghost" onClick={onExit} title="返回">
           <Icon name="left" size={16} /> 返回
         </button>
+        {onOpenDetail && (
+          <button className="btn sm ghost" onClick={onOpenDetail} title="查看漫画详情、章节列表">
+            <Icon name="list" size={15} /> 详情
+          </button>
+        )}
         <div className="reader-info" style={{ maxWidth: 260 }}>
           {title}
           <span style={{ color: 'var(--muted)', fontWeight: 500 }}> · {chapter.title}</span>
@@ -1118,15 +1144,17 @@ export function ReaderView({
           <button className="btn sm ghost" onClick={saveCurrentPage} title="保存当前这一页图片">
             <Icon name="download" size={15} /> 存本页
           </button>
-          <button
-            className={`btn sm ${translateOn ? 'primary' : 'ghost'}`}
-            onClick={translateCurrent}
-            disabled={translating.size > 0}
-            title="AI 翻译正在看的这一页（生肉→中文，译文排回原位）"
-          >
-            <Icon name="globe" size={15} /> {translating.size > 0 ? `翻译中 ${translating.size}` : '翻本页'}
-          </button>
-          <div className="retx-wrap">
+          {(!readOnly || guestTx) && (
+            <button
+              className={`btn sm ${translateOn ? 'primary' : 'ghost'}`}
+              onClick={translateCurrent}
+              disabled={translating.size > 0}
+              title="AI 翻译正在看的这一页（生肉→中文，译文排回原位）"
+            >
+              <Icon name="globe" size={15} /> {translating.size > 0 ? `翻译中 ${translating.size}` : '翻本页'}
+            </button>
+          )}
+          {!readOnly && <div className="retx-wrap">
             <button
               className={`btn sm ghost ${retxMenu ? 'primary' : ''}`}
               onClick={() => setRetxMenu((v) => !v)}
@@ -1151,23 +1179,25 @@ export function ReaderView({
                 </button>
               </div>
             )}
-          </div>
-          <button
-            className="btn sm ghost"
-            onClick={pretranslateChapter}
-            disabled={translating.size > 0}
-            title="后台翻译整章，进度见右下角，翻译完可直接看译文；也可在漫画详情页提前预翻译整本"
-          >
-            <Icon name="download" size={14} />
-            {ptState.running ? `预翻译中 ${ptState.done}/${ptState.total}` : '预翻译本章'}
-          </button>
+          </div>}
+          {!readOnly && (
+            <button
+              className="btn sm ghost"
+              onClick={pretranslateChapter}
+              disabled={translating.size > 0}
+              title="后台翻译整章，进度见右下角，翻译完可直接看译文；也可在漫画详情页提前预翻译整本"
+            >
+              <Icon name="download" size={14} />
+              {ptState.running ? `预翻译中 ${ptState.done}/${ptState.total}` : '预翻译本章'}
+            </button>
+          )}
           {Object.keys(translated).length > 0 && (
             <span className="translate-switch" title="切换原文 / 译文">
               <button className={translateView === 'original' ? 'active' : ''} onClick={() => setTranslateView('original')}>原文</button>
               <button className={translateView === 'translated' || translateView === 'auto' ? 'active' : ''} onClick={() => { setTranslateView('translated'); setTranslateOn(true); }}>译文</button>
             </span>
           )}
-          {editingMedia && translated[tkey(chapterIndex, editingMedia.origIdx)] && (
+          {!readOnly && editingMedia && translated[tkey(chapterIndex, editingMedia.origIdx)] && (
             <button
               className="btn sm ghost"
               onClick={() => {

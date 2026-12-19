@@ -34,6 +34,13 @@ log "开始巡检修复（本地模式）…"
 if node scripts/auto-maintain.cjs; then
   date +%s > "$STAMP"
   log "巡检完成，已记录时间"
+  # 把巡检报告/开源源目录同步到 GitHub Pages（线上可查证）
+  if [ -f "$ROOT/scripts/sync-reports-to-pages.cjs" ]; then
+    log "同步巡检报告到 Pages…"
+    node "$ROOT/scripts/sync-reports-to-pages.cjs" >>/tmp/cv-maintain-sync.log 2>&1 \
+      && log "报告已同步到 Pages" \
+      || log "报告同步失败（详见 /tmp/cv-maintain-sync.log）"
+  fi
   # 把更新后的源库/报告发布到线上后端（若 publish.js 可用）
   if [ -f "$PUBLISH_JS" ]; then
     log "发布更新到线上后端…"

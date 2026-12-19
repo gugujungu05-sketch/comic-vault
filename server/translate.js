@@ -2316,10 +2316,21 @@ export function registerTranslation(app) {
     }
   });
 
-  // 翻译一页：body { url } → { url: 译文图, count, cached }
+  // 翻译一页：body { url, free? } → { url: 译文图, count, cached }
+  // free=true（分享访客缺图补译）：强制走 google 免费文本通道 + 免费视觉模型，
+  //   绝不消耗主人的付费文本模型额度。provider 纳入 cacheKey，故与主人译文缓存天然隔离。
   router.post('/page', async (req, res) => {
     try {
-      const c = cfg();
+      let c = cfg();
+      const guestFree = req.body?.free === true;
+      if (guestFree) {
+        c = {
+          ...c,
+          provider: 'google',
+          decoupled: true,
+          detectorModel: 'glm-4.1v-thinking-flash', // 官方免费视觉，识别原文
+        };
+      }
       // google 免费后端不需要翻译 Key；custom/openai/gemini 需要。
       if (!c.apiKey && !['custom', 'google'].includes(c.provider)) return res.status(400).json({ error: '请先在设置里填写翻译 API Key' });
       const src = String(req.body?.url || '');

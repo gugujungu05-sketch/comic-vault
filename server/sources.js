@@ -621,6 +621,7 @@ export async function importChapterFromSource(p) {
   const chapter = {
     id: newId('ch'),
     title: (p.chapterTitle || `第 ${comic.chapters.length + 1} 话`).trim(),
+    sourceUrl: String(p.chapterUrl || '').trim(), // v121：记录源站章节 URL，供后续去重命中
     pages: [],
     uploadedBy: p.userId,
     uploadedAt: now(),
@@ -1255,6 +1256,22 @@ export function registerSources(app) {
     res.json(getImportProgress(req.user.id, taskId) || { idle: true });
   });
 
+  // v121 章节去重：规范化标题/URL 后比对，覆盖 JS 与非 JS 两种源。
+  // 标题归一：去首尾空白、压缩连续空白、去全角空格；URL 归一：去 query/hash、去尾斜杠。
+  // 这样「第1话」与「第 1 话」、带/不带 ?x=1 的同一话都能正确识别，避免断线续导重复导入。
+  const normTitle = (s) => String(s || '').replace(/[\s\u3000]+/g, ' ').trim().toLowerCase();
+  const normUrl = (s) => { try { return String(s || '').split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase(); } catch { return String(s || ''); } };
+  function findDupChapter(comic, wantTitle, wantUrl) {
+    if (!comic || !(comic.chapters || []).length) return null;
+    const nt = normTitle(wantTitle), nu = normUrl(wantUrl);
+    return (comic.chapters || []).find((ch) => {
+      const t = normTitle(ch.title);
+      const u = normUrl(ch.sourceUrl || ch.url || '');
+      // URL 命中即可，标题命中需两边都非空，避免空标题误判
+      return (!!nu && !!u && u === nu) || (!!nt && !!t && t === nt);
+    }) || null;
+  }
+
   // 导入一话到书库：body { comicId?, sourceId, sourceName, title, cover, author?, chapterTitle, chapterUrl }
   // comicId 不传则新建漫画（之后重复调用传回 comicId 即可连续导入多话）。
   // JS 脚本源：bookId = 源站书籍 id，chapterUrl = 章节路径（如 /chapter/123）。
@@ -1297,11 +1314,7 @@ export function registerSources(app) {
         // 章节可能存源 URL（sourceUrl）或标题，两者任一命中即视为已导入。
         const wantTitle = String(b.chapterTitle || '').trim();
         const wantUrl = String(chapterPath || '').trim();
-        const dup = comic && (comic.chapters || []).find((ch) => {
-          const t = String(ch.title || '').trim();
-          const u = String(ch.sourceUrl || ch.url || '').trim();
-          return (wantTitle && t === wantTitle) || (wantUrl && u === wantUrl);
-        });
+        const dup = findDupChapter(comic, wantTitle, wantUrl);
         if (dup) {
           clearImportProgress(req.user.id, taskId);
           return res.json({
@@ -1344,6 +1357,17 @@ export function registerSources(app) {
     let comic = b.comicId ? getComic(b.comicId) : null;
     if (b.comicId && (!comic || comic.createdBy !== req.user.id))
       return res.status(404).json({ error: '目标漫画不存在或不属于你' });
+
+    // v121 非 JS 源也要去重：断线续导/重复点击时，若该话已入库则直接跳过，
+    // 不再新建重复章节（odaroku 等源重复导入一话的根因就在这里）。
+    const dup = findDupChapter(comic, String(b.chapterTitle || '').trim(), chapterUrl);
+    if (dup) {
+      return res.json({
+        comicId: comic.id, chapterId: dup.id, chapterTitle: dup.title,
+        stored: (dup.pages || []).length, failed: 0,
+        chaptersDone: comic.chapters.length, skipped: true,
+      });
+    }
 
     try {
       const r = await importChapterFromSource({

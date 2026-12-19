@@ -59,8 +59,8 @@ export function SettingsPage() {
   }
   // 翻译服务快速预设：选服务后自动填 provider/baseUrl/model，用户只需粘 Key
   const TR_PRESETS: Record<string, { provider: TranslateConfig['provider']; baseUrl: string; model: string; label: string; hint: string }> = {
-    glm54: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5v', label: '智谱 GLM · 识别+翻译分离（国内直连 · 已配好 · 推荐）', hint: '参考 Venera 的双模型架构：GLM-4.5V 识别文字框与原文（实测真实漫画页约 9 秒定位准），再由 GLM-4-Flash 文本模型瞬间翻译成简体中文。已避开会超时的 glm-4.6v 与返回空的 glm-4.5-air。直接用即可。' },
-    google: { provider: 'google', baseUrl: 'https://translate.googleapis.com/translate_a/single', model: 'gtx', label: '谷歌翻译免费接口（无需 Key · 参考 Venera）', hint: '翻译走谷歌免费通道、不扣大模型 token；识图仍用视觉模型（下方「识别模型」，需填智谱 Key）。适合想省额度、能访问谷歌的网络。术语一致性略逊于纯大模型。' },
+    glm54: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5v', label: '智谱 GLM · 识别+翻译分离（国内直连 · 已配好 · 推荐）', hint: '两个模型分工：视觉模型负责在图上框出文字并抄录原文，文本模型负责把抄出的文字翻成简体中文再排回原位。比端到端看图翻译更快更准、也更省 token。已自动避开会超时的付费模型，填好 Key 直接用即可。' },
+    google: { provider: 'google', baseUrl: 'https://translate.googleapis.com/translate_a/single', model: 'gtx', label: '谷歌翻译免费接口（无需 Key · 省额度）', hint: '翻译走谷歌免费通道、不扣大模型 token；识图仍用视觉模型（下方「识别模型」，需填智谱 Key）。适合想省额度、能访问谷歌的网络。术语一致性略逊于纯大模型。' },
     gemini: { provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', label: 'Google Gemini（免费额度最香，识图最准 · 需能访问谷歌）', hint: '谷歌账号登录 aistudio.google.com → Get API Key → 复制粘贴到下面。免费版每天 1500 次。国内网络需给软件挂代理。' },
     glm4v: { provider: 'custom', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.1v-thinking-flash', label: '智谱 GLM-4.1V-Thinking（旧版 · 已不建议）', hint: '旧 thinking 模型，思考链易混入译文导致「翻译没文字」，建议改用上面的 GLM-4.6V。' },
     siliconflow: { provider: 'custom', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-VL-32B-Instruct', label: '硅基流动 Qwen-VL（国内直连 · 有免费额度）', hint: '注册 siliconflow.cn → 复制 API Key。国内直连，新用户有免费额度。' },
@@ -354,7 +354,7 @@ export function SettingsPage() {
                   由上方预设决定；如需更换，请重新选择「① 选翻译服务」
                 </div>
               </div>
-              {/* v114 谷歌翻译：多免费通道，一键对比挑当前网络最优（参考 Venera/kototoro 的谷歌翻译） */}
+              {/* 谷歌翻译：多免费通道，一键对比挑当前网络最优 */}
               {trCfg.provider === 'google' && (
                 <div className="field" style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
                   <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -422,9 +422,9 @@ export function SettingsPage() {
                   </label>
                 )}
               </div>
-              {/* Venera 式翻译引擎配置：源语言 / 识别+翻译分离 / AI 训练词 */}
+              {/* 翻译引擎配置：源语言 / 识别+翻译分离 / AI 训练词 */}
               <label className="field" style={{ width: '100%' }}>
-                <span>② 翻译引擎（参考 Venera：定位语言模型 + 识别翻译分离）</span>
+                <span>② 翻译引擎（识别翻译分离：先框字再翻译）</span>
                 <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
                   <input
                     type="checkbox"

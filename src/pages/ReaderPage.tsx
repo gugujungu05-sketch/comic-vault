@@ -78,6 +78,7 @@ export function ReaderPage() {
           api.setProgress(comic.id, chapterId, pageIndex).catch(() => {});
         }}
         onExit={() => navigate(`/comic/${comic.id}`)}
+        onOpenDetail={() => navigate(`/comic/${comic.id}`)}
         headerExtra={
           <button className="btn sm ghost" onClick={() => setExporting(true)} title="保存到本地">
             <Icon name="download" size={15} /> 导出

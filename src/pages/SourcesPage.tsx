@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
+import { ImportTargetDialog } from '../components/ImportTargetDialog';
 import { ReaderView } from '../components/ReaderView';
 import CoverImage from '../components/CoverImage';
 import { useErrorToast, useToast } from '../components/Toasts';
 import { useSession } from '../lib/session';
-import { online as onlineApi, sources as sourcesApi, mediaUrl, subscriptions as subsApi, type Subscription } from '../lib/api';
+import { api, online as onlineApi, sources as sourcesApi, mediaUrl, subscriptions as subsApi, type Subscription } from '../lib/api';
 import { importTaskStore } from '../lib/importTask';
 import { runImportCycle } from '../lib/importRunner';
 import { onlineShelfLocal } from '../lib/onlineShelfLocal';
@@ -72,6 +73,16 @@ export default function SourcesPage() {
   /** 详情页标签多选：单击切换选中，可批量「搜同类 / 屏蔽」 */
   const [detailTagSelected, setDetailTagSelected] = useState<string[]>([]);
   const [importing, setImporting] = useState<{ done: number; total: number; failed: number } | null>(null);
+  /** 导入目标选择对话框：勾选章节后先选"加入已有书/新建"，再执行导入 */
+  const [importTargetOpen, setImportTargetOpen] = useState(false);
+  const [shelfComics, setShelfComics] = useState<Awaited<ReturnType<typeof api.list>>['comics']>([]);
+  /** v121 收藏更新提示：key(shelf item) → {newCount, fresh} */
+  const [shelfUpdates, setShelfUpdates] = useState<Record<string, { newCount: number; latestChapterTitle: string; chaptersTotal: number; fresh: { title: string; url: string }[] }>>({});
+  /** v121 "更新导入"：待导入的新章节 + 来源信息 */
+  const [updateImportCtx, setUpdateImportCtx] = useState<{
+    sourceKey: string; sourceName: string; title: string; cover: string;
+    chapters: { title: string; url: string }[];
+  } | null>(null);
   const [importProgressLabel, setImportProgressLabel] = useState('');
   /** 当前详情页最新发起的导入任务 id：旧任务的残留轮询不得覆盖新任务的标签 */
   const activeImportTaskRef = useRef('');
@@ -378,6 +389,10 @@ export default function SourcesPage() {
     }
     // 订阅列表（更新/上新检测）只在登录本站账号时有数据，失败静默
     try { const r = await subsApi.list(); setSubs(r.subscriptions || []); } catch { setSubs([]); }
+    // v121 收藏更新检测：仅登录用户；异步执行不阻塞书架显示（后端有 30 分钟缓存）
+    if (sessionUser) {
+      void onlineApi.checkShelfUpdates().then((r) => setShelfUpdates(r.updates || {})).catch(() => {});
+    }
   }
 
   async function loadDiscover(sid: string, tab = 0, page = 1) {
@@ -629,11 +644,29 @@ export default function SourcesPage() {
     }
   }
 
+  /** 点"导入选中章节"：先弹目标选择对话框（预匹配同名书/可新建），确认后再真正导入 */
   async function importChapters() {
+    if (!detail) return;
+    const picked = (detail.chapters || []).filter((_, i) => detail.checked.has(i));
+    if (!picked.length) return toast('请先勾选要导入的章节');
+    try {
+      const res = await api.list();
+      setShelfComics(res.comics || []);
+    } catch {
+      setShelfComics([]);
+    }
+    setImportTargetOpen(true);
+  }
+
+  /** 真正执行导入：targetComicId=null 新建漫画，否则加入指定书架书 */
+  async function doImportChapters(targetComicId: string | null) {
+    setImportTargetOpen(false);
     if (!detail) return;
     const chapters = detail.chapters || [];
     const picked = chapters.filter((_, i) => detail.checked.has(i));
     if (!picked.length) return toast('请先勾选要导入的章节');
+    // 用户选定目标书时，续导到该书；选新建则不传 comicId。
+    const forcedComicId = targetComicId || '';
     setImporting({ done: 0, total: picked.length, failed: 0 });
     const ctx = {
       sourceId: detailSourceId, sourceName: detailSourceName, title: detail.title,
@@ -644,7 +677,7 @@ export default function SourcesPage() {
     const taskId = importTaskStore.start(`正在导入 ${detail.title} · 0/${picked.length} 话`, ctx);
     importTaskStore.progress(taskId, { total: picked.length });
     activeImportTaskRef.current = taskId;
-    const r = await runImportCycle(ctx, '', taskId, {
+    const r = await runImportCycle(ctx, forcedComicId, taskId, {
       isActive: () => activeImportTaskRef.current === taskId,
       onImageLabel: (label) => { if (activeImportTaskRef.current === taskId) setImportProgressLabel(label); },
       onChapterProgress: (done, total, failed) => setImporting({ done, total, failed }),
@@ -656,6 +689,43 @@ export default function SourcesPage() {
     if (r.done) {
       importTaskStore.finish(taskId, r.done, r.total, r.failed, r.comicId);
       toast(`导入完成：成功 ${r.done} 话${r.failed ? `，失败 ${r.failed} 话` : ''}`);
+    } else {
+      importTaskStore.clear(taskId);
+    }
+  }
+
+  /** v121 收藏更新导入：把源站新增章节导入到用户选定的书架书（复用逐章导入执行器） */
+  async function doUpdateImport(targetComicId: string | null) {
+    const ctxInfo = updateImportCtx;
+    setUpdateImportCtx(null);
+    if (!ctxInfo || !ctxInfo.chapters.length) return;
+    const sourceId = ctxInfo.sourceKey.startsWith('js:') ? ctxInfo.sourceKey : `js:${ctxInfo.sourceKey}`;
+    const ctx = {
+      sourceId,
+      sourceName: ctxInfo.sourceName,
+      title: ctxInfo.title,
+      cover: ctxInfo.cover,
+      comicUrl: ctxInfo.sourceKey,
+      bookId: ctxInfo.sourceKey,
+      kind: 'comic' as const,
+      picked: ctxInfo.chapters.map((c) => ({ title: c.title, url: c.url })),
+    };
+    setImporting({ done: 0, total: ctxInfo.chapters.length, failed: 0 });
+    const taskId = importTaskStore.start(`更新导入《${ctxInfo.title}》· 0/${ctxInfo.chapters.length} 话`, ctx);
+    importTaskStore.progress(taskId, { total: ctxInfo.chapters.length });
+    activeImportTaskRef.current = taskId;
+    const r = await runImportCycle(ctx, targetComicId || '', taskId, {
+      isActive: () => activeImportTaskRef.current === taskId,
+      onChapterProgress: (done, total, failed) => setImporting({ done, total, failed }),
+      onComicId: (id) => setImportedComicId(id),
+      onFirstError: (err) => errorToast(err, '更新导入失败'),
+    });
+    setImporting(null);
+    if (r.done) {
+      importTaskStore.finish(taskId, r.done, r.total, r.failed, r.comicId);
+      toast(`更新导入完成：成功 ${r.done} 话${r.failed ? `，失败 ${r.failed} 话` : ''}`);
+      // 导入后刷新收藏状态（章节数已更新，旧的更新角标清除）
+      void onlineApi.checkShelfUpdates(true).then((resp) => setShelfUpdates(resp.updates || {})).catch(() => {});
     } else {
       importTaskStore.clear(taskId);
     }
@@ -856,6 +926,24 @@ export default function SourcesPage() {
 
   return (
     <main className="page sources-page">
+      {importTargetOpen && detail && (
+        <ImportTargetDialog
+          sourceTitle={detail.title || ''}
+          chapterTitles={(detail.chapters || []).filter((_, i) => detail.checked.has(i)).map((c) => c.title || '')}
+          comics={shelfComics}
+          onConfirm={(targetId) => doImportChapters(targetId)}
+          onClose={() => setImportTargetOpen(false)}
+        />
+      )}
+      {updateImportCtx && (
+        <ImportTargetDialog
+          sourceTitle={updateImportCtx.title}
+          chapterTitles={updateImportCtx.chapters.map((c) => c.title)}
+          comics={shelfComics}
+          onConfirm={(targetId) => doUpdateImport(targetId)}
+          onClose={() => setUpdateImportCtx(null)}
+        />
+      )}
       <div className="page-head sources-head" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div className="sources-head-title">
           <h1>在线来源</h1>
@@ -919,13 +1007,20 @@ export default function SourcesPage() {
           </div>
           {shownShelf.length ? (
             <div className="comic-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))' }}>
-              {shownShelf.map((it) => (
+              {shownShelf.map((it) => {
+                const upd = shelfUpdates[it.key];
+                return (
                 <div key={it.id} className="comic-card" style={{ cursor: 'pointer' }} onClick={() => openShelfItem(it)}>
                   <div className="cover">
                     <CoverImage src={it.coverProxy} title={it.title} onError={() => refreshShelfCover(it)} />
                     <span className="wide-tag" style={{ position: 'absolute', top: 6, left: 6 }}>
                       {isRemote(it) ? '站点同步' : (it.kind === 'novel' ? '小说' : '漫画')}
                     </span>
+                    {!!upd?.newCount && (
+                      <span className="sub-badge" style={{ position: 'absolute', bottom: 6, right: 6 }} title={`源站更新了 ${upd.newCount} 话：${upd.latestChapterTitle}`}>
+                        ↑{upd.newCount} 话更新
+                      </span>
+                    )}
                   </div>
                   <div className="card-body">
                     <div className="card-title" title={it.title}>{it.title}</div>
@@ -936,6 +1031,25 @@ export default function SourcesPage() {
                         </span>
                       ) : (`开始阅读 · ${it.sourceName}`)}
                     </div>
+                    {!!upd?.newCount && (
+                      <button
+                        className="btn sm primary"
+                        style={{ marginTop: 6, width: '100%' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setUpdateImportCtx({
+                            sourceKey: it.sourceKey,
+                            sourceName: it.sourceName,
+                            title: it.title,
+                            cover: it.cover || '',
+                            chapters: upd.fresh || [],
+                          });
+                          void api.list().then((res) => setShelfComics(res.comics || [])).catch(() => setShelfComics([]));
+                        }}
+                      >
+                        <Icon name="download" size={13} /> 更新导入 {upd.newCount} 话
+                      </button>
+                    )}
                   </div>
                   <button
                     className="btn sm ghost"
@@ -961,7 +1075,8 @@ export default function SourcesPage() {
                     title={shelfView === 'favorite' ? '取消收藏（保留阅读历史）' : '删除这条阅读记录'}
                   >×</button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>

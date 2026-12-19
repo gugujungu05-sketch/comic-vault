@@ -32,6 +32,8 @@ export interface ShareInfo {
   expiresAt: number | null;
   hasPassword: boolean;
   views: number;
+  /** 是否允许访客切换 AI 译文（默认关闭，显式开启才下发译文映射） */
+  shareTranslations?: boolean;
   /** 为空表示分享整本，否则只分享这些章节 */
   chapterIds?: string[];
   logCount?: number;

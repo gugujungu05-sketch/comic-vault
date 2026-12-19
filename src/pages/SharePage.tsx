@@ -6,6 +6,7 @@ import { ExportDialog } from '../components/ExportDialog';
 import { Icon } from '../components/Icon';
 import { downloadUrl } from '../lib/util';
 import { useToast } from '../components/Toasts';
+import { mergeTranslations } from '../lib/translateStore';
 
 /** 同一访客用同一个匿名标识：重开链接能续读，访问记录也按这个人合并成一条 */
 function visitorIdFor(token: string): string {
@@ -28,6 +29,9 @@ export function SharePage() {
   const location = useLocation();
   /** 兼容两种入口：/s/:token（深链）与 /comic-vault/?s=token（200 直达，二维码/扫码用） */
   const token = routeToken || new URLSearchParams(location.search).get('s') || '';
+  /** 访客译文缓存隔离 id：绝不能用主人漫画真实 id（data.id），否则访客翻译会写进
+   *  主人书架漫画的译文缓存 key，造成"分享后译文重复加入书架漫画/糊图"。 */
+  const shareCacheId = `share:${token || 'anon'}`;
   const visitorId = useRef(visitorIdFor(token)).current;
   const navigate = useNavigate();
   const toast = useToast();
@@ -57,6 +61,14 @@ export function SharePage() {
     try {
       const res = await api.getShared(token, pwd, visitorId);
       setData(res);
+      // 译文分享：把分享者下发的译文映射并入访客本地缓存。
+      // ★关键隔离：用 share:<token> 作缓存 key，绝不能用 data.id——
+      //   data.id 是主人书架漫画的真实 id，若访客翻译写入该 key，会污染主人书架里
+      //   同一本漫画的译文缓存（访客翻译的糊图混进主人书架 = "分享后译文重复加入漫画"）。
+      //   阅读器下方也传同一个隔离 key，保证访客能看到分享译文且翻译不会回写主人。
+      if (res.share?.shareTranslations && res.translations) {
+        mergeTranslations(shareCacheId, res.title, res.translations);
+      }
       setPassword(pwd || '');
       setNeedPassword(false);
     } catch (err) {
@@ -207,6 +219,8 @@ export function SharePage() {
       <>
         <ReaderView
           title={data.title}
+          comicId={shareCacheId}
+          shareTranslations={!!data.share.shareTranslations}
           chapters={chapters}
           direction={data.direction}
           initialChapterId={startChapterId}

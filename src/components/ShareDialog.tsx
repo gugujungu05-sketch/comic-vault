@@ -22,6 +22,8 @@ export function ShareDialog({
   const errorToast = useErrorToast();
   const [enabled, setEnabled] = useState(comic.share?.enabled ?? false);
   const [allowDownload, setAllowDownload] = useState(comic.share?.allowDownload ?? true);
+  // 是否允许访客切换 AI 译文：默认关闭（隐私/版权保守）
+  const [shareTranslations, setShareTranslations] = useState(comic.share?.shareTranslations ?? false);
   const [password, setPassword] = useState('');
   const [clearPassword, setClearPassword] = useState(false);
   const [expires, setExpires] = useState('0');
@@ -84,6 +86,7 @@ export function ShareDialog({
       const updated = await api.setShare(comic.id, {
         enabled: next?.enabled ?? enabled,
         allowDownload,
+        shareTranslations,
         password: clearPassword ? '' : password || undefined,
         expiresInDays: Number(expires),
         chapterIds: scope === 'all' ? [] : selected,
@@ -379,6 +382,19 @@ export function ShareDialog({
               </div>
             </div>
             <button className={`switch ${allowDownload ? 'on' : ''}`} onClick={() => setAllowDownload(!allowDownload)} aria-label="允许下载">
+              <span className="knob" />
+            </button>
+          </div>
+
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontWeight: 700 }}>允许访客切换 AI 译文</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>
+                开启后，访客可在阅读器里把生肉页切换成你已翻译的中文；
+                缺译文的页会现场调用 AI 翻译（消耗服务端额度，可能较慢）
+              </div>
+            </div>
+            <button className={`switch ${shareTranslations ? 'on' : ''}`} onClick={() => setShareTranslations(!shareTranslations)} aria-label="允许访客切换译文">
               <span className="knob" />
             </button>
           </div>
