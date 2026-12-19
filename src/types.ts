@@ -20,6 +20,8 @@ export interface Chapter {
   pages: Page[];
   /** 小说章节：服务端正文文件名，通过 /api/novel/:comicId/:chapterId 按需读取 */
   textFile?: string;
+  /** 富文本 EPUB 章节：原书 HTML 文件名（保留原书 CSS/字体/插图） */
+  htmlFile?: string;
   createdAt?: number;
   uploadedBy?: string | null;
   uploadedByName?: string;
@@ -207,6 +209,13 @@ export interface ComicSummary {
   downloads?: number;
   likes?: number;
   lastActivityAt?: number;
+  /** 每本书独立的术语库（原文=指定译名），翻译该书时自动带入 */
+  glossary?: GlossaryTerm[];
+}
+
+export interface GlossaryTerm {
+  from: string;
+  to: string;
 }
 
 export interface Comic extends ComicSummary {

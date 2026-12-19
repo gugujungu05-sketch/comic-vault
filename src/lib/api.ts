@@ -1,7 +1,7 @@
 import type {
   ActivityItem, Announcement, AnnouncementComment, Category, Chapter, Comic, ComicSummary, CommunityComic,
   ImportComicItem, ImportResult, MetaEntry, PlazaAttachment, PlazaBoard, PlazaPost,
-  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo,
+  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, GlossaryTerm, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo,
   UploadRecord, User,
 } from '../types';
 import { getShareCode } from './util';
@@ -561,7 +561,7 @@ export const api = {
 
   /** 小说单章正文按需加载 */
   novelChapter: (comicId: string, chapterId: string) =>
-    request<{ title: string; text: string }>(`/api/novel/${comicId}/${chapterId}`),
+    request<{ title: string; text: string; html?: string }>(`/api/novel/${comicId}/${chapterId}`),
 
   importArchive: (file: File) => {
     const form = new FormData();
@@ -1257,7 +1257,15 @@ export const translation = {
     request<{ text: string; count: number; cached: boolean }>('/api/translate/novel', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ comicId, chapterId, text }),
-    }, false, 300000),
+    }, false, 600000),
+  /** 每本书独立术语库：读取 / 保存（保存后该书翻译自动按术语表统一译名） */
+  getGlossary: (comicId: string) =>
+    request<{ glossary: GlossaryTerm[] }>(`/api/comics/${encodeURIComponent(comicId)}/glossary`),
+  saveGlossary: (comicId: string, glossary: GlossaryTerm[]) =>
+    request<{ ok: boolean; glossary: GlossaryTerm[] }>(`/api/comics/${encodeURIComponent(comicId)}/glossary`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ glossary }),
+    }),
 };
 
 /* ------------------------------ 全品类聚合检索 ------------------------------ */

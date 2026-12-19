@@ -218,6 +218,7 @@ function summarize(comic) {
     coverPageId: cover?.page?.id || null,
     publisher: comic.publisher || '',
     year: comic.year || null,
+    glossary: Array.isArray(comic.glossary) ? comic.glossary : [],
     rating: comic.rating || null,
     ageRating: comic.ageRating || '',
     comicInfo: comic.comicInfo || null,
@@ -876,6 +877,31 @@ const updateComicMeta = (req, res) => {
   res.json(summarize(comic));
 };
 app.patch('/api/comics/:id', updateComicMeta);
+/* ------------------------------ 每本书独立术语库 ------------------------------ */
+app.get('/api/comics/:id/glossary', requireUser, comicGuard, (req, res) => {
+  const comic = req.comic || getComic(req.params.id);
+  res.json({ glossary: Array.isArray(comic.glossary) ? comic.glossary : [] });
+});
+app.put('/api/comics/:id/glossary', requireUser, comicGuard, (req, res) => {
+  const comic = req.comic || getComic(req.params.id);
+  const raw = Array.isArray(req.body?.glossary) ? req.body.glossary : [];
+  const seen = new Set();
+  const clean = [];
+  for (const it of raw.slice(0, 300)) {
+    const from = String(it?.from || '').trim().slice(0, 120);
+    const to = String(it?.to || '').trim().slice(0, 120);
+    if (!from || !to) continue;
+    const k = from.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    clean.push({ from, to });
+  }
+  comic.glossary = clean;
+  comic.updatedAt = now();
+  saveDbSoon();
+  res.json({ ok: true, glossary: clean });
+});
+
 /* Android 的 HttpURLConnection 对 PATCH 兼容性不稳，提供等价 POST 别名 */
 app.post('/api/comics/:id', updateComicMeta);
 
@@ -1510,6 +1536,9 @@ function splitNovelChapters(raw) {
     const rawLine = lines[i];
     // 快速跳过空行 / 长行：几百 MB 的小说逐行 trim 会明显拖慢解析
     if (rawLine.length === 0 || rawLine.length > 80) continue;
+    // 目录清单里的条目通常带前导空格（如 EPUB/TXT 的「  12. Chapter 12」），
+    // 不能当成正文章节标题，否则开头会凭空多出几百个空壳章。
+    if (/^[ \t\u3000]{2,}/.test(rawLine)) continue;
     const line = rawLine.trim();
     if (!line || line.length > 70) continue;
     if (NOVEL_HEAD_RE.test(line)) heads.push({ i, title: line });
@@ -1539,12 +1568,12 @@ function mergeShortChapters(chapters, opts = {}) {
     const text = String(c?.text || '').trim();
     if (!text) continue;
     const title = String(c?.title || '').trim();
-    if (out.length && text.length < min) {
+    if (out.length && text.length < min && !c?.html && !out[out.length - 1]?.html) {
       const prev = out[out.length - 1];
       prev.text = `${prev.text}\n\n${title || '（续）'}\n\n${text}`.trim();
       prev.merged = true;
     } else {
-      out.push({ title, text });
+      out.push({ ...c, title, text });
     }
   }
   return out.length ? out : src;
@@ -1556,7 +1585,7 @@ function novelDir(comicId) {
 
 /** 正文独立落盘，db.json 只存文件名：整本小说不会拖慢所有接口。
  *  几百话的书逐章同步 writeFileSync 很慢，改为 64 路并发批量写。 */
-async function createNovelComic(req, { title, author, description, chapters, mergeShort, minChars, cover, coverHeaders, imageFiles, coverFile }) {
+async function createNovelComic(req, { title, author, description, chapters, mergeShort, minChars, cover, coverHeaders, imageFiles, coverFile, assets }) {
   const db = loadDb();
   const t = now();
   const comic = {
@@ -1588,6 +1617,15 @@ async function createNovelComic(req, { title, author, description, chapters, mer
       imgUrlByName[name] = `/api/files/${comic.id}/_images/${safe}`;
     }
   }
+  // 富文本 EPUB 资源（原书字体/插图）：落到 comicDir/_epub，供原书 CSS 与正文引用
+  if (Array.isArray(assets) && assets.length) {
+    const epubDir = path.join(comicDir(comic.id), '_epub');
+    fs.mkdirSync(epubDir, { recursive: true });
+    for (const a of assets) {
+      if (!a || !isSafeSegment(a.name) || !a.buf?.length) continue;
+      try { fs.writeFileSync(path.join(epubDir, a.name), a.buf); } catch { /* 忽略单文件 */ }
+    }
+  }
   const picked = mergeShortChapters(chapters, { mergeShort, minChars }).slice(0, 5000);
   const rewriteImgs = (txt) => imgUrlByName
     ? String(txt).replace(/\[\[IMG:([^\]]+)\]\]/g, (m, name) => imgUrlByName[name] ? `\n[[IMG:${imgUrlByName[name]}]]\n` : '')
@@ -1596,15 +1634,21 @@ async function createNovelComic(req, { title, author, description, chapters, mer
     const id = newId('ch');
     return {
       id, title: String(c.title || `第 ${i + 1} 章`).trim().slice(0, 120),
-      number: i + 1, pages: [], textFile: `${id}.txt`, createdAt: t, uploadedBy: req.user.id,
+      number: i + 1, pages: [], textFile: `${id}.txt`,
+      ...(c.html ? { htmlFile: `${id}.html` } : {}),
+      createdAt: t, uploadedBy: req.user.id,
     };
   });
   // 章节正文 64 路并发批量写盘：几百话的书落盘从串行几十秒降到 1~2 秒
   const WRITE_BATCH = 64;
   for (let i = 0; i < comic.chapters.length; i += WRITE_BATCH) {
-    await Promise.all(comic.chapters.slice(i, i + WRITE_BATCH).map((ch, j) =>
-      fsp.writeFile(path.join(dir, ch.textFile), rewriteImgs(picked[i + j].text || ''), 'utf8').catch(() => {}),
-    ));
+    await Promise.all(comic.chapters.slice(i, i + WRITE_BATCH).map((ch, j) => {
+      const jobs = [fsp.writeFile(path.join(dir, ch.textFile), rewriteImgs(picked[i + j].text || ''), 'utf8').catch(() => {})];
+      if (ch.htmlFile && picked[i + j].html) {
+        jobs.push(fsp.writeFile(path.join(dir, ch.htmlFile), picked[i + j].html, 'utf8').catch(() => {}));
+      }
+      return Promise.all(jobs);
+    }));
   }
   // EPUB 内嵌封面优先（本地文字书导入）
   if (coverFile?.buf?.length) {
@@ -1677,10 +1721,75 @@ function epubResolve(baseDir, href) {
   return stack.join('/');
 }
 
+/** 把 EPUB 的 CSS 作用域限定在阅读器内：html→.epub-root、body→.epub-body，避免污染全站界面。 */
+function scopeEpubCss(css) {
+  let src = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  // 富文本统一按原书浅色纸张渲染，去掉系统深色模式覆盖（否则暗色系统下正文变浅色看不见）
+  {
+    let out = '', i = 0;
+    while (i < src.length) {
+      const idx = src.indexOf('@media', i);
+      if (idx < 0) { out += src.slice(i); break; }
+      const b = src.indexOf('{', idx);
+      if (b < 0) { out += src.slice(i); break; }
+      const prelude = src.slice(idx, b);
+      let depth = 1, k = b + 1;
+      while (k < src.length && depth) {
+        if (src[k] === '{') depth++;
+        else if (src[k] === '}') depth--;
+        k++;
+      }
+      out += src.slice(i, idx);
+      if (!/prefers-color-scheme\s*:\s*dark/i.test(prelude)) out += src.slice(idx, k);
+      i = k;
+    }
+    src = out;
+  }
+  const scopeSelector = (prelude) => prelude.split(',').map((sel) => {
+    let t = sel.trim();
+    t = t.replace(/(^|[\s>+~(\[])(?:html|:root)(?=$|[\s>+~.)\]]|$)/gi, '$1.epub-root');
+    t = t.replace(/(^|[\s>+~(\[])body(?=$|[\s>+~.)\]]|$)/gi, '$1.epub-body');
+    return t;
+  }).join(', ');
+  const walk = (str) => {
+    let out = '', i = 0;
+    const n = str.length;
+    while (i < n) {
+      let j = i;
+      while (j < n && /\s/.test(str[j])) { out += str[j++]; }
+      i = j;
+      if (i >= n) break;
+      while (j < n && str[j] !== '{' && str[j] !== ';') j++;
+      if (j >= n) { out += str.slice(i); break; }
+      if (str[j] === ';') { out += str.slice(i, j + 1); i = j + 1; continue; }
+      const prelude = str.slice(i, j);
+      let depth = 1, k = j + 1;
+      while (k < n && depth) {
+        if (str[k] === '{') depth++;
+        else if (str[k] === '}') depth--;
+        k++;
+      }
+      const inner = str.slice(j + 1, Math.max(j + 1, k - 1));
+      const trimmed = prelude.trim();
+      if (trimmed.startsWith('@')) {
+        if (/^@(media|supports|layer|document|container)/i.test(trimmed)) out += `${prelude}{${walk(inner)}}`;
+        else out += `${prelude}{${inner}}`;
+      } else {
+        out += `${scopeSelector(prelude)}{${inner}}`;
+      }
+      i = k;
+    }
+    return out;
+  };
+  return walk(src);
+}
+
 /**
  * 从已解包的 EPUB 目录按 spine 读取内容，自动判定：
  * - 图片漫画（xhtml 几乎只有 <img>）→ kind:'image'，交回原压缩包导入流程
  * - 文字小说（xhtml 是正文）→ 按 spine 每章提取文字并自动分目录
+ *   ★ 同时保留原书 HTML/CSS/字体/插图（富文本），乱文 EPUB（自定义混淆字体）与带 CSS 排版的 EPUB
+ *     在阅读器里按原书样式显示，和番茄/静读天下等阅读器一致。
  */
 async function epubChaptersFromDir(outDir) {
   /** EPUB 内 XHTML/OPF 编码智能识别：BOM → UTF-8 → GB18030（番茄/部分阅读器导出的 EPUB 是 GBK） */
@@ -1748,8 +1857,98 @@ async function epubChaptersFromDir(outDir) {
     const href = (m[0].match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1];
     if (id && href) manifest.set(id, href);
   }
+
+  /* ---------- 富文本资源（字体 / 插图 / 音频）收集：EPUB 原样搬到 _epub，供原书 CSS 引用 ---------- */
+  const RICH_ASSET_RE = /\.(ttf|otf|woff2?|eot|jpe?g|png|webp|gif|bmp|avif|svg|mp3|mp4|m4a|ogg|wav|webm)$/i;
+  const assetByRel = new Map();
+  const assets = [];
+  let assetBytes = 0;
+  const walkFiles = async (dir, prefix = '') => {
+    for (const e of await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (e.name === 'META-INF' || e.name === '__MACOSX') continue; await walkFiles(full, rel); }
+      else if (RICH_ASSET_RE.test(e.name) && !/^\./.test(e.name)) {
+        const st = await fsp.stat(full).catch(() => null);
+        if (!st || st.size < 1 || st.size > 30 * 1024 * 1024 || assetBytes + st.size > 80 * 1024 * 1024) continue;
+        const buf = await fsp.readFile(full).catch(() => null);
+        if (!buf) continue;
+        const ext = path.extname(e.name).toLowerCase();
+        const flat = `epub_${crypto.createHash('sha1').update(rel).digest('hex').slice(0, 12)}${ext}`;
+        assetByRel.set(rel, flat);
+        assets.push({ name: flat, buf });
+        assetBytes += buf.length;
+      }
+    }
+  };
+  await walkFiles(outDir);
+  const dirOfRel = (rel) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+  /** 把 HTML/CSS 里的相对资源路径解析成占位 URL（入库时替换为 /api/files/<id>/_epub/<flat>） */
+  const resolveAssetRef = (raw, baseRel) => {
+    const v = String(raw || '').trim();
+    if (!v || v.startsWith('#') || /^(data:|blob:|mailto:|tel:|javascript:)/i.test(v)) return undefined;
+    if (/^(https?:)?\/\//i.test(v)) return v; // 远程资源保持原样
+    let clean = v.split('#')[0].split('?')[0];
+    try { clean = decodeURIComponent(clean); } catch { /* 保留原样 */ }
+    const abs = epubResolve(dirOfRel(baseRel), clean);
+    const flat = assetByRel.get(abs);
+    return flat ? `__CV_ASSET__/${flat}` : null;
+  };
+  const rewriteCssUrls = (css, baseRel) => String(css || '').replace(
+    /url\(\s*(["']?)([^)"']+)\1\s*\)/gi,
+    (m, q, raw) => {
+      const r = resolveAssetRef(raw, baseRel);
+      if (r === null) return 'none';
+      if (r === undefined) return m;
+      return `url("${r}")`;
+    },
+  );
+  const rewriteHtmlAttrUrls = (html, baseRel) => String(html || '').replace(
+    /(\s(?:src|href|poster|xlink:href)\s*=\s*)(["'])([^"']*)\2/gi,
+    (m, pre, q, raw) => {
+      const v = String(raw || '').trim();
+      if (!v || v.startsWith('#') || /^(data:|blob:|mailto:|tel:)/i.test(v)) return m;
+      if (/^https?:\/\//i.test(v)) return m;
+      const r = resolveAssetRef(v, baseRel);
+      if (r === null) return `${pre}${q}#${q}`;
+      if (r === undefined) return m;
+      return `${pre}${q}${r}${q}`;
+    },
+  );
+  /** 构造单章富文本：内联原书 <style>/<link> CSS（作用域化 + url 改写）+ 清洗后的正文 HTML */
+  const buildRichHtml = async (fullHtml, bodyRaw, rel) => {
+    const styles = [];
+    for (const m of String(fullHtml || '').matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+      const scoped = scopeEpubCss(rewriteCssUrls(m[1], rel));
+      if (scoped.trim()) styles.push(scoped);
+    }
+    for (const m of String(fullHtml || '').matchAll(/<link\b[^>]*>/gi)) {
+      const tag = m[0];
+      if (!/\bstylesheet\b/i.test(tag) && !/\.css(\?|$|["'])/i.test(tag)) continue;
+      const hm = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+      if (!hm) continue;
+      const cssRel = epubResolve(dirOfRel(rel), hm[1].split('#')[0].split('?')[0]);
+      const css = await read(cssRel);
+      if (!css) continue;
+      const scoped = scopeEpubCss(rewriteCssUrls(css, cssRel));
+      if (scoped.trim()) styles.push(scoped);
+    }
+    let body = String(bodyRaw || '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<link\b[^>]*>/gi, '')
+      .replace(/<(script|iframe|object|embed|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+      .replace(/<(script|iframe|object|embed)\b[^>]*\/?>/gi, '');
+    body = rewriteHtmlAttrUrls(body, rel)
+      .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/javascript:/gi, '');
+    if (!body.trim()) return '';
+    const prelude = styles.length ? `<style>${styles.join('\n')}</style>` : '';
+    return `${prelude}${body.trim()}`;
+  };
+
   const chapters = [];
   let imageCount = 0;
+  const spineCount = (opf.match(/<itemref\b/gi) || []).length;
   for (const m of opf.matchAll(/<itemref\b[^>]*>/gi)) {
     const idref = (m[0].match(/\bidref\s*=\s*["']([^"']+)["']/i) || [])[1];
     const href = idref ? manifest.get(idref) : '';
@@ -1762,9 +1961,11 @@ async function epubChaptersFromDir(outDir) {
     imageCount += (html.match(/<img\b|<image\b/gi) || []).length;
     const hm = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || html.match(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i);
     const headTitle = hm ? hm[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
-    let body = (html.match(/<body[^>]*>([\s\S]*?)<\/body>/i) || [, ''])[1];
+    const rawBody = (html.match(/<body[^>]*>([\s\S]*?)<\/body>/i) || [, ''])[1];
+    // 富文本保留原书排版（字体/CSS/插图）；纯文字另存一份供翻译、搜索与旧客户端兜底
+    const richHtml = rawBody.trim().length > 30 ? await buildRichHtml(html, rawBody, rel) : '';
     // 先抽取插图为占位符（在剥离 HTML 标签之前），图片文件随书一起落盘
-    body = collectImages(body, rel);
+    let body = collectImages(rawBody, rel);
     body = body
       .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
       .replace(/<br\s*\/?>/gi, '\n')
@@ -1777,9 +1978,16 @@ async function epubChaptersFromDir(outDir) {
       .replace(/&amp;/gi, '&')
       .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     if (body.length < 30) continue;
-    const sub = splitNovelChapters(body);
+    // 正常 EPUB 每个 spine 文档就是一话：直接用文件标题，不再按正文里的数字行二次切章
+    //（否则「3. 岖峕钃…」这类正文/乱码行会被误判成章节标题）；只有整本书仅 1~2 个文档时才按标题切。
+    const sub = spineCount <= 2 ? splitNovelChapters(body) : [];
     if (sub.length > 1) for (const s of sub) chapters.push({ title: s.title, text: s.text });
-    else chapters.push({ title: headTitle || `第 ${chapters.length + 1} 章`, text: body });
+    else {
+      const ch = { title: headTitle || `第 ${chapters.length + 1} 章`, text: body };
+      // 只有确实带样式/插图/结构化排版时才启用富文本，纯文字书仍走轻量纯文本
+      if (richHtml && (stylesOrLayout(richHtml))) ch.html = richHtml;
+      chapters.push(ch);
+    }
   }
   const totalText = chapters.reduce((n, c) => n + c.text.length, 0);
   // 图片漫画：正文很少、图片多；或完全没有可提取文字
@@ -1810,10 +2018,16 @@ async function epubChaptersFromDir(outDir) {
     kind: 'novel',
     title: dc('dc:title'), author: dc('dc:creator'),
     description: dc('dc:description'), chapters,
+    assets,
     // 从 OPF 的 cover（<meta name="cover">）读出封面 buffer 供入库做封面
     coverFile: await pickEpubCover(opf, manifest, opfDir, outDir),
     imageFiles,
   };
+}
+
+/** 判断 EPUB 章节是否值得保留富文本（带样式表、字体声明或复杂排版元素） */
+function stylesOrLayout(html) {
+  return /<style\b/i.test(html) || /<(table|svg|section|figure|blockquote|div\s+class=)/i.test(html) || /__CV_ASSET__\/epub_/i.test(html);
 }
 
 /** 从 EPUB 的 OPF 里找 cover 图片并读出 { name, buf }，供入库做封面 */
@@ -1940,8 +2154,24 @@ app.get('/api/novel/:comicId/:chapterId', (req, res) => {
   if (!isSafeSegment(chapter.textFile)) return res.status(400).json({ error: '非法路径' });
   const file = path.join(novelDir(comic.id), chapter.textFile);
   if (!fs.existsSync(file)) return res.status(404).json({ error: '正文文件缺失' });
+  const out = { title: chapter.title, text: fs.readFileSync(file, 'utf8') };
+  // 富文本 EPUB：原书 HTML/CSS/字体（如自定义混淆字体、带 CSS 排版的书）走原样式渲染
+  if (chapter.htmlFile && isSafeSegment(chapter.htmlFile)) {
+    const hf = path.join(novelDir(comic.id), chapter.htmlFile);
+    if (fs.existsSync(hf)) {
+      const qs = new URLSearchParams();
+      if (req.sessionToken) qs.set('cvtoken', req.sessionToken);
+      if (typeof req.query.sharecode === 'string' && req.query.sharecode) qs.set('sharecode', req.query.sharecode);
+      if (typeof req.query.share === 'string' && req.query.share) qs.set('share', req.query.share);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      out.html = fs.readFileSync(hf, 'utf8').replace(
+        /__CV_ASSET__\/([A-Za-z0-9._-]+)/g,
+        (_, f) => `/api/files/${comic.id}/_epub/${f}${suffix}`,
+      );
+    }
+  }
   res.setHeader('Cache-Control', 'private, max-age=300');
-  res.json({ title: chapter.title, text: fs.readFileSync(file, 'utf8') });
+  res.json(out);
 });
 
 /* ------------------------------ 阅读进度 ------------------------------ */
@@ -2549,19 +2779,27 @@ app.get('/api/files/:comicId/:chapterId/:file', assetGuard, async (req, res) => 
   }
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   // 存量兼容：在线书源早期把混淆字节原样存成 .avif，浏览器打开是破图。
-  // 检测到「非标准图片」时按真实字节还原并转 JPEG，结果落盘为 .norm.jpg 旁车缓存。
-  try {
-    const ext = path.extname(file).toLowerCase();
-    if (ext === '.avif' || ext === '.heif' || ext === '.heic' || !looksLikeImage(await fsp.readFile(full).catch(() => Buffer.alloc(0)))) {
-      const normPath = path.join(STORE_DIR, comicId, chapterId, `${file}.norm.jpg`);
-      if (fs.existsSync(normPath)) return res.type('image/jpeg').sendFile(normPath);
-      const buf = await fsp.readFile(full);
-      const norm = await normalizeSourceImage(buf, null, { forceJpeg: true });
-      await fsp.writeFile(normPath, norm.buf).catch(() => {});
-      res.setHeader('Content-Type', norm.mime);
-      return res.send(norm.buf);
-    }
-  } catch { /* 归一化失败则回退原文件 */ }
+  // 仅对图片扩展名做归一化；字体(.ttf/.otf/.woff)等富文本 EPUB 资源必须原样输出，
+  // 否则会被当图片重编码成 .norm.jpg，@font-face 加载失败 → 混淆字体书继续显示乱文。
+  const ext = path.extname(file).toLowerCase();
+  const FONT_MIME = { '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.eot': 'application/vnd.ms-fontobject' };
+  if (FONT_MIME[ext]) {
+    res.setHeader('Content-Type', FONT_MIME[ext]);
+    return res.sendFile(full);
+  }
+  if (/\.(jpe?g|png|webp|gif|bmp|avif|heif|heic|tiff?)$/i.test(file)) {
+    try {
+      if (ext === '.avif' || ext === '.heif' || ext === '.heic' || !looksLikeImage(await fsp.readFile(full).catch(() => Buffer.alloc(0)))) {
+        const normPath = path.join(STORE_DIR, comicId, chapterId, `${file}.norm.jpg`);
+        if (fs.existsSync(normPath)) return res.type('image/jpeg').sendFile(normPath);
+        const buf = await fsp.readFile(full);
+        const norm = await normalizeSourceImage(buf, null, { forceJpeg: true });
+        await fsp.writeFile(normPath, norm.buf).catch(() => {});
+        res.setHeader('Content-Type', norm.mime);
+        return res.send(norm.buf);
+      }
+    } catch { /* 归一化失败则回退原文件 */ }
+  }
   res.sendFile(full);
 });
 

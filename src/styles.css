@@ -2746,8 +2746,35 @@ html, body, #root { overscroll-behavior-x: none; }
 .nv-toc-item:hover { background: rgba(128, 128, 128, .14); }
 .nv-toc-item.on { background: rgba(124, 108, 255, .22); font-weight: 700; }
 .nv-toc-item span { opacity: .6; margin-right: 4px; }
+/* 富文本 EPUB：按原书 CSS 排版的纸张容器（Shadow DOM 内为原书样式） */
+.novel-rich-paper {
+  max-width: 820px; margin: 0 auto 26px; background: #fbfaf6; color: #262626;
+  border-radius: 14px; padding: 6px 0; overflow: hidden;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
+}
+.novel-rich-html { padding: 20px 24px 26px; }
+/* 本书专属术语库面板 */
+.novel-glossary-panel {
+  flex: 0 0 auto; max-height: 54vh; overflow: auto;
+  border-bottom: 1px solid rgba(128, 128, 128, .25); padding: 10px 14px;
+}
+.novel-glossary-hint { font-weight: 400; font-size: 11px; opacity: .65; margin-left: 8px; }
+.novel-glossary-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.novel-glossary-row { display: flex; align-items: center; gap: 6px; }
+.novel-glossary-input {
+  flex: 1 1 0; min-width: 0; background: rgba(128, 128, 128, .12);
+  border: 1px solid rgba(128, 128, 128, .3); color: inherit;
+  border-radius: 7px; padding: 6px 8px; font-size: 12px;
+}
+.novel-glossary-arrow { opacity: .6; font-size: 12px; }
+.novel-glossary-empty { font-size: 12px; opacity: .7; padding: 10px 2px; }
+.novel-glossary-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.novel-glossary-msg { font-size: 12px; color: var(--accent, #7c6cff); }
+.nv-btn.primary { background: var(--accent, #7c6cff); border-color: transparent; color: #fff; font-weight: 600; }
 @media (max-width: 640px) {
   .novel-body { padding: 24px 16px 70px; }
+  .novel-rich-paper { border-radius: 10px; margin-bottom: 18px; }
+  .novel-rich-html { padding: 14px 14px 20px; }
   .nv-title { max-width: 34vw; }
   .novel-bar { gap: 5px; padding: 6px 9px; }
 }

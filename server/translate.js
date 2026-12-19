@@ -110,59 +110,90 @@ const GOOGLE_CHANNELS = [
   { id: 'webapp', name: 'webapp（网页版）', host: 'https://translate.google.com', client: 'webapp' },
   { id: 'at', name: 'at（备用）', host: 'https://translate.googleapis.com', client: 'at' },
   { id: 'dict-chrome', name: 'dict-chrome（词典）', host: 'https://translate.googleapis.com', client: 'dict-chrome-ex' },
+  // 国内网络直连谷歌通常超时：走公开转发通道（仍由谷歌返回译文），确保「谷歌翻译」可用。
+  { id: 'gtx-relay', name: 'gtx（国内转发通道）', host: 'https://translate.googleapis.com', client: 'gtx', proxy: 'https://proxy.cors.dev/?url=', timeout: 12000 },
+  { id: 'gtx-relay2', name: 'gtx（备用转发通道）', host: 'https://translate.googleapis.com', client: 'gtx', proxy: 'https://api.allorigins.win/raw?url=', timeout: 12000 },
 ];
 
 function googleChannelUrl(ch, text, from, to) {
   const extra = ch.client === 'gtx' ? '&ie=UTF-8&oe=UTF-8' : '';
-  return `${ch.host}/translate_a/single?client=${ch.client}&sl=${encodeURIComponent(from || 'auto')}&tl=${encodeURIComponent(to || 'zh-CN')}&dt=t${extra}&q=${encodeURIComponent(text)}`;
+  const direct = `${ch.host}/translate_a/single?client=${ch.client}&sl=${encodeURIComponent(from || 'auto')}&tl=${encodeURIComponent(to || 'zh-CN')}&dt=t${extra}&q=${encodeURIComponent(text)}`;
+  return ch.proxy ? `${ch.proxy}${encodeURIComponent(direct)}` : direct;
 }
 
 /** 用指定通道翻译单条文本；返回 null 表示该通道不可用。 */
-async function googleChannelTranslate(ch, text, from, to, timeoutMs = 12000) {
-  try {
-    const url = googleChannelUrl(ch, text, from, to);
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    let r, txt;
+async function googleChannelTranslate(ch, text, from, to, timeoutMs) {
+  const ms = timeoutMs || ch.timeout || 8000;
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT }, signal: ac.signal });
-      txt = await r.text();
-    } finally { clearTimeout(timer); }
-    if (!r.ok) return null;
-    const j = JSON.parse(txt);
-    const translated = (j?.[0] || []).map((seg) => seg?.[0] || '').join('');
-    return translated || null;
-  } catch { return null; }
+      const url = googleChannelUrl(ch, text, from, to);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), ms);
+      let r, txt;
+      try {
+        r = await fetch(url, { headers: { 'User-Agent': UA_DEFAULT }, signal: ac.signal });
+        txt = await r.text();
+      } finally { clearTimeout(timer); }
+      // 公开转发通道偶尔限流（429）/临时 5xx：稍等重试一次
+      if ((r.status === 429 || r.status >= 500) && attempt === 0) {
+        await new Promise((ok) => setTimeout(ok, 700));
+        continue;
+      }
+      if (!r.ok) return null;
+      const j = JSON.parse(txt);
+      const translated = (j?.[0] || []).map((seg) => seg?.[0] || '').join('');
+      return translated || null;
+    } catch {
+      if (attempt === 0) continue;
+      return null;
+    }
+  }
+  return null;
 }
 
-/** 谷歌翻译主入口：按配置通道顺序尝试，任一可用即翻译全部文本；整页只探测一次通道，避免逐句试错。 */
+/** 谷歌翻译主入口：多通道并发探路（直连 + 国内转发），选最先成功的通道翻译全部文本。
+ *  整页只探测一次，避免逐句试错；记忆上次成功通道，下次优先复用。 */
 let _googleChannelIdx = 0; // 记忆上次成功的通道，下次优先用（粘性）
 async function googleFreeTranslate(texts, from, to) {
   if (!texts.length) return [];
-  const order = [
-    ...GOOGLE_CHANNELS.slice(_googleChannelIdx),
-    ...GOOGLE_CHANNELS.slice(0, _googleChannelIdx),
-  ];
-  for (const ch of order) {
-    // 用第一条文本探测通道可用性
-    const probe = texts.find((t) => t && t.trim());
-    if (!probe) return texts.slice();
-    const first = await googleChannelTranslate(ch, probe, from, to);
-    if (first == null) continue;
-    _googleChannelIdx = GOOGLE_CHANNELS.indexOf(ch);
-    const out = texts.map((t, i) => {
-      if (!t || !t.trim()) return t;
-      if (i === texts.indexOf(probe)) return first;
-      return null; // 其余并发翻译
-    });
-    const idxs = texts.map((t, i) => (t && t.trim() && out[i] === null) ? i : -1).filter((i) => i >= 0);
-    await Promise.all(idxs.map(async (i) => {
-      const r = await googleChannelTranslate(ch, texts[i], from, to);
-      out[i] = r || texts[i]; // 单句失败保留原文
-    }));
-    return out;
+  const probeIdx = texts.findIndex((t) => t && t.trim());
+  if (probeIdx < 0) return texts.slice();
+  let winner = null;
+  let firstText = null;
+  const pref = GOOGLE_CHANNELS[_googleChannelIdx];
+  if (pref) {
+    const r = await googleChannelTranslate(pref, texts[probeIdx], from, to, pref.proxy ? 5000 : 2500);
+    if (r != null) { winner = pref; firstText = r; }
   }
-  return texts.slice(); // 所有通道都不可用：保留原文，不阻断渲染
+  if (!winner) {
+    try {
+      const w = await Promise.any(GOOGLE_CHANNELS.map(async (ch) => {
+        const r = await googleChannelTranslate(ch, texts[probeIdx], from, to, ch.proxy ? 15000 : 5000);
+        if (r == null) throw new Error('channel failed');
+        return { ch, r };
+      }));
+      winner = w.ch;
+      firstText = w.r;
+      _googleChannelIdx = GOOGLE_CHANNELS.indexOf(winner);
+    } catch {
+      return texts.slice(); // 所有通道都不可用：保留原文，不阻断渲染
+    }
+  }
+  const out = texts.slice();
+  out[probeIdx] = firstText;
+  const idxs = texts.map((t, i) => (i !== probeIdx && t && t.trim()) ? i : -1).filter((i) => i >= 0);
+  // 并发限流 6，避免整章几百段一次打爆通道
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(6, idxs.length) }, async () => {
+    for (;;) {
+      const k = cursor++;
+      if (k >= idxs.length) break;
+      const i = idxs[k];
+      const r = await googleChannelTranslate(winner, texts[i], from, to, winner.proxy ? 15000 : 8000);
+      if (r != null) out[i] = r;
+    }
+  }));
+  return out;
 }
 
 /** v114 谷歌通道对比测试：同一批文本跑所有通道，返回各自译文与耗时，供用户挑最优。 */
@@ -170,7 +201,7 @@ async function googleCompare(texts, from, to) {
   const results = [];
   await Promise.all(GOOGLE_CHANNELS.map(async (ch) => {
     const t0 = Date.now();
-    const outs = await Promise.all(texts.map((t) => googleChannelTranslate(ch, t, from, to, 10000)));
+    const outs = await Promise.all(texts.map((t) => googleChannelTranslate(ch, t, from, to, ch.proxy ? 15000 : 8000)));
     results.push({
       id: ch.id, name: ch.name,
       ok: outs.every((x) => x != null),
@@ -837,25 +868,71 @@ async function translateNovelBatch(conf, texts, prevTail) {
   return out;
 }
 
-/** 翻译整章小说正文 → 译文正文（图片占位符原样保留） */
+/** 谷歌翻译不吃提示词术语表：翻译前把专名替换成占位符（谷歌会原样保留大写拉丁占位符），
+ *  译完再替换成指定译名——让「每本书术语库」在谷歌通道下也真实生效。 */
+function escapeRe(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+function protectGlossaryTerms(texts, pairs) {
+  if (!Array.isArray(pairs) || !pairs.length) return { texts, pairs: [] };
+  const list = pairs
+    .filter((p) => p && p.from && p.to)
+    .slice()
+    .sort((a, b) => String(b.from).length - String(a.from).length);
+  const used = list.map((p, i) => ({ ...p, token: `XQZTERM${i}X` }));
+  const out = texts.map((t) => {
+    let s = String(t || '');
+    for (const p of used) {
+      const from = String(p.from);
+      const isLatin = /^[\x20-\x7e]+$/.test(from);
+      const re = isLatin
+        ? new RegExp(`(?<![A-Za-z])${escapeRe(from)}(?![A-Za-z])`, 'gi')
+        : new RegExp(escapeRe(from), 'g');
+      s = s.replace(re, p.token);
+    }
+    return s;
+  });
+  return { texts: out, pairs: used };
+}
+function restoreGlossaryTerms(texts, pairs) {
+  if (!pairs?.length) return texts;
+  return texts.map((t) => {
+    let s = String(t || '');
+    for (const p of pairs) {
+      // 谷歌会在占位符两侧插空格；中文行文里应把占位符旁的多余空格吃掉
+      s = s.replace(new RegExp(`\\s*${escapeRe(p.token)}\\s*`, 'gi'), String(p.to));
+    }
+    return s;
+  });
+}
+
+/** 翻译整章小说正文 → 译文正文（图片占位符原样保留）
+ *  v126：整章 15K 字串行 9 批要 4 分多钟，逼近 5 分钟超时；改为 3 批并发（术语表仍全章统一），
+ *  整章约 1~1.5 分钟完成，长章也不会超时。 */
 async function translateNovelText(conf, text) {
   const segments = novelSegments(text);
   const batches = novelBatches(segments);
   if (!batches.length) return { text, count: 0 };
   const translated = new Array(segments.length).fill(null);
-  let prevTail = [];
-  for (const batch of batches) {
-    const texts = batch.map((i) => segments[i].v);
-    let outs;
-    if (conf.provider === 'google') {
-      outs = [];
-      for (const t of texts) outs.push((await googleFreeTranslate([t], 'auto', 'zh-CN'))[0]);
-    } else {
-      outs = await translateNovelBatch(conf, texts, prevTail);
+  let cursor = 0;
+  const workers = Math.min(3, batches.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    for (;;) {
+      const bi = cursor++;
+      if (bi >= batches.length) break;
+      const batch = batches[bi];
+      const texts = batch.map((i) => segments[i].v);
+      let outs;
+      if (conf.provider === 'google') {
+        const guarded = protectGlossaryTerms(texts, conf.glossaryPairs || []);
+        outs = await googleFreeTranslate(guarded.texts, 'auto', zhCode(conf.targetLang));
+        outs = restoreGlossaryTerms(texts.map((t, i) => outs[i] || t), guarded.pairs);
+      } else {
+        outs = await translateNovelBatch(conf, texts, []);
+      }
+      batch.forEach((idx, k) => { translated[idx] = outs[k] || segments[idx].v; });
     }
-    batch.forEach((idx, k) => { translated[idx] = outs[k] || segments[idx].v; });
-    prevTail = outs;
-  }
+  }));
   // 回填：文字段用译文，图片段原样；段间用空行分隔，保持阅读节奏
   const parts = segments.map((s, i) => s.kind === 'img' ? s.v : (translated[i] || s.v));
   return { text: parts.join('\n\n'), count: batches.reduce((n, b) => n + b.length, 0) };
@@ -2293,7 +2370,18 @@ export function registerTranslation(app) {
   // 翻译小说章节正文：body { comicId, chapterId, text } → { text: 译文正文, count, cached }
   router.post('/novel', async (req, res) => {
     try {
-      const c = cfg();
+      let c = cfg();
+      // 每本书独立术语库：翻译该书的章节时自动并入提示词（本书术语优先于全局同名项）
+      const bookId = String(req.body?.comicId || '');
+      if (bookId) {
+        const db = loadDb();
+        const book = db.comics.find((x) => x.id === bookId);
+        const bookTerms = (book?.glossary || [])
+          .filter((g) => g && g.from && g.to)
+          .map((g) => `${g.from}=${g.to}`).join('; ');
+        if (bookTerms) c = { ...c, terms: mergeTerms(`${bookTerms}; ${c.terms || ''}`) };
+        c = { ...c, glossaryPairs: (book?.glossary || []).filter((g) => g && g.from && g.to).map((g) => ({ from: g.from, to: g.to })) };
+      }
       if (!c.apiKey && !['custom', 'google'].includes(c.provider)) {
         return res.status(400).json({ error: '请先在设置里填写翻译 API Key' });
       }
