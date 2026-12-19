@@ -1,4 +1,9 @@
 import './env.js';
+/* v130：DNS64/NAT64 或纯 IPv6 环境下，Node fetch 会优先尝试假 IPv6 地址（如 2001::…）
+   并 10 秒超时，表现为"在线书源 fetch failed / 连接超时"，而 curl 走 IPv4 正常。
+   全局强制 IPv4 优先，根治所有书源的偶发连接失败。 */
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');
 /* v118：在线书源在 VM 里运行，部分源（jm/manga_dex 等）内部有 fire-and-forget 的异步
    请求，偶发抛错会触发 unhandledRejection 直接杀死整个 Node 进程（表现为"服务突然挂了、
    在线来源全不能用"）。这里全局兜底：只记录日志，绝不因单个源的异常中断服务。 */

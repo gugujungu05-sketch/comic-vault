@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, absoluteUrl, mediaUrl, translation } from '../lib/api';
-import { readNovelTranslation, writeNovelTranslation } from '../lib/translateStore';
+import { readNovelTranslation, writeNovelTranslation, initNovelTranslationCache, rewriteNovelTranslations } from '../lib/translateStore';
 import type { Comic, GlossaryTerm } from '../types';
 
 /**
@@ -114,6 +114,28 @@ function RichHtml({ html, fontSize, lineHeight }: { html: string; fontSize: numb
 }
 
 const DEFAULT_PREFS: Prefs = { fontSize: 19, lineHeight: 1.9, theme: 'dark', continuous: false };
+
+/** 解析 EPUB 富文本里的目录锚点：h1-h6[id] 与 a[name]，供章内点击跳转 */
+function parseAnchors(html: string): { id: string; text: string }[] {
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const list: { id: string; text: string }[] = [];
+    doc.querySelectorAll('[id]').forEach((el) => {
+      const tag = el.tagName.toLowerCase();
+      const isHeading = /^h[1-6]$/.test(tag);
+      const isNamed = tag === 'a' && (el.getAttribute('name') || el.getAttribute('id'));
+      const t = (el.textContent || '').trim();
+      const id = el.getAttribute('id') || el.getAttribute('name') || '';
+      if (!id) return;
+      if ((isHeading || isNamed) && t && t.length <= 80) list.push({ id, text: t });
+      else if (isHeading && !t) {
+        const sib = el.nextElementSibling?.textContent?.trim().slice(0, 40);
+        if (sib) list.push({ id, text: sib });
+      }
+    });
+    return list.slice(0, 300);
+  } catch { return []; }
+}
 const THEMES: Record<Theme, { bg: string; fg: string; sub: string; bar: string; label: string }> = {
   dark: { bg: '#15181e', fg: '#d9dee8', sub: '#8b93a5', bar: '#1c212a', label: '夜间' },
   sepia: { bg: '#f5ecd9', fg: '#4a3b28', sub: '#8a7a60', bar: '#eee1c7', label: '羊皮纸' },
@@ -162,6 +184,8 @@ export function NovelReader({
   const [translating, setTranslating] = useState(false);
   const [transMsg, setTransMsg] = useState('');
   const [transVersion, setTransVersion] = useState(0); // 译文写入后强制刷新显示
+  // EPUB 章内目录锚点（toc.ncx 级）：同一 spine 文档里往往含多话，没有锚点就只能整篇滚动
+  const [anchors, setAnchors] = useState<{ id: string; text: string }[]>([]);
   const stageRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
   const pendingRatio = useRef(initialRatio);
@@ -180,6 +204,11 @@ export function NovelReader({
   useEffect(() => {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* 忽略 */ }
   }, [prefs]);
+
+  // v130：启动时把 IndexedDB 里的整本译文缓存加载进内存（根治"译文没保存要重译"）
+  useEffect(() => {
+    initNovelTranslationCache().then(() => setTransVersion((v) => v + 1)).catch(() => {});
+  }, []);
 
   // 拉取本书术语库（以服务端为准；没网时沿用 comic 上带下来的）
   useEffect(() => {
@@ -206,6 +235,8 @@ export function NovelReader({
           // 连续模式首次进入：先把当前章挂上，再预取下一章，保证「第一章就能连着读」
           setSegments([{ idx: chapterIndex, text: r.text || '', html: r.html }]);
         }
+        // 解析本章富文本里的标题锚点（<h1-6 id> 与 <a name>），供「本章目录」点击跳转
+        setAnchors(parseAnchors(r.html || ''));
       })
       .catch(() => { if (alive) setText('（正文加载失败，请返回重试）'); })
       .finally(() => { if (alive) setLoading(false); });
@@ -218,6 +249,18 @@ export function NovelReader({
     const t = window.setTimeout(() => { loadMore(chapterIndex + 1); }, 120);
     return () => window.clearTimeout(t);
   }, [text, continuous]);
+
+  // 首章内容不足一屏（scrollHeight==clientHeight）时 onScroll 永不触发、又没有换章按钮，
+  // 用户会"卡在第一页划不动"：内容挂载后检测不可滚动就自动续下一章，直到能滚动为止。
+  useEffect(() => {
+    if (!continuous || loading || loadingMore) return;
+    const el = stageRef.current;
+    if (!el) return;
+    const t = window.setTimeout(() => {
+      if (el.scrollHeight <= el.clientHeight + 80) loadMore();
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [text, html, segments, loading, loadingMore, continuous]);
 
   // 正文渲染完成后定位到记忆的进度（或回到顶部）。连续模式每次只挂载首章，按顶部定位即可。
   useEffect(() => {
@@ -248,6 +291,12 @@ export function NovelReader({
     try {
       const r = await api.novelChapter(comic.id, chapters[nextIdx].id);
       setSegments((c) => c.some((s) => s.idx === nextIdx) ? c : [...c, { idx: nextIdx, text: r.text || '', html: r.html }]);
+      // 连续模式：把续章的锚点也并入章内目录
+      if (r.html) setAnchors((prev) => {
+        const more = parseAnchors(r.html!);
+        const seen = new Set(prev.map((a) => a.id));
+        return [...prev, ...more.filter((a) => a.id && !seen.has(a.id))].slice(0, 600);
+      });
     } catch {
       /* 加载失败不中断阅读 */
     } finally {
@@ -264,25 +313,31 @@ export function NovelReader({
     return t || raw;
   }
 
-  /** 翻译当前章（连续模式翻译所有已挂载章节）；译文按章缓存，开关切换即显隐 */
-  async function translateCurrent() {
-    if (translateOn) { setTranslateOn(false); return; }
+  /** 翻译当前章（连续模式翻译所有已挂载章节）；译文按章缓存，开关切换即显隐。
+   *  force=true 为「重新翻译」：忽略本地与服务端缓存，强制重译当前章。 */
+  async function translateCurrent(force = false) {
+    if (!force && translateOn) { setTranslateOn(false); return; }
     const idxs = continuous && segments.length ? segments.map((s) => s.idx) : [chapterIndex];
     const targets = idxs.filter((i) => {
       const ch = chapters[i];
       const raw = continuous ? (segments.find((s) => s.idx === i)?.text || '') : text;
-      return ch && raw.trim() && !readNovelTranslation(comic.id, ch.id);
+      if (!ch || !raw.trim()) return false;
+      return force || !readNovelTranslation(comic.id, ch.id);
     });
-    if (!targets.length) { setTranslateOn(true); return; }
+    if (!targets.length) {
+      if (force) { setTransMsg('本章还没加载出正文'); window.setTimeout(() => setTransMsg(''), 2500); }
+      else setTranslateOn(true);
+      return;
+    }
     setTranslating(true);
-    setTransMsg(`正在翻译 ${targets.length} 章…`);
+    setTransMsg(`正在${force ? '重新' : ''}翻译 ${targets.length} 章…`);
     let ok = 0;
     for (const i of targets) {
       const ch = chapters[i];
       const raw = continuous ? (segments.find((s) => s.idx === i)?.text || '') : text;
-      setTransMsg(`正在翻译：${ch?.title || '正文'}（${ok + 1}/${targets.length}）`);
+      setTransMsg(`正在${force ? '重新' : ''}翻译：${ch?.title || '正文'}（${ok + 1}/${targets.length}）`);
       try {
-        const r = await translation.novel(comic.id, ch.id, raw);
+        const r = await translation.novel(comic.id, ch.id, raw, force);
         if (r.text && r.text.trim()) {
           writeNovelTranslation(comic.id, ch.id, r.text);
           ok++;
@@ -304,13 +359,25 @@ export function NovelReader({
     setGlossary(clean);
     setGlossaryMsg('保存中…');
     try {
+      // 术语改了译名的条目：自动把已缓存译文里的旧译名全量替换成新译名（用户要求"改动之前翻译的词也要自动改动"）
+      const old = (Array.isArray(comic.glossary) ? comic.glossary : []) as GlossaryTerm[];
+      const replacements: [string, string][] = clean
+        .map((g) => {
+          const prev = old.find((o) => o.from === g.from);
+          return prev && prev.to && prev.to !== g.to ? [prev.to, g.to] as [string, string] : null;
+        })
+        .filter((x): x is [string, string] => !!x);
+      let rewritten = 0;
+      if (replacements.length) rewritten = rewriteNovelTranslations(comic.id, replacements);
       const r = await translation.saveGlossary(comic.id, clean);
       setGlossary(Array.isArray(r.glossary) ? r.glossary : clean);
-      // 术语变了，旧译文不再符合新术语：清空本书本地译文缓存，下次翻译自动按新术语表重译
+      // 术语变了：清空本书 localStorage 旧缓存；服务端缓存 key 含术语自动失效，下次翻译按新术语重译
       try { localStorage.removeItem(`cv-novel-translate:${comic.id}`); } catch { /* 忽略 */ }
       setTranslateOn(false);
       setTransVersion((v) => v + 1);
-      setGlossaryMsg(`已保存 ${clean.length} 条 · 翻译时自动生效`);
+      setGlossaryMsg(rewritten
+        ? `已保存 ${clean.length} 条 · 已自动改写 ${rewritten} 处旧译文，下次翻译自动生效`
+        : `已保存 ${clean.length} 条 · 翻译时自动生效`);
     } catch (e) {
       setGlossaryMsg(`保存失败：${(e as Error)?.message || e}`);
     }
@@ -353,9 +420,25 @@ export function NovelReader({
     pendingRatio.current = 0;
     setRatio(0);
     setSegments([]);
+    setAnchors([]);
     setChapterIndex(next);
     setTocOpen(false);
     requestAnimationFrame(() => stageRef.current?.scrollTo?.(0, 0));
+  }
+
+  /** 章内目录跳转：EPUB 锚点在 RichHtml 的 shadowRoot 里，逐个 host 查找并滚动定位 */
+  function jumpAnchor(id: string) {
+    setTocOpen(false);
+    requestAnimationFrame(() => {
+      const hosts = stageRef.current?.querySelectorAll('.novel-rich-html') || [];
+      for (const h of Array.from(hosts)) {
+        const el = (h as HTMLElement).shadowRoot?.getElementById(id);
+        if (el) {
+          el.scrollIntoView({ block: 'start' });
+          return;
+        }
+      }
+    });
   }
 
   function toggleContinuous() {
@@ -421,10 +504,12 @@ export function NovelReader({
           title="把相邻章节连起来读，章节间不再每话一个大标题">
           {continuous ? '连续阅读 ✓' : '单章阅读'}
         </button>
-        <button className={`nv-btn ${translateOn ? 'on' : ''}`} onClick={translateCurrent} disabled={translating}
+        <button className={`nv-btn ${translateOn ? 'on' : ''}`} onClick={() => translateCurrent(false)} disabled={translating}
           title={translateOn ? '点此切回原文' : 'AI 把本章（生肉）翻译成通顺中文，译文逐章缓存'}>
           {translating ? '翻译中…' : translateOn ? '译文 ✓' : '🌐 AI 翻译'}
         </button>
+        <button className="nv-btn" onClick={() => translateCurrent(true)} disabled={translating}
+          title="忽略缓存，强制重新翻译当前章（对译文不满意时用）">🔄 重译</button>
         <button className={`nv-btn ${glossaryOpen ? 'on' : ''}`}
           onClick={() => { setGlossaryOpen((v) => !v); setTocOpen(false); }}
           title="本书专属术语库：翻译时自动带入，可编辑人名/专名译法">术语库 {glossary.length}</button>
@@ -448,6 +533,18 @@ export function NovelReader({
               </button>
             ))}
           </div>
+          {anchors.length > 0 && (
+            <>
+              <div className="nv-toc-head" style={{ marginTop: 10 }}>本章目录（原书索引） · {anchors.length}</div>
+              <div className="nv-toc-list">
+                {anchors.map((a, i) => (
+                  <button key={`${a.id}-${i}`} className="nv-toc-item" onClick={() => jumpAnchor(a.id)}>
+                    <span>·</span> {a.text}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 

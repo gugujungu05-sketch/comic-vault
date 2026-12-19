@@ -1263,6 +1263,14 @@ export const subscriptions = {
     }),
   remove: (id: string) => request<{ ok: boolean }>(`/api/subscriptions/${id}`, { method: 'DELETE' }),
   check: (id: string) => request<{ ok: boolean; fresh: number; imported: number; subscription: Subscription }>(`/api/subscriptions/${id}/check`, { method: 'POST' }),
+  /** 书架漫画「检查更新」：按漫画找关联订阅手动检查（不自动导入） */
+  checkComicUpdates: (comicId: string) =>
+    request<{ ok: boolean; hasSubscription: boolean; message?: string; fresh?: number; imported?: number; freshTitles?: string[]; subscription?: Subscription }>(
+      `/api/comics/${encodeURIComponent(comicId)}/check-updates`, { method: 'POST' }),
+  /** 书架漫画「手动更新」：检查并导入新章节 */
+  importComicUpdates: (comicId: string) =>
+    request<{ ok: boolean; fresh: number; imported: number; subscription: Subscription }>(
+      `/api/comics/${encodeURIComponent(comicId)}/import-updates`, { method: 'POST' }),
 };
 
 /** AI 翻译（生肉漫画 → 中文）：多模态模型看图翻译 + 服务端底图修补/原位渲染 */
@@ -1286,9 +1294,9 @@ export const translation = {
   /** free=true（分享访客补译）走谷歌免费通道，不消耗主人付费额度。
    *  ★一页真实漫画要视觉模型定位+文本模型翻译+补图，实测可达 140 秒；
    *    前端默认 POST 45 秒超时会把「后端仍在算」误报成「翻译失败」。这里单独放宽到 5 分钟。 */
-  page: (url: string, free = false) =>
+  page: (url: string, free = false, comicId?: string) =>
     request<TranslateResult>('/api/translate/page', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, ...(free ? { free: true } : {}) }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, ...(free ? { free: true } : {}), ...(comicId ? { comicId } : {}) }),
     }, false, 300000),
   /** 译文分享：把「章节ID::页序号 → 译文图URL」的映射合并保存到服务端漫画，
    *  供开启译文分享后下发给访客。仅归属者可写，服务端已校验。 */
@@ -1311,10 +1319,10 @@ export const translation = {
       body: JSON.stringify({ key, edits }),
     }),
   /** 翻译小说章节正文（生肉 → 中文），返回译文正文 */
-  novel: (comicId: string, chapterId: string, text: string) =>
+  novel: (comicId: string, chapterId: string, text: string, force = false) =>
     request<{ text: string; count: number; cached: boolean }>('/api/translate/novel', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ comicId, chapterId, text }),
+      body: JSON.stringify({ comicId, chapterId, text, force }),
     }, false, 600000),
   /** 每本书独立术语库：读取 / 保存（保存后该书翻译自动按术语表统一译名） */
   getGlossary: (comicId: string) =>

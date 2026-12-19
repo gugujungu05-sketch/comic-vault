@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, subscriptions } from '../lib/api';
 import type { Chapter, Comic, Page } from '../types';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
@@ -158,6 +158,8 @@ export function ComicPage() {
       errorToast(err);
     }
   }
+
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   async function addChapter() {
     if (!comic) return;
@@ -475,6 +477,33 @@ export function ComicPage() {
           <div className="toolbar">
             <button className="btn primary" onClick={() => navigate(`/read/${comic.id}`)}>
               <Icon name="play" size={16} /> {progressChapter ? '继续阅读' : '开始阅读'}
+            </button>
+            {/* v130 检查更新：像 venera 一样检查书源是否有新章节；能自动导入就导入，不能则提示手动更新 */}
+            <button className="btn" disabled={checkingUpdates}
+              onClick={async () => {
+                if (!comic) return;
+                setCheckingUpdates(true);
+                try {
+                  const r = await subscriptions.checkComicUpdates(comic.id);
+                  if (!r.hasSubscription) { toast(r.message || '这本书还没有更新订阅'); return; }
+                  if (r.fresh) {
+                    const go = confirm(`发现 ${r.fresh} 话新章节${r.freshTitles?.length ? '：' + r.freshTitles.join('、') : ''}\n立即导入更新？`);
+                    if (go) {
+                      const imp = await subscriptions.importComicUpdates(comic.id);
+                      if (imp.imported) { toast(`已更新 ${imp.imported} 话`); await load(); }
+                      else toast('没有可导入的新章节');
+                    }
+                  } else {
+                    toast('已是最新，没有新章节');
+                  }
+                } catch (err) {
+                  errorToast(err);
+                } finally {
+                  setCheckingUpdates(false);
+                }
+              }}
+              title="检查书源是否有新章节：自动更新失败时可在此手动更新">
+              <Icon name="refresh" size={16} /> {checkingUpdates ? '检查中…' : '检查更新'}
             </button>
             {comic.kind !== 'novel' && (
               <button className="btn" onClick={pretranslateAll}

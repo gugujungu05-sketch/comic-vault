@@ -143,7 +143,7 @@ class Syosetu extends ComicSource {
                 author: b?.author || "",
                 tags: { "题材": b?.tags || [] },
                 chapters,
-                url: `${this.baseUrl}/n${ncode.replace(/^n/, "")}/`,
+                url: `https://ncode.syosetu.com/n${ncode.replace(/^n/, "")}/`,
             });
         },
 

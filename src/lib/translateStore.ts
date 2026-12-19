@@ -160,22 +160,98 @@ export function comicTranslatedCount(comicId: string | undefined, title: string 
 
 /* --------------------------- 小说章节译文缓存 ---------------------------
    小说是纯文本，按「作品 / 章节」整章缓存译文，独立于漫画逐页译文。
-   key = cv-novel-translate:<comicId>  →  { <chapterId>: 译文正文 }          */
+   v130：localStorage 单 key 存整本书，书大了必超配额且被静默丢弃（用户反馈
+   "英文版翻译没保存，还得重译"）。改为 IndexedDB 持久化 + 内存镜像（同步读），
+   localStorage 只作首装迁移来源。key = <comicId> → { <chapterId>: 译文正文 } */
 function novelKey(comicId: string) { return `cv-novel-translate:${comicId}`; }
-export function readNovelTranslation(comicId: string, chapterId: string): string | null {
+const novelMem = new Map<string, Record<string, string>>();
+let novelIdbReady: Promise<IDBDatabase | null> | null = null;
+
+function openNovelIdb(): Promise<IDBDatabase | null> {
+  if (novelIdbReady) return novelIdbReady;
+  novelIdbReady = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('cv-novel-translations', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('books'); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return novelIdbReady;
+}
+
+/** 启动时把 IndexedDB 里的整本译文加载进内存镜像（含 localStorage 旧数据迁移） */
+export async function initNovelTranslationCache(): Promise<void> {
+  // 旧版 localStorage 数据迁移：读出非空的 key 逐本写入 IndexedDB
   try {
-    const map = JSON.parse(localStorage.getItem(novelKey(comicId)) || '{}') as Record<string, string>;
-    return map[chapterId] || null;
-  } catch { return null; }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('cv-novel-translate:')) {
+        const comicId = k.slice('cv-novel-translate:'.length);
+        const map = JSON.parse(localStorage.getItem(k) || '{}') as Record<string, string>;
+        if (Object.keys(map).length && !novelMem.has(comicId)) {
+          novelMem.set(comicId, map);
+          const db = await openNovelIdb();
+          if (db) db.transaction('books', 'readwrite').objectStore('books').put(map, comicId);
+        }
+      }
+    }
+  } catch { /* 迁移失败不影响新数据 */ }
+  const db = await openNovelIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction('books', 'readonly');
+      const store = tx.objectStore('books');
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (cur) {
+          const comicId = String(cur.key);
+          if (!novelMem.has(comicId)) {
+            const map = cur.value as Record<string, string>;
+            if (map && typeof map === 'object') novelMem.set(comicId, map);
+          }
+          cur.continue();
+        } else resolve();
+      };
+      req.onerror = () => resolve();
+    } catch { resolve(); }
+  });
+}
+
+export function readNovelTranslation(comicId: string, chapterId: string): string | null {
+  return novelMem.get(comicId)?.[chapterId] || null;
 }
 export function writeNovelTranslation(comicId: string, chapterId: string, text: string) {
-  try {
-    const key = novelKey(comicId);
-    const map = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, string>;
-    map[chapterId] = text;
-    localStorage.setItem(key, JSON.stringify(map));
-  } catch { /* 配额忽略：译文仍在本页显示 */ }
+  const map = novelMem.get(comicId) || {};
+  map[chapterId] = text;
+  novelMem.set(comicId, map);
+  openNovelIdb().then((db) => { if (db) db.transaction('books', 'readwrite').objectStore('books').put(map, comicId); });
+  try { localStorage.setItem(novelKey(comicId), JSON.stringify(map)); } catch { /* 大书超配额：IndexedDB 已兜底 */ }
   emit(comicKeyOf(comicId));
+}
+
+/** 术语库改动后同步改写已缓存译文：把 [(旧译名, 新译名)] 全量替换到每章译文 */
+export function rewriteNovelTranslations(comicId: string, replacements: [string, string][]) {
+  const useful = replacements.filter(([a, b]) => a && b && a !== b);
+  if (!useful.length) return 0;
+  const map = novelMem.get(comicId);
+  if (!map) return 0;
+  let hit = 0;
+  for (const [chId, text] of Object.entries(map)) {
+    let t = text;
+    for (const [a, b] of useful) {
+      if (t.includes(a)) { t = t.split(a).join(b); hit++; }
+    }
+    if (t !== text) map[chId] = t;
+  }
+  if (hit) {
+    openNovelIdb().then((db) => { if (db) db.transaction('books', 'readwrite').objectStore('books').put(map, comicId); });
+    try { localStorage.setItem(novelKey(comicId), JSON.stringify(map)); } catch { /* 同上 */ }
+    emit(comicKeyOf(comicId));
+  }
+  return hit;
 }
 
 export interface TransJob {

@@ -234,5 +234,54 @@ export function registerUpdates(app) {
     }
   });
 
+  // 书架漫画「检查更新」：按 comicId 找到关联订阅并手动检查（不自动导入）。
+  // 返回 fresh 数量与最新章节标题；没有订阅时明确提示，前端引导「手动更新」。
+  app.post('/api/comics/:id/check-updates', requireUser, async (req, res) => {
+    const comic = getComic(req.params.id);
+    if (!comic) return res.status(404).json({ error: '漫画不存在' });
+    const s = subs.find((x) => x.comicId === comic.id && x.userId === req.user.id);
+    if (!s) {
+      return res.json({ ok: true, hasSubscription: false, message: '这本书还没有更新订阅，无法自动检查。可在书源详情页创建订阅，或手动重新导入新章节。' });
+    }
+    if (s.checking) return res.status(409).json({ error: '正在检查中，请稍候' });
+    s.checking = true;
+    saveSoon();
+    try {
+      const r = await checkSubscription(s, { autoImport: false });
+      res.json({
+        ok: true, hasSubscription: true,
+        fresh: r.fresh.length,
+        imported: r.imported,
+        freshTitles: r.fresh.slice(0, 5).map((c) => c.title),
+        subscription: subView(s),
+      });
+    } catch (err) {
+      res.status(502).json({ error: err?.name === 'AbortError' ? '检查超时' : err.message || String(err) });
+    } finally {
+      s.checking = false;
+      saveNow();
+    }
+  });
+
+  // 书架漫画「手动更新」：检查并导入新章节（等价 venera 的"更新本作"）
+  app.post('/api/comics/:id/import-updates', requireUser, async (req, res) => {
+    const comic = getComic(req.params.id);
+    if (!comic) return res.status(404).json({ error: '漫画不存在' });
+    const s = subs.find((x) => x.comicId === comic.id && x.userId === req.user.id);
+    if (!s) return res.status(400).json({ error: '这本书还没有更新订阅，请先在书源详情页创建订阅' });
+    if (s.checking) return res.status(409).json({ error: '正在检查中，请稍候' });
+    s.checking = true;
+    saveSoon();
+    try {
+      const r = await checkSubscription(s, { autoImport: true });
+      res.json({ ok: true, fresh: r.fresh.length, imported: r.imported, subscription: subView(s) });
+    } catch (err) {
+      res.status(502).json({ error: err?.name === 'AbortError' ? '更新超时' : err.message || String(err) });
+    } finally {
+      s.checking = false;
+      saveNow();
+    }
+  });
+
   setInterval(() => { scan().catch(() => {}); }, SCAN_STEP).unref();
 }

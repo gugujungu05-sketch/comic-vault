@@ -571,6 +571,13 @@ function buildSandbox(sourceKey) {
       const lo = Math.ceil(Number(min) || 0), hi = Math.floor(Number(max) || 0);
       return lo + Math.floor(Math.random() * (hi - lo + 1));
     },
+    /* Venera 系源（哔咔 picacg 等）用的 UUID v4 生成器。 */
+    createUuid: () => {
+      const hex = '0123456789abcdef';
+      let s = '';
+      for (let i = 0; i < 32; i++) s += hex[Math.floor(Math.random() * 16)];
+      return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`;
+    },
     console: { log: () => {}, warn: () => {}, error: () => {} },
     /* Venera 源兼容层：UI 提示 / 日志 / 全局 log()。服务端无界面，showMessage 只记日志；
        showInputDialog 返回 null（需要交互登录的源在服务端会走现有 cookies 注入路径）。 */
@@ -660,10 +667,14 @@ export function loadJsSources() {
           saveSoon(DATA_FILE, dataMap);
         }
         /* Venera 源的设置读取：本项目无逐源设置 UI，回退到 loadData，
-           让源用默认值运行；若用户手工存过同名 data 也会生效。 */
+           若用户手工存过同名 data 也会生效；没有则读源 settings 声明的默认值
+           （否则 base_url 这类关键设置读到 null，源直接挂掉——哔咔修复项）。 */
         loadSetting(k) {
           const m = dataMap[ctor.key] || {};
-          return m[k] === undefined ? null : m[k];
+          if (m[k] !== undefined && m[k] !== null) return m[k];
+          // settings 是实例字段：优先从实例取默认值
+          const d = this?.settings?.[k]?.default ?? ctor.settings?.[k]?.default;
+          return d === undefined ? null : d;
         }
       };
       vm.createContext(sandbox);
