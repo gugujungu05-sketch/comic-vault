@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, mediaUrl, translation } from '../lib/api';
+import { api, absoluteUrl, mediaUrl, translation } from '../lib/api';
 import { readNovelTranslation, writeNovelTranslation } from '../lib/translateStore';
 import type { Comic, GlossaryTerm } from '../types';
 
@@ -82,12 +82,25 @@ function registerEpubFontFaces(html: string) {
     epubFontStyleEl.appendChild(document.createTextNode(`${face}\n`));
   }
 }
+/** 富文本 EPUB 里的资源地址跨域补全：
+ *  服务端返回的 HTML 里字体/图片是相对地址（/api/files/...），在 GitHub Pages 上
+ *  会被解析到 Pages 静态站域名导致 404（字体 unloaded、插图裂图）。
+ *  与 ReaderView 译文图同一套修复：渲染前统一用 absoluteUrl() 补上后端域名。
+ *  absoluteUrl 对绝对地址幂等，同源部署（apiBase 为空）原样返回，行为不变。 */
+function absolutizeEpubHtml(html: string): string {
+  return html.replace(
+    /(url\(\s*['"]?|(?<=["']))(\/api\/[^"')\s]+)/g,
+    (_, prefix, u) => `${prefix}${absoluteUrl(u)}`,
+  );
+}
+
 function RichHtml({ html, fontSize, lineHeight }: { html: string; fontSize: number; lineHeight: number }) {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    registerEpubFontFaces(html);
+    const resolved = absolutizeEpubHtml(html);
+    registerEpubFontFaces(resolved);
     if (!host.shadowRoot) host.attachShadow({ mode: 'open' });
     const root = host.shadowRoot!;
     root.innerHTML =
@@ -95,7 +108,7 @@ function RichHtml({ html, fontSize, lineHeight }: { html: string; fontSize: numb
       `:host{display:block;color:#262626;font-size:${fontSize}px;line-height:${lineHeight};}` +
       `.epub-body{color:#262626;background:transparent;}` +
       `img,video{max-width:100%;height:auto;}` +
-      `</style><div class="epub-root"><div class="epub-body">${html}</div></div>`;
+      `</style><div class="epub-root"><div class="epub-body">${resolved}</div></div>`;
   }, [html, fontSize, lineHeight]);
   return <div ref={hostRef} className="novel-rich-html" />;
 }
