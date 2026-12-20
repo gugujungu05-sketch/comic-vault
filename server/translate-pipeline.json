@@ -1,0 +1,75 @@
+{
+  "_说明": "漫画翻译六阶段模型链配置。链路顺序：气泡区域检测 → OCR识别 → 语种判断 → 文本翻译 → 去字补图 → 嵌字。带 enabled 的项均为可开关；本地模型需要对应的推理服务(见各 service 字段)才能真正生效，未部署时该阶段自动回退到内置实现。",
+  "version": 1,
+  "pipeline": {
+    "bubbleDetect": {
+      "enabled": true,
+      "model": "comic-text-and-bubble-detector",
+      "fallback": "AnimeText YOLO-L",
+      "params": {
+        "confidence": 0.65,
+        "iou": 0.35,
+        "minBoxPx": 20,
+        "classify": ["dialogue", "narration", "sfx"]
+      },
+      "service": "本地ONNX/PyTorch推理服务（当前软件未部署；回退=视觉大模型框选）"
+    },
+    "ocr": {
+      "enabled": true,
+      "modelJa": "manga-ocr",
+      "modelKoMixColor": "PaddleOCR-VL Manga",
+      "params": {
+        "verticalText": true,
+        "minConfidence": 0.55
+      },
+      "service": "本地OCR推理服务（当前软件未部署；回退=视觉大模型识别）"
+    },
+    "language": {
+      "enabled": true,
+      "preferOcrDetected": true,
+      "fallbackToTranslationModel": true,
+      "saveResult": true
+    },
+    "translate": {
+      "enabled": true,
+      "provider": "bigmodel",
+      "model": "glm-5.3-flash",
+      "apiFormat": "openai-compatible",
+      "alwaysThinking": true,
+      "params": {
+        "maxTokens": 8192,
+        "temperature": 0.2,
+        "loadGlossary": true,
+        "noExpansion": true,
+        "noExtraNotes": true,
+        "preserveOnomatopoeia": true,
+        "distinguish": ["dialogue", "narration", "sfx"]
+      }
+    },
+    "inpaint": {
+      "enabled": true,
+      "modelMono": "LaMa Manga",
+      "modelColorComplex": "LaMa",
+      "modelCleanBubble": "Hayai Inpaint Nano",
+      "params": {
+        "maskExpandPx": [8, 15]
+      },
+      "service": "CV_LAMA_URL（默认 http://127.0.0.1:8795）；未部署时回退=纯JS智能修复"
+    },
+    "lettering": {
+      "enabled": true,
+      "params": {
+        "autoFitBubble": true,
+        "autoWrap": true,
+        "noOverflow": true,
+        "font": "漫画中文字体"
+      }
+    },
+    "quality": {
+      "enabled": true,
+      "markForReviewOnLowConfidence": true,
+      "reviewTag": "人工校对",
+      "logEachStage": true
+    }
+  }
+}

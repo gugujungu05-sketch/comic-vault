@@ -53,14 +53,20 @@ class OneManga extends ComicSource {
             seen.add(slug);
             // 卡片区域：从该链接向前/向后截取一段找标题与封面
             const start = m.index;
-            const chunk = String(html).slice(Math.max(0, start - 300), start + 900);
+            const chunk = String(html).slice(Math.max(0, start - 500), start + 1200);
             let cover = "";
+            // 新版用 CSS background-image:url(...) 做封面（m-slide-background），旧版用 <img src>
+            const bgm = chunk.match(/background-image\s*:\s*url\(["']?([^"')]+\.(?:jpg|jpeg|png|webp))["']?\)/i);
             const im = chunk.match(/<img[^>]+(?:data-src|data-original|src)="([^"]*(?:thumb\.mghcdn|manga)[^"]*\.(?:jpg|jpeg|png|webp))"/i)
                 || chunk.match(/<img[^>]+(?:data-src|src)="([^"]+\.(?:jpg|jpeg|png|webp))"/i);
-            if (im) cover = this.abs(im[1]);
+            const coverUrl = bgm ? bgm[1] : (im ? im[1] : "");
+            if (coverUrl && !/logo|sharingimage/i.test(coverUrl)) cover = this.abs(coverUrl);
             let title = "";
+            // 新版标题在 m-slide-caption 的 <strong><a>标题</a>，兜底 alt/title 属性
+            const capM = chunk.match(/m-slide-caption[\s\S]{0,200}?<a[^>]*>([^<]{3,120})<\/a>/i);
             const tm = chunk.match(/(?:alt|title)="([^"]{3,120})"/i);
-            if (tm) title = this.decode(tm[1]);
+            if (capM) title = this.decode(String(capM[1]).replace(/<[^>]+>/g, "").trim());
+            else if (tm) title = this.decode(tm[1]);
             if (!title || /^(cover|logo|manga|image|thumbnail)$/i.test(title)) {
                 title = slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
             }

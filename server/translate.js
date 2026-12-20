@@ -23,7 +23,16 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire as _cvCreateRequire } from 'node:module';
+import { fileURLToPath as _cvFileURLToPath } from 'node:url';
 const _cvRequire = _cvCreateRequire(import.meta.url);
+
+/* 漫画翻译六阶段模型链配置文件（气泡检测→OCR→语种→翻译→补图→嵌字）。
+   与源码同目录、随代码分发；用户可在设置里开关各阶段，参数集中在此文件。
+   注意：气泡检测/OCR/补图的本地模型需部署对应推理服务才生效，未部署时回退内置实现。 */
+const PIPELINE_CFG_PATH = path.join(path.dirname(_cvFileURLToPath(import.meta.url)), 'translate-pipeline.json');
+function loadPipelineConfig() {
+  try { return _cvRequire(PIPELINE_CFG_PATH); } catch { return null; }
+}
 /* canvas 是原生模块：桌面 / Android 内置服务为规避原生编译可能不带它。
    这里做可选动态加载——缺依赖时翻译接口返回友好提示，但绝不让服务端启动崩溃。 */
 let _canvas = null;
@@ -371,8 +380,10 @@ function cfg() {
     // 保留用户显式配置的 textModel；未配置时 BigModel 走免费 glm-4.7-flash。
     textModel = isBigmodel ? 'glm-4.7-flash' : (userModelRaw || 'gemini-2.5-flash');
   }
-  // 文本模型若被误配成视觉/思考模型（会输出空或截断），统一修到免费默认值。
-  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-4\.6v|glm-4\.6v-flash|glm-5\.3-flash|glm-4\.1v-thinking-flash)$/i.test(textModel)) textModel = 'glm-4.7-flash';
+  // 文本模型若被误配成视觉模型（会输出空或截断），统一修到免费默认值。
+  // 注意：glm-5.3-flash 是「始终思考的纯文本强模型」，虽带思考链但能正常输出译文，
+  // 用户显式指定它时保留（translateTexts/translateNovelBatch 已为它加大 max_tokens），不再强制降级。
+  if (isBigmodel && /^(glm-4v-flash|glm-4v-plus|glm-4\.5v|glm-4\.5-air|glm-4\.6v|glm-4\.6v-flash|glm-4\.1v-thinking-flash)$/i.test(textModel)) textModel = 'glm-4.7-flash';
   // 视觉检测模型：v119 默认免费 glm-4.1v-thinking-flash（实测坐标准 + extractJson 已兼容思考链）。
   // 用户显式配置的有效视觉模型保留；纯文本/付费欠费模型修到免费默认。
   let detectorModel = String(t.detectorModel || FREE_VISION);
@@ -758,11 +769,14 @@ async function translateTexts(conf, texts, sourceName) {
     let lastErr;
     for (const m of candidates) {
       try {
+        // GLM-5.3-Flash 等「始终思考」模型：思考链会先占用大量 token（实测单条 ~1200），
+        // 必须加大 max_tokens 否则正文被截断成空。禁止传 thinking:disabled（会报 1210）。
+        const thinkingModel = /glm-5\./i.test(m);
         const raw = await chatCompletion(conf, {
           model: m,
           messages: [{ role: 'user', content: buildPrompt(list, force) }],
-          maxTokens: 3072,
-          timeoutMs: 60000,
+          maxTokens: thinkingModel ? 8192 : 3072,
+          timeoutMs: thinkingModel ? 90000 : 60000,
         });
         let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
         const a = s.indexOf('['), b = s.lastIndexOf(']');
@@ -880,10 +894,12 @@ async function translateNovelBatch(conf, texts, prevTail) {
     let lastErr;
     for (const model of candidates) {
       try {
+        // GLM-5.3-Flash 始终思考：思考链占用 token，需加大 max_tokens 避免正文被截断。
+        const thinkingModel = /glm-5\./i.test(model);
         const raw = await chatCompletion(conf, {
           model,
           messages: [{ role: 'user', content: build(list, force) }],
-          maxTokens: 4096,
+          maxTokens: thinkingModel ? 8192 : 4096,
           timeoutMs: 90000,
         });
         let s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
@@ -2346,6 +2362,8 @@ export function registerTranslation(app) {
       eraseMode: c.eraseMode,
       bubbleBackdrop: c.bubbleBackdrop,
       defaults: PROVIDER_DEFAULTS,
+      // 六阶段模型链配置（气泡检测→OCR→语种→翻译→补图→嵌字），参数来自 translate-pipeline.json
+      pipeline: loadPipelineConfig(),
       // v132：模型目录 + 当前实际生效模型，让用户在设置里看得见翻译管线到底用了什么
       modelCatalog: MODEL_CATALOG,
       activeModels: {

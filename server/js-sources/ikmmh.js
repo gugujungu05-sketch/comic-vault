@@ -838,27 +838,45 @@ class Ikm extends ComicSource {
             res = await Network.get(`${Ikm.baseUrl}/`, Ikm.webHeaders);
           }
 
-          let document = new HtmlDocument(res.body);
-          let parseComic = (e) => {
-            let title = e.querySelector("div.title").text.split("~")[0];
-            let cover = e.querySelector("div.thumb_img").attributes["data-src"];
-            let link = `${Ikm.baseUrl}${
-              e.querySelector("a").attributes["href"]
-            }`;
-            return {
-              title,
-              cover,
-              id: link,
+          const decode = (s) => String(s || "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#\d+;/g, "");
+          // 解析一个 HTML：优先旧版 DOM 结构，再试新版 get_content 事件数据
+          const parseHtml = (body) => {
+            let document = new HtmlDocument(body);
+            let parseComic = (e) => {
+              try {
+                let title = e.querySelector("div.title").text.split("~")[0];
+                let cover = e.querySelector("div.thumb_img").attributes["data-src"];
+                let link = `${Ikm.baseUrl}${e.querySelector("a").attributes["href"]}`;
+                return { title, cover, id: link };
+              } catch { return null; }
             };
+            let oldGood = document.querySelectorAll("div.module-good-fir > div.item").map(parseComic).filter(Boolean);
+            let oldDay = document.querySelectorAll("div.module-day-fir > div.item").map(parseComic).filter(Boolean);
+            if (oldGood.length || oldDay.length) return { "本周推荐": oldGood, "今日更新": oldDay };
+            // 新版站点：卡片数据在 onmouseover="get_content(id,'标题',描述,'/book/x/',封面,...)"
+            const seen = new Set();
+            const cards = [];
+            for (const m of String(body).matchAll(/get_content\(\s*(\d+)\s*,\s*'([^']*)'\s*,\s*'[^']*'\s*,\s*'([^']*)'\s*,\s*'([^']*)'/g)) {
+              const title = decode(m[2]).split("~")[0].trim();
+              const href = m[3];
+              const cover = decode(m[4]);
+              const id = /^https?:/i.test(href) ? href : `${Ikm.baseUrl}${href}`;
+              if (!title || !href || seen.has(id)) continue;
+              seen.add(id);
+              cards.push({ title, cover, id });
+            }
+            return cards.length ? { "全部漫画": cards } : null;
           };
-          return {
-            "本周推荐": document
-              .querySelectorAll("div.module-good-fir > div.item")
-              .map(parseComic),
-            "今日更新": document
-              .querySelectorAll("div.module-day-fir > div.item")
-              .map(parseComic),
-          };
+          let parsed = parseHtml(res.body);
+          // 手机 UA 常拿到 44KB 简化页（无数据）；换桌面 UA 重试一次
+          if (!parsed) {
+            const pcHeaders = { ...Ikm.webHeaders, "User-Agent": Ikm.PC_UA || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" };
+            for (let retry = 0; retry < 3 && !parsed; retry++) {
+              const res2 = await Network.get(`${Ikm.baseUrl}/`, pcHeaders);
+              if (res2.status === 200) parsed = parseHtml(res2.body);
+            }
+          }
+          return parsed || { "本周推荐": [], "今日更新": [] };
         } catch (err) {
           throw new Error(`探索页面加载失败：${err.message}`);
         }
