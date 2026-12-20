@@ -39,8 +39,13 @@ const V = JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'));
 const now = Date.now();
 const TAG = `v${V.desktop}`;
 const RELEASE_DOWNLOAD_BASE = 'https://github.com/gugujungu05-sketch/comic-vault/releases/download';
-/** GitHub Release 资产直链；releases/latest 是网页，绝不能当下载地址 */
-const publicUrl = (file) => `${RELEASE_DOWNLOAD_BASE}/${TAG}/${encodeURIComponent(file)}`;
+/** GitHub Release 资产直链；releases/latest 是网页，绝不能当下载地址。
+ *  APK 在独立的 v<android版本> tag 下发（desktop 与 android 版本号不同），
+ *  其余桌面包在 v<desktop版本> tag；从文件名里的版本号自动判断，避免 APK 指错 tag 404。 */
+const publicUrl = (file) => {
+  const tag = /-android\.apk$/i.test(file) ? `v${V.android}` : TAG;
+  return `${RELEASE_DOWNLOAD_BASE}/${tag}/${encodeURIComponent(file)}`;
+};
 
 const SOURCES = [
   { id: 'windows-x64-setup', platform: 'win', arch: 'x64',
