@@ -121,6 +121,19 @@ const RULES = [
     val: () => V.android,
   },
   {
+    // Service Worker 缓存名必须随 web 构建号变化，否则老用户的 PWA / 桌面 / APK
+    // 一直命中旧 cv-shell-vXXX 缓存，加载带 bug 的旧 JS —— 表现为「改了没生效」。
+    file: 'public/sw.js', label: 'SW 缓存名（强制清旧缓存）',
+    re: /(const CACHE = 'cv-shell-v)\d+(')/,
+    val: () => String(parts(V.web)[3] || 0),
+  },
+  {
+    // SW VERSION 变化才会触发页面里的 cv-new-version 更新横幅，提示用户刷新。
+    file: 'public/sw.js', label: 'SW 版本（触发更新提示）',
+    re: /(const VERSION = ')[^']*(')/,
+    val: () => V.web,
+  },
+  {
     file: 'README.md', label: 'README 版本对照表',
     re: /^\| 版本 \|.*$/m, plain: true,
     val: () => `| 版本 | ${V.web}（随服务器） | ${V.desktop} | ${V.android} |`,

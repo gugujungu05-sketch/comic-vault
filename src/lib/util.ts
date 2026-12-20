@@ -342,7 +342,7 @@ function showUpdateBanner() {
   bar.id = 'cv-update-banner';
   bar.setAttribute('role', 'status');
   bar.innerHTML =
-    '<span class="cv-upd-text">发现新版本：已修复标签重复、角色资料、账号同步等问题，更新后生效</span>' +
+    '<span class="cv-upd-text">发现新版本：已修复小说白底/滑动跳页、详情页空白、阅读器目录跳转等问题，更新后生效</span>' +
     '<button type="button" class="cv-upd-btn">立即更新</button>' +
     '<button type="button" class="cv-upd-close" aria-label="稍后">×</button>';
   const apply = async () => {
