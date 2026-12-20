@@ -25,6 +25,8 @@ import path from 'node:path';
 import { createRequire as _cvCreateRequire } from 'node:module';
 import { fileURLToPath as _cvFileURLToPath } from 'node:url';
 const _cvRequire = _cvCreateRequire(import.meta.url);
+// v138：六阶段模型链运行时（读取配置→分支判断→本地调用→日志→容错）
+import * as pipeRuntime from './translate-pipeline-runtime.js';
 
 /* 漫画翻译六阶段模型链配置文件（气泡检测→OCR→语种→翻译→补图→嵌字）。
    与源码同目录、随代码分发；用户可在设置里开关各阶段，参数集中在此文件。
@@ -99,6 +101,9 @@ Rules:
 const PROVIDER_DEFAULTS = {
   gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash' },
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o' },
+  // DeepSeek：OpenAI 兼容接口，只有文本模型（无视觉）。作为「备用文本翻译引擎」使用，
+  // 视觉识别仍走主引擎（智谱免费视觉模型）。默认不启用，见 settings.translate.backup。
+  deepseek: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
   custom: { baseUrl: '', model: '' },
   // 谷歌翻译免费接口：无需 Key。识图/框检测仍用「视觉模型」（下方 detectorModel），
   // 但文字翻译走谷歌免费通道，不消耗大模型 token。参考 Venera 的识别/翻译解耦思路。
@@ -132,6 +137,8 @@ const MODEL_CATALOG = {
     { id: 'glm-4.7-flash', name: 'GLM-4.7-Flash', vendor: '智谱', free: true, note: '免费、200K 上下文、专为翻译优化（当前默认翻译模型）' },
     { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash', vendor: '智谱', free: false, note: '纯文本强模型，长文流畅度高，需余额' },
     { id: 'glm-4-plus', name: 'GLM-4-Plus', vendor: '智谱', free: false, note: '老牌文本模型，需余额' },
+    { id: 'deepseek-chat', name: 'DeepSeek-V3 (Chat)', vendor: 'DeepSeek', free: false, note: '备用引擎：文本翻译快且便宜，需额度；视觉仍走智谱' },
+    { id: 'deepseek-reasoner', name: 'DeepSeek-R1 (Reasoner)', vendor: 'DeepSeek', free: false, note: '备用引擎：推理型文本模型，质量高但更慢，需额度' },
     { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', vendor: 'Google', free: false, note: '文本翻译质量高' },
     { id: 'gpt-4.1', name: 'GPT-4.1', vendor: 'OpenAI', free: false, note: '文本翻译细腻，需余额' },
   ],
@@ -421,6 +428,31 @@ function cfg() {
     bubbleBackdrop: t.bubbleBackdrop === true,
     // v13 强制重翻：每次提交自增，使缓存 key 变化，用户「重新翻译」真正生效
     revision: Number(t.revision) || 0,
+    // 备用文本翻译引擎（v137）：DeepSeek 等纯文本模型。默认 enabled=false，绝不参与翻译调用。
+    // 设计要点：DeepSeek 无视觉能力，只接管「文本翻译」端点；视觉识别始终走主引擎（智谱免费视觉模型），
+    // 否则整条链路会因纯文本模型无法看图而中断。用户充值后在设置里打开开关即生效。
+    backup: (() => {
+      const b = t.backup;
+      if (!b || typeof b !== 'object') return null;
+      const enabled = b.enabled === true;
+      const apiKey = String(b.apiKey || '');
+      const baseUrl = String(b.baseUrl || '').replace(/\/+$/, '');
+      // 只有「显式启用 + key + 地址」三者齐全才算真正可用，缺一即视为未启用（安全兜底）
+      const usable = enabled && !!apiKey && !!baseUrl;
+      return {
+        enabled,
+        usable,
+        label: String(b.label || 'DeepSeek'),
+        provider: String(b.provider || 'openai'),
+        baseUrl,
+        apiKey,
+        model: String(b.model || 'deepseek-chat'),
+        textModel: String(b.textModel || b.model || 'deepseek-chat'),
+      };
+    })(),
+    // v138：用户在设置页切换的六阶段链路开关 / endpoint 覆盖（同步取 db 值，
+    // 与文件默认配置的合并由 pipeRuntime.effectivePipeline() 异步完成）
+    pipelineOverride: (t.pipeline && typeof t.pipeline === 'object') ? t.pipeline : null,
   };
 }
 
@@ -751,6 +783,26 @@ function looksUntranslated(translation, original) {
   return false;
 }
 
+/**
+ * 备用文本翻译引擎（v137）：把「文本翻译」端点切到 DeepSeek 等纯文本模型。
+ * 返回专用于文本翻译的 conf；视觉识别 detectRegions 永远用原始 conf（智谱免费视觉模型），
+ * 因此启用备用不会破坏「看图框字」这一步。未启用时原样返回 conf，零影响。
+ * _backupMode 标记用于让候选列表只用备用模型本身（不降级到 glm 系列——那些模型名在 DeepSeek 端点不存在）。
+ */
+function textTranslateConf(conf) {
+  const b = conf && conf.backup;
+  if (b && b.usable) {
+    return {
+      ...conf,
+      baseUrl: b.baseUrl,
+      apiKey: b.apiKey,
+      textModel: b.textModel || b.model,
+      _backupMode: true,
+    };
+  }
+  return conf;
+}
+
 /** Venera 式解耦第 2 步：纯文本模型批量翻译原文（极快，1~6s），带术语表。 */
 async function translateTexts(conf, texts, sourceName) {
   if (!texts.length) return [];
@@ -762,9 +814,14 @@ async function translateTexts(conf, texts, sourceName) {
     + MANGA_QUALITY_RULES  // 内置口语/人名守则，追加在用户 prompt 之后确保优先级
     + PAGE_CONTEXT_RULES   // 整页上下文 + 禁止日文汉字词硬搬（v13，用户实测「明明是中文读不懂」）
     + (force ? '\n\n【强制】上面的每一条都必须翻译成' + conf.targetLang + '；英文、日文假名、韩文台词一个字都不能原样保留！只输出 JSON 数组。' : '');
+  // 文本翻译端点：备用引擎可用时切到独立 baseUrl/key（DeepSeek 纯文本），否则用主链路。
+  const tc = textTranslateConf(conf);
   // 文本模型候选：用户配置优先（可能是他特意选的强模型），失败时依次降级。
   // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
-  const candidates = [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-plus', 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  // 备用模式下候选只保留备用模型本身——glm 系列模型名在 DeepSeek 端点不存在，降级只会徒增失败。
+  const candidates = tc._backupMode
+    ? [...new Set([tc.textModel].filter(Boolean))]
+    : [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-plus', 'glm-4-flash', 'glm-4'].filter(Boolean))];
   const callBatch = async (list, force) => {
     let lastErr;
     for (const m of candidates) {
@@ -772,7 +829,7 @@ async function translateTexts(conf, texts, sourceName) {
         // GLM-5.3-Flash 等「始终思考」模型：思考链会先占用大量 token（实测单条 ~1200），
         // 必须加大 max_tokens 否则正文被截断成空。禁止传 thinking:disabled（会报 1210）。
         const thinkingModel = /glm-5\./i.test(m);
-        const raw = await chatCompletion(conf, {
+        const raw = await chatCompletion(tc, {
           model: m,
           messages: [{ role: 'user', content: buildPrompt(list, force) }],
           maxTokens: thinkingModel ? 8192 : 3072,
@@ -889,14 +946,17 @@ async function translateNovelBatch(conf, texts, prevTail) {
     if (force) p += `\n【强制重译】上面每一段都必须完整翻译成${conf.targetLang}，逐字翻译、不许原样照抄、不许只翻一半！每段输出都必须是汉字。只输出 JSON 数组。`;
     return p;
   };
-  const candidates = [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-flash', 'glm-4'].filter(Boolean))];
+  const tc = textTranslateConf(conf);
+  const candidates = tc._backupMode
+    ? [...new Set([tc.textModel].filter(Boolean))]
+    : [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-flash', 'glm-4'].filter(Boolean))];
   const callBatch = async (list, force) => {
     let lastErr;
     for (const model of candidates) {
       try {
         // GLM-5.3-Flash 始终思考：思考链占用 token，需加大 max_tokens 避免正文被截断。
         const thinkingModel = /glm-5\./i.test(model);
-        const raw = await chatCompletion(conf, {
+        const raw = await chatCompletion(tc, {
           model,
           messages: [{ role: 'user', content: build(list, force) }],
           maxTokens: thinkingModel ? 8192 : 4096,
@@ -2060,6 +2120,12 @@ async function translateBuffer(buf, conf) {
   const width = img.width, height = img.height;
   const isGoogle = conf.provider === 'google';
 
+  // v138：解析生效的六阶段链路（文件默认 + db 开关覆盖）。默认 endpoint 未配置 →
+  // 各阶段 useLocal=false → 全程走现有内置实现，行为与改造前完全一致。
+  const pipe = await pipeRuntime.effectivePipeline(conf.pipelineOverride);
+  const t0 = Date.now();
+  pipeRuntime.logStage(pipe, 'start', { w: width, h: height, provider: conf.provider, decoupled: conf.decoupled });
+
   let regions;
   if (conf.decoupled && !isGoogle && conf.provider !== 'gemini') {
     /* ===== Venera 式解耦（默认）：视觉识别原文 → 文本模型翻译 → 原位渲染 =====
@@ -2094,12 +2160,47 @@ async function translateBuffer(buf, conf) {
     }
     if (!sets.length) throw new Error('文字识别失败（请检查识别模型与网络）');
     regions = mergeRegionSets(sets);
+    // v138 检测阶段：判定复杂分格→YOLO-L，并记录分支；endpoint 未配置则回退视觉大模型（已执行）
+    const detectChoice = pipeRuntime.detectModelChoice(pipe, {
+      complexLayout: (() => {
+        // 简易启发式：框数>=4 或存在明显非矩形/大跨度框 → 视为复杂分格
+        if (regions.length >= 4) return true;
+        return regions.some((r) => (r.x2 - r.x1) > width * 0.5 && (r.y2 - r.y1) > height * 0.5);
+      })(),
+    });
+    pipeRuntime.logStage(pipe, 'bubbleDetect', {
+      model: detectChoice.model, useLocal: detectChoice.useLocal,
+      regions: regions.length, confThreshold: detectChoice.conf?.conf_threshold,
+      iouThreshold: detectChoice.conf?.iou_threshold,
+      fallback: !detectChoice.useLocal, ms: Date.now() - t0,
+    });
     // 版权/水印行不该翻译（译了是误翻，还留残影）：©、“All rights reserved”、
     // “SEOUL MEDIA COMICS, INC.”、纯英文出版信息等 → 不擦不译，保留原样。
     regions = regions.filter((r) => !isCopyrightLine(r.translation || ''));
     // 识别阶段 parseRegions 把 text 当作 translation，取出来作为原文
     const originals = regions.map((r) => r.translation || '');
+    // v138 OCR + 语种识别阶段：按源语言选 OCR 模型分支；置信度过滤（识别层无逐框置信度时跳过），
+    // 语种不确定时由翻译模型顺带校验（在 translateTexts 内完成，这里仅记录分支与日志）。
+    const ocrChoice = pipeRuntime.ocrModelChoice(pipe, conf.sourceLang);
+    const ocrFiltered = pipeRuntime.ocrFilter(pipe, []); // 现有识别链路不产出逐框置信度，规则已就绪待接入本地 OCR
+    const langChoice = pipeRuntime.languageChoice(pipe, conf.sourceLang, 1);
+    pipeRuntime.logStage(pipe, 'ocr', {
+      model: ocrChoice.model, vertical: ocrChoice.vertical, useLocal: ocrChoice.useLocal,
+      minConfidence: ocrChoice.conf?.minConfidence, dropped: ocrFiltered.dropped.length,
+      fallback: !ocrChoice.useLocal, ms: Date.now() - t0,
+    });
+    pipeRuntime.logStage(pipe, 'language', {
+      fromOcr: conf.sourceLang, needModelCheck: langChoice.needModelCheck,
+      resolved: langChoice.lang || conf.sourceLang, ms: Date.now() - t0,
+    });
     const translated = await translateTexts(conf, originals, conf.sourceName);
+    // v138 翻译阶段：记录实际模型（含备用引擎）与固定提示词/术语表来源
+    pipeRuntime.logStage(pipe, 'translate', {
+      model: conf.backup?.usable ? conf.backup.textModel : conf.textModel,
+      glossaryGlobal: pipe?.pipeline?.translate?.glossaryGlobal !== false,
+      useBackup: !!conf.backup?.usable, termsCount: (conf.terms || '').length,
+      ms: Date.now() - t0,
+    });
     if (process.env.CV_TRANS_DEBUG) {
       originals.forEach((o, i) => console.log('[v15 debug] tr', JSON.stringify(o), '=>', JSON.stringify(translated[i])));
     }
@@ -2215,7 +2316,10 @@ async function translateBuffer(buf, conf) {
 
 
   /* ===== v15 分级消字：白气泡纯白 / 彩色文字（含大字特效字）走「字形级」LaMa 掩膜 ===== */
+  // v138 补图阶段：按画面类型选模型（mono→LaMa Manga / colorComplex→LaMa / cleanBubble→Hayai），
+  // 现有实现按「白气泡 → 纯JS填充、其余 → LaMa」分类，与配置分支对齐；endpoint 未配置走回退。
   const useAI = conf.eraseMode !== 'off' && Date.now() >= _lamaDownUntil;
+  const inpaintChoice = pipeRuntime.inpaintModelChoice(pipe, useAI ? 'colorComplex' : 'cleanBubble');
   let aiDone = false;
   if (useAI) {
     try {
@@ -2287,8 +2391,33 @@ async function translateBuffer(buf, conf) {
       keepOriginal: !!r.keepOriginal,
     })),
   };
+  // v138 补图阶段日志：记录实际模型、mask 扩张、是否回退
+  pipeRuntime.logStage(pipe, 'inpaint', {
+    model: inpaintChoice.model, useLocal: inpaintChoice.useLocal,
+    maskExpandPx: inpaintChoice.maskExpandPx, preserveLines: inpaintChoice.preserveLines,
+    actual: aiDone ? 'ai' : 'algo', fallback: !inpaintChoice.useLocal,
+    ms: Date.now() - t0,
+  });
+  // v138 嵌字阶段日志：自动换行 / 居中 / 溢出缩字号由 renderRegions 实现，这里记录参数
+  const lettering = pipeRuntime.letteringParams(pipe);
+  pipeRuntime.logStage(pipe, 'lettering', {
+    enabled: !!lettering, autoWrap: lettering?.autoWrap !== false,
+    centerInBubble: lettering?.centerInBubble !== false,
+    autoShrinkOnOverflow: lettering?.autoShrinkOnOverflow !== false,
+    regions: regions.length, ms: Date.now() - t0,
+  });
   renderRegions(ctx, regions, conf, height);
-  return { png: await canvas.toBuffer('image/png'), cleanPng, meta, count: regions.length, erase: aiDone ? 'ai' : 'algo' };
+  // v138 质量容错：低置信度（翻译失败保留原文 / 需校对）的框打校对标记，
+  // 交上层决定；neverForceOverwrite 保证不强制覆盖原图（keepOriginal 已实现）。
+  const qPolicy = pipeRuntime.qualityPolicy(pipe);
+  const reviewCount = regions.filter((r) => r.keepOriginal).length;
+  if (qPolicy.log && reviewCount) {
+    pipeRuntime.logStage(pipe, 'quality', {
+      reviewCount, reviewTag: qPolicy.reviewTag, neverOverwrite: qPolicy.neverOverwrite,
+      ms: Date.now() - t0,
+    });
+  }
+  return { png: await canvas.toBuffer('image/png'), cleanPng, meta, count: regions.length, erase: aiDone ? 'ai' : 'algo', reviewCount };
 }
 
 /** v114：基于「消字底图 + 用户编辑后的框数据」重新渲染译文（译后编辑核心）。 */
@@ -2333,12 +2462,57 @@ async function renderEdited(buf, meta, edits, conf) {
   return canvas.toBuffer('image/png');
 }
 
+/**
+ * v137：把用户编辑（文字/颜色/字体/特效/位置偏移等）写回 meta，
+ * 供编辑版图片再次打开编辑器时使用——否则编辑版只有 png、没有 meta/clean，
+ * 再次点「改译文」会因 /meta/:key 404 报「此译文没有可编辑数据」，
+ * 用户表现为「编辑没效果 / 编辑一次后就坏了」。映射规则与 renderEdited 保持一致。
+ */
+function editedMeta(meta, edits) {
+  const regions = (meta.regions || []).map((r, i) => {
+    const e = (edits && edits[i]) || {};
+    const translation = e.hide ? '' : String(e.translation != null ? e.translation : r.translation);
+    const dx = Number(e.dx) || 0, dy = Number(e.dy) || 0;
+    return {
+      ...r,
+      x1: r.x1 + dx, y1: r.y1 + dy, x2: r.x2 + dx, y2: r.y2 + dy,
+      translation,
+      keepOriginal: !!r.keepOriginal || !translation,
+      color: e.color != null ? e.color : r.color,
+      fontType: e.fontType != null ? e.fontType : r.fontType,
+      effect: e.effect != null ? e.effect : r.effect,
+      gradient: e.gradient != null ? e.gradient : r.gradient,
+      gradientColor: e.gradientColor != null ? e.gradientColor : r.gradientColor,
+      stroke: e.stroke != null ? e.stroke : r.stroke,
+      bold: e.bold != null ? e.bold : r.bold,
+      italic: e.italic != null ? e.italic : r.italic,
+      glow: e.glow != null ? e.glow : r.glow,
+      vertical: e.vertical != null ? e.vertical : r.vertical,
+    };
+  });
+  return { ...meta, regions };
+}
+
 export function registerTranslation(app) {
   const router = express.Router();
 
   // 读取配置（密钥打码）
-  router.get('/config', (_req, res) => {
+  router.get('/config', async (_req, res) => {
     const c = cfg();
+    // v138：合并文件默认 + 用户覆盖，得到真正生效的六阶段链路配置，并标注每阶段运行时状态
+    const pipe = await pipeRuntime.effectivePipeline(c.pipelineOverride);
+    const runtimeStatus = {};
+    if (pipe && pipe.pipeline) {
+      for (const name of Object.keys(pipe.pipeline)) {
+        const stage = pipe.pipeline[name];
+        runtimeStatus[name] = {
+          enabled: stage.enabled !== false,
+          hasModel: !!(stage.model || stage.fallbackModel || stage.routes || stage.prompt
+            || stage.params || stage.preferOcrDetected !== undefined || stage.logEachStage !== undefined
+            || stage.autoWrap !== undefined || stage.markForReviewOnLowConfidence !== undefined),
+        };
+      }
+    }
     res.json({
       provider: c.provider,
       apiKey: maskKey(c.apiKey),
@@ -2362,8 +2536,10 @@ export function registerTranslation(app) {
       eraseMode: c.eraseMode,
       bubbleBackdrop: c.bubbleBackdrop,
       defaults: PROVIDER_DEFAULTS,
-      // 六阶段模型链配置（气泡检测→OCR→语种→翻译→补图→嵌字），参数来自 translate-pipeline.json
-      pipeline: loadPipelineConfig(),
+      // 六阶段模型链配置（气泡检测→OCR→语种→翻译→补图→嵌字），
+      // 已合并文件默认 + 用户在设置页切换的开关/endpoint 覆盖
+      pipeline: pipe,
+      pipelineRuntime: runtimeStatus,
       // v132：模型目录 + 当前实际生效模型，让用户在设置里看得见翻译管线到底用了什么
       modelCatalog: MODEL_CATALOG,
       activeModels: {
@@ -2375,6 +2551,18 @@ export function registerTranslation(app) {
         mode: c.decoupled ? '解耦（识别+翻译分离）' : '端到端（看图直接翻译）',
       },
       effectivePrompt: c.translatePrompt,
+      // v137 备用文本翻译引擎：key 打码，仅暴露状态供前端展示开关
+      backup: c.backup ? {
+        enabled: c.backup.enabled,
+        usable: c.backup.usable,
+        label: c.backup.label,
+        provider: c.backup.provider,
+        baseUrl: c.backup.baseUrl,
+        model: c.backup.model,
+        textModel: c.backup.textModel,
+        apiKey: maskKey(c.backup.apiKey),
+        hasKey: !!c.backup.apiKey,
+      } : null,
     });
   });
 
@@ -2388,6 +2576,18 @@ export function registerTranslation(app) {
     for (const f of fields) if (f in b) next[f] = b[f];
     // 前端回传打码串时保留原 key
     if (b.apiKey && /••••/.test(String(b.apiKey))) next.apiKey = prev.apiKey;
+    // v137 备用文本翻译引擎：合并嵌套对象；打码 key 时保留原值，避免开关切换把 key 冲掉
+    if (b.backup && typeof b.backup === 'object') {
+      const prevBackup = (prev.backup && typeof prev.backup === 'object') ? prev.backup : {};
+      const merged = { ...prevBackup, ...b.backup };
+      if (b.backup.apiKey && /••••/.test(String(b.backup.apiKey))) merged.apiKey = prevBackup.apiKey || '';
+      next.backup = merged;
+    }
+    // v138：六阶段链路开关 / endpoint 覆盖。前端只回传用户改动过的 { 阶段名: { enabled, endpoints } }，
+    // 与旧值深合并后存 db；运行时再叠到文件默认配置上，实现「可切换开关 + 方便替换模型」。
+    if (b.pipeline && typeof b.pipeline === 'object') {
+      next.pipeline = pipeRuntime.deepMergeForSave((prev.pipeline && typeof prev.pipeline === 'object') ? prev.pipeline : {}, b.pipeline);
+    }
     db.settings = db.settings || {};
     db.settings.translate = next;
     saveDbSoon();
@@ -2613,9 +2813,14 @@ export function registerTranslation(app) {
       const png = await renderEdited(clean, meta, edits, conf);
       // 编辑版本 key 带 edits 内容 hash，避免不同编辑互相覆盖
       const eh = crypto.createHash('sha1').update(JSON.stringify(edits)).digest('hex').slice(0, 12);
-      const outName = `${key}-e${eh}.png`;
+      const outKey = `${key}-e${eh}`;
+      const outName = `${outKey}.png`;
       await fsp.writeFile(path.join(CACHE_DIR, outName), png);
-      res.json({ ok: true, url: `/api/translate/image/${outName}`, key });
+      // v137：编辑版同样留存 clean 底图 + 应用了本次 edits 的 meta，
+      // 这样编辑过的图再次打开「改译文」能读到框数据，可无限次迭代编辑。
+      await fsp.writeFile(path.join(CACHE_DIR, `${outKey}.clean.png`), clean).catch(() => {});
+      await fsp.writeFile(path.join(CACHE_DIR, `${outKey}.meta.json`), JSON.stringify(editedMeta(meta, edits))).catch(() => {});
+      res.json({ ok: true, url: `/api/translate/image/${outName}`, key: outKey });
     } catch (err) {
       res.status(502).json({ error: err?.message || '译后编辑失败（请重新翻译该页后再编辑）' });
     }

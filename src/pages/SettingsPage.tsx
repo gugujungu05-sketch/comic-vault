@@ -387,6 +387,93 @@ export function SettingsPage() {
             </div>
           )}
 
+          {/* v138：六阶段模型链配置。每阶段可开关；展示当前模型与本地服务状态。
+              本地模型需部署推理服务并填 endpoint 才生效，未部署时自动回退现有内置实现。 */}
+          {trCfg?.pipeline?.pipeline && (
+            <div className="tr-active-models" style={{ width: '100%' }}>
+              <div className="tr-am-head">
+                <Icon name="check" size={15} /> 模型链路配置（六阶段）
+                <span className="muted sm-text" style={{ marginLeft: 'auto', fontWeight: 400 }}>
+                  可切换开关 · 方便替换模型
+                </span>
+              </div>
+              <div className="muted sm-text" style={{ lineHeight: 1.7, marginTop: 6 }}>
+                链路顺序：气泡检测 → OCR → 语种识别 → 翻译 → 修复补图 → 嵌字，全程带日志与容错。
+                本地模型（YOLO / manga-ocr / PaddleOCR / LaMa / Hayai）需部署推理服务并填写端点才生效；
+                <strong>未部署时自动回退现有内置实现</strong>，开关不影响当前翻译。
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+                {Object.entries(trCfg.pipeline.pipeline).map(([name, stage]) => {
+                  if (name.startsWith('_')) return null;
+                  const label = stage.label || name;
+                  const model = stage.model || stage.fallbackModel
+                    || (stage.routes ? Object.values(stage.routes).map((r: any) => r?.model).filter(Boolean).join(' / ') : '')
+                    || (stage.prompt ? '固定提示词' : '—');
+                  const enabled = stage.enabled !== false;
+                  const runtime = trCfg.pipelineRuntime?.[name];
+                  return (
+                    <div key={name} className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', border: '1px solid var(--border, #333)', borderRadius: 8 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{label}</div>
+                        <div className="muted sm-text" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 520 }}>
+                          {model} · {runtime?.enabled === false ? '已关闭' : (runtime?.hasModel === false ? '无模型' : '生效中')}
+                        </div>
+                      </div>
+                      <button
+                        className={`btn sm ${enabled ? '' : 'ghost'}`}
+                        onClick={() => {
+                          const pl = trCfg.pipeline!;
+                          const nextPipe = {
+                            ...pl,
+                            pipeline: {
+                              ...pl.pipeline,
+                              [name]: { ...stage, enabled: !enabled },
+                            },
+                          };
+                          void saveTranslate({ pipeline: nextPipe });
+                        }}
+                      >
+                        {enabled ? '已启用' : '已关闭'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="muted sm-text" style={{ marginTop: 8 }}>
+                提示：这些开关控制链路运行时分支；当前未部署本地模型时保持开启也会回退到现有实现，不会改变翻译效果。
+              </div>
+            </div>
+          )}
+
+          {/* v137：备用文本翻译引擎（DeepSeek 等纯文本模型）。默认关闭；视觉识别始终走主引擎，不受影响 */}
+          {trCfg?.backup?.hasKey && (
+            <div className="tr-active-models" style={{ width: '100%' }}>
+              <div className="tr-am-head">
+                <Icon name="globe" size={15} /> 备用文本翻译引擎
+                <span className="muted sm-text" style={{ marginLeft: 'auto', fontWeight: 400 }}>
+                  {trCfg.backup.enabled ? '已启用' : '未启用 · 默认不调用'}
+                </span>
+              </div>
+              <div className="muted sm-text" style={{ lineHeight: 1.7, marginTop: 6 }}>
+                <strong>{trCfg.backup.label}</strong>（{trCfg.backup.textModel}）已保存 Key：{trCfg.backup.apiKey}。
+                DeepSeek 是纯文本模型，只能接管「文本翻译」；看图框字仍用当前智谱免费视觉模型，所以切换不会影响识别。
+                <br />当前账号<strong>暂无额度</strong>，保持关闭即可——不会调用、不扣费。充值后再打开开关，文本翻译即走 DeepSeek。
+              </div>
+              <div className="row" style={{ gap: 10, alignItems: 'center', marginTop: 10 }}>
+                <button
+                  className={`btn sm ${trCfg.backup.enabled ? '' : 'ghost'}`}
+                  onClick={() => {
+                    const b = trCfg.backup!;
+                    void saveTranslate({ backup: { ...b, enabled: !b.enabled } });
+                  }}
+                >
+                  {trCfg.backup.enabled ? '停用备用引擎（切回智谱）' : '启用备用引擎（需已充值）'}
+                </button>
+                <span className="muted sm-text">启用后文本翻译走 {trCfg.backup.textModel}，视觉识别不变</span>
+              </div>
+            </div>
+          )}
+
           {!trCfg ? (
             <div className="muted sm-text">正在读取翻译设置…</div>
           ) : (

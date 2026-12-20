@@ -146,6 +146,34 @@ function RichHtml({ html, fontSize, lineHeight, fg, chapterTitles, onChapterLink
   return <div ref={hostRef} className="novel-rich-html" />;
 }
 
+/**
+ * 正文块（模块级稳定组件）。
+ * 关键：不能把它定义在 NovelReader 内部——否则 onScroll 里 setRatio 触发重渲染时，
+ * React 会把它当成「新组件类型」而卸载重建整棵正文 DOM（含 RichHtml 的 shadowRoot），
+ * 高度瞬变导致 .novel-stage 的 scrollTop 被 clamp 到顶部 → 用户「一滑就跳回顶部」。
+ * 提到模块级后，滚动重渲染只更新 props，不重建 DOM，滚动位置保持稳定。
+ */
+function BodyBlocks({ html: rich, shown, useRich, fontSize, lineHeight, fg, themeBg, comicTitle,
+  chapterTitles, onChapterLink }: {
+  html?: string; shown: string; useRich: boolean; fontSize: number; lineHeight: number;
+  fg: string; themeBg: string; comicTitle: string;
+  chapterTitles?: string[]; onChapterLink?: (title: string) => void;
+}) {
+  // 原文模式且有富文本：按原书 CSS/字体/插图渲染；译文模式或无富文本：纯文本显示
+  if (!rich || !useRich) {
+    return <>{textBlocks(shown).map((b, i) => b.t === 'img'
+      ? <NovelIllustration key={i} src={b.v} title={comicTitle} />
+      : <p key={i}>{b.v}</p>)}</>;
+  }
+  return (
+    // 纸张容器跟随阅读器主题，不再硬编码米白（原书深色背景块剥离后透出白边 = 「EPUB 白底」）
+    <div className="novel-rich-paper" style={{ background: themeBg, boxShadow: '0 8px 28px rgba(0,0,0,.22)' }}>
+      <RichHtml html={rich} fontSize={fontSize} lineHeight={lineHeight} fg={fg}
+        chapterTitles={chapterTitles} onChapterLink={onChapterLink} />
+    </div>
+  );
+}
+
 const DEFAULT_PREFS: Prefs = { fontSize: 19, lineHeight: 1.9, theme: 'dark', continuous: false };
 
 /** 解析 EPUB 富文本里的目录锚点：h1-h6[id] 与 a[name]，供章内点击跳转 */
@@ -580,21 +608,12 @@ export function NovelReader({
   const shownSegments = segments.length ? segments : (text ? [{ idx: chapterIndex, text }] : []);
   void transVersion; // 译文写入后触发重算：下方 displayText 每次渲染读取最新缓存
 
-  function BodyBlocks({ text: raw, html: rich, idx }: { text: string; html?: string; idx: number }) {
-    const shown = displayText(idx, raw);
-    // 富文本 EPUB（原文模式）：按原书 CSS/字体/插图渲染；译文模式仍以纯文本显示译文
-    if (!translateOn && rich) {
-      return (
-        <div className="novel-rich-paper">
-          <RichHtml html={rich} fontSize={prefs.fontSize} lineHeight={prefs.lineHeight} fg={th.fg}
-            chapterTitles={chapterTitles} onChapterLink={jumpToChapterByTitle} />
-        </div>
-      );
-    }
-    return <>{textBlocks(shown).map((b, i) => b.t === 'img'
-      ? <NovelIllustration key={i} src={b.v} title={comic.title} />
-      : <p key={i}>{b.v}</p>)}</>;
-  }
+  // 正文块通用 props（模块级 BodyBlocks 用，避免滚动重渲染时重建 DOM）
+  const bodyCommon = {
+    useRich: !translateOn, fontSize: prefs.fontSize, lineHeight: prefs.lineHeight,
+    fg: th.fg, themeBg: th.bg, comicTitle: comic.title,
+    chapterTitles, onChapterLink: jumpToChapterByTitle,
+  };
 
   return (
     <div className="novel-reader" style={{ background: th.bg, color: th.fg }}>
@@ -764,7 +783,7 @@ export function NovelReader({
                     {(!seg.html || translateOn) && (si === 0
                       ? <h1 className="novel-h1">{c?.title || '正文'}</h1>
                       : <h2 className="novel-seg-title">{c?.title || '继续'}</h2>)}
-                    <BodyBlocks text={seg.text} html={seg.html} idx={seg.idx} />
+                    <BodyBlocks html={seg.html} shown={displayText(seg.idx, seg.text)} {...bodyCommon} />
                   </section>
                 );
               })}
@@ -780,7 +799,7 @@ export function NovelReader({
             <>
               {(!html || translateOn) && <h1 className="novel-h1">{chapter?.title || '正文'}</h1>}
               {loading && <div style={{ color: th.sub, padding: '40px 0' }}>正在加载本章…</div>}
-              {!loading && <BodyBlocks text={text} html={html} idx={chapterIndex} />}
+              {!loading && <BodyBlocks html={html} shown={displayText(chapterIndex, text)} {...bodyCommon} />}
               {!loading && paragraphs.length > 0 && (
                 <>
                   <div className="novel-end" style={{ color: th.sub }}>— 本章完 —</div>

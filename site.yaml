@@ -1,0 +1,93 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - link "ComicVault" [ref=e5] [cursor=pointer]:
+      - /url: ""
+    - navigation [ref=e9]:
+      - link "书架" [ref=e10] [cursor=pointer]:
+        - /url: ""
+      - link "公共书库" [ref=e11] [cursor=pointer]:
+        - /url: community
+      - link "广场" [ref=e12] [cursor=pointer]:
+        - /url: plaza
+      - link "在线来源" [ref=e13] [cursor=pointer]:
+        - /url: sources
+      - link "全站检索" [ref=e14] [cursor=pointer]:
+        - /url: search
+      - link "软件下载" [ref=e15] [cursor=pointer]:
+        - /url: downloads
+      - link "设置" [ref=e16] [cursor=pointer]:
+        - /url: settings
+    - generic [ref=e17]:
+      - button "导入任务" [ref=e19] [cursor=pointer]
+      - button "切换主题" [ref=e22] [cursor=pointer]
+      - button "登录 / 注册" [ref=e25] [cursor=pointer]
+  - main [ref=e26]:
+    - generic [ref=e27]:
+      - generic [ref=e28]:
+        - heading "我的漫画库" [level=1] [ref=e29]
+        - generic [ref=e30]: 0 部作品 · 0 页 · 占用 0 B
+      - button "登录 / 注册" [ref=e32] [cursor=pointer]
+    - generic [ref=e35]:
+      - heading "欢迎来到 ComicVault" [level=2] [ref=e39]
+      - paragraph [ref=e40]: 登录后即可上传、分话管理并同步你自己的漫画；现在也能直接浏览公共书库与广场。
+      - generic [ref=e41]:
+        - button "登录 / 注册" [ref=e42] [cursor=pointer]
+        - button "先逛逛公共书库" [ref=e45] [cursor=pointer]
+    - generic [ref=e48]:
+      - generic [ref=e49]:
+        - generic [ref=e50]: 站内动态
+        - button "刷新动态" [ref=e54] [cursor=pointer]
+      - generic [ref=e57]:
+        - link "📚 《格子间的猫》加入了公共书库 菇菇菌菇 · 2026-11-06 23:05" [ref=e58] [cursor=pointer]:
+          - /url: comic/c_x6sCx_sKm6wm
+          - generic [ref=e59]: 📚
+          - generic [ref=e60]: 《格子间的猫》加入了公共书库
+          - generic [ref=e61]: 菇菇菌菇 · 2026-11-06 23:05
+        - link "📚 《纸上植物园》加入了公共书库 菇菇菌菇 · 2026-11-06 23:05" [ref=e62] [cursor=pointer]:
+          - /url: comic/c_zuOiRr1Gbkch
+          - generic [ref=e63]: 📚
+          - generic [ref=e64]: 《纸上植物园》加入了公共书库
+          - generic [ref=e65]: 菇菇菌菇 · 2026-11-06 23:05
+        - link "📚 《夜行电车》加入了公共书库 菇菇菌菇 · 2026-11-06 23:05" [ref=e66] [cursor=pointer]:
+          - /url: comic/c_NE1m3QamACqn
+          - generic [ref=e67]: 📚
+          - generic [ref=e68]: 《夜行电车》加入了公共书库
+          - generic [ref=e69]: 菇菇菌菇 · 2026-11-06 23:05
+        - link "📚 《山海食记》加入了公共书库 菇菇菌菇 · 2026-11-06 23:05" [ref=e70] [cursor=pointer]:
+          - /url: comic/c_guNMJNQIHJZK
+          - generic [ref=e71]: 📚
+          - generic [ref=e72]: 《山海食记》加入了公共书库
+          - generic [ref=e73]: 菇菇菌菇 · 2026-11-06 23:05
+        - link "📚 《机械师的备忘簿》加入了公共书库 菇菇菌菇 · 2026-11-06 23:05" [ref=e74] [cursor=pointer]:
+          - /url: comic/c_Yz03ab8wubkM
+          - generic [ref=e75]: 📚
+          - generic [ref=e76]: 《机械师的备忘簿》加入了公共书库
+          - generic [ref=e77]: 菇菇菌菇 · 2026-11-06 23:05
+        - link "📚 《像素小城的四季》加入了公共书库 菇菇菌菇 · 2026-11-06 23:05" [ref=e78] [cursor=pointer]:
+          - /url: comic/c_cqxAXYCnVz30
+          - generic [ref=e79]: 📚
+          - generic [ref=e80]: 《像素小城的四季》加入了公共书库
+          - generic [ref=e81]: 菇菇菌菇 · 2026-11-06 23:05
+        - link "💬 在广场发了动态：。。 菇菇菌菇 · 2026-11-04 22:06" [ref=e82] [cursor=pointer]:
+          - /url: plaza
+          - generic [ref=e83]: 💬
+          - generic [ref=e84]: 在广场发了动态：。。
+          - generic [ref=e85]: 菇菇菌菇 · 2026-11-04 22:06
+        - link "📚 《星海拾遗》加入了公共书库 菇菇菌菇 · 2026-11-02 23:40" [ref=e86] [cursor=pointer]:
+          - /url: comic/c_TziK0bd8-XUh
+          - generic [ref=e87]: 📚
+          - generic [ref=e88]: 《星海拾遗》加入了公共书库
+          - generic [ref=e89]: 菇菇菌菇 · 2026-11-02 23:40
+    - generic [ref=e90]:
+      - textbox "搜索标题、作者、标签…" [ref=e94]
+      - combobox [ref=e95] [cursor=pointer]:
+        - option "最近更新" [selected]
+        - option "最新添加"
+        - option "标题排序"
+        - option "页数最多"
+      - button "收藏" [ref=e96] [cursor=pointer]
+      - button "切换视图" [ref=e99] [cursor=pointer]
+    - generic [ref=e102] [cursor=pointer]:
+      - heading "书架还是空的" [level=3] [ref=e105]
+      - generic [ref=e106]: 把图片、文件夹、ZIP/CBZ、PDF、EPUB、TXT 拖到这里，或直接点击「导入」
+      - button "导入第一本书" [ref=e108]

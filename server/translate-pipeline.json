@@ -1,75 +1,129 @@
 {
-  "_说明": "漫画翻译六阶段模型链配置。链路顺序：气泡区域检测 → OCR识别 → 语种判断 → 文本翻译 → 去字补图 → 嵌字。带 enabled 的项均为可开关；本地模型需要对应的推理服务(见各 service 字段)才能真正生效，未部署时该阶段自动回退到内置实现。",
-  "version": 1,
+  "_说明": "漫画翻译六阶段模型链——单一真相源。顺序：气泡检测 → OCR → 语种识别 → 翻译 → 修复补图 → 嵌字渲染，另有日志与容错贯穿全程。每个阶段带 enabled 开关，可在设置页切换；model/endpoint 可替换。本地模型需部署对应推理服务（填 endpoint）才生效，未部署或服务不可用时自动回退到内置实现（现有智谱视觉链路 / 纯 JS 消字 / Canvas 排版），因此默认配置下现有翻译行为完全不变。运行时逻辑见 server/translate-pipeline-runtime.js。",
+  "version": 2,
   "pipeline": {
     "bubbleDetect": {
       "enabled": true,
+      "label": "气泡 / 文字检测",
       "model": "comic-text-and-bubble-detector",
-      "fallback": "AnimeText YOLO-L",
+      "fallbackModel": "AnimeText YOLO-L",
+      "fallbackTrigger": "complexLayout",
       "params": {
-        "confidence": 0.65,
-        "iou": 0.35,
-        "minBoxPx": 20,
-        "classify": ["dialogue", "narration", "sfx"]
+        "conf_threshold": 0.65,
+        "iou_threshold": 0.35,
+        "filterSmallNoisePx": 20,
+        "outputClasses": ["bubble", "narration", "effect_text"]
       },
-      "service": "本地ONNX/PyTorch推理服务（当前软件未部署；回退=视觉大模型框选）"
+      "endpoints": {
+        "comic-text-and-bubble-detector": "",
+        "AnimeText YOLO-L": ""
+      },
+      "fallback": "视觉大模型框选（现有智谱 glm-4.1v-thinking-flash）",
+      "_complexLayout": "检测阶段若判定为复杂分格 / 异形对话框（分格数>=4 或存在非矩形气泡），切到 AnimeText YOLO-L；endpoint 未填则回退主模型，仍不可用则回退视觉大模型。"
     },
     "ocr": {
       "enabled": true,
-      "modelJa": "manga-ocr",
-      "modelKoMixColor": "PaddleOCR-VL Manga",
-      "params": {
-        "verticalText": true,
-        "minConfidence": 0.55
+      "label": "OCR 文字识别",
+      "routes": {
+        "ja": { "model": "manga-ocr", "vertical": true },
+        "ko|zh|en|mixed": { "model": "PaddleOCR-VL Manga", "vertical": false }
       },
-      "service": "本地OCR推理服务（当前软件未部署；回退=视觉大模型识别）"
+      "params": {
+        "minConfidence": 0.55,
+        "dropBelowThreshold": true,
+        "markSuspicious": true
+      },
+      "endpoints": {
+        "manga-ocr": "",
+        "PaddleOCR-VL Manga": ""
+      },
+      "fallback": "视觉大模型抄录原文（现有解耦识别链路）",
+      "_rule": "日文走 manga-ocr 并开启竖排识别；韩文 / 中英 / 混合多语种走 PaddleOCR-VL Manga。OCR 置信度 < 0.55 的文本框丢弃并标注可疑（不参与翻译、不消字）。"
     },
     "language": {
       "enabled": true,
+      "label": "语种识别",
       "preferOcrDetected": true,
       "fallbackToTranslationModel": true,
-      "saveResult": true
+      "returnLabel": true,
+      "labels": ["ja", "ko", "zh", "en", "mixed"],
+      "_rule": "优先复用 OCR 自带语种结果；结果不确定（置信度低或 mixed）时，把识别文本发给翻译模型辅助校验，返回语种标签。"
     },
     "translate": {
       "enabled": true,
+      "label": "文本翻译",
       "provider": "bigmodel",
-      "model": "glm-5.3-flash",
       "apiFormat": "openai-compatible",
+      "model": "glm-5.3-flash",
       "alwaysThinking": true,
+      "glossaryGlobal": true,
       "params": {
         "maxTokens": 8192,
         "temperature": 0.2,
-        "loadGlossary": true,
+        "loadGlossaryEachCall": true,
         "noExpansion": true,
         "noExtraNotes": true,
         "preserveOnomatopoeia": true,
-        "distinguish": ["dialogue", "narration", "sfx"]
+        "distinguish": ["bubble", "narration", "effect_text"]
+      },
+      "prompt": "你是专业漫画汉化翻译。翻译漫画对白、旁白、拟声词为简体中文。忠于原文，不添加解释，不自由扩写；遵守术语表统一译名；区分气泡对白、旁白、特效拟声词，贴合原作语气。术语表：{glossary}",
+      "glossary": {
+        "source": "global",
+        "note": "术语表为全局变量，每次翻译读取。实际内容 = 内置通用术语 + 用户在设置页配置的 AI 训练词（settings.translate.terms），由后端 mergeTerms 合并后注入 {glossary}。"
+      },
+      "backup": {
+        "_说明": "备用文本翻译引擎。DeepSeek 仅接管文本翻译，视觉识别始终走主引擎（智谱免费视觉模型），因此切换不会破坏看图框字。默认 enabled=false，无额度时不实际调用；充值后在设置页打开开关即生效。key 保存在 data/db.json 的 settings.translate.backup，不写入本文件。",
+        "enabled": false,
+        "provider": "openai",
+        "baseUrl": "https://api.deepseek.com",
+        "textModel": "deepseek-chat",
+        "alternateModel": "deepseek-reasoner",
+        "apiFormat": "openai-compatible",
+        "keyStatus": "已配置，用户暂无额度"
       }
     },
     "inpaint": {
       "enabled": true,
-      "modelMono": "LaMa Manga",
-      "modelColorComplex": "LaMa",
-      "modelCleanBubble": "Hayai Inpaint Nano",
-      "params": {
-        "maskExpandPx": [8, 15]
+      "label": "修复补图 / 消字",
+      "routes": {
+        "mono": { "model": "LaMa Manga", "condition": "黑白网点漫画" },
+        "colorComplex": { "model": "LaMa", "condition": "彩色复杂背景" },
+        "cleanBubble": { "model": "Hayai Inpaint Nano", "condition": "纯色简单气泡" }
       },
-      "service": "CV_LAMA_URL（默认 http://127.0.0.1:8795）；未部署时回退=纯JS智能修复"
+      "params": {
+        "maskExpandPx": [8, 15],
+        "preserveOriginalLines": true
+      },
+      "endpoints": {
+        "LaMa Manga": "",
+        "LaMa": "",
+        "Hayai Inpaint Nano": ""
+      },
+      "fallback": "纯 JS 字形级消字（现有实现，线上默认走此路径）",
+      "_rule": "黑白网点漫画 → LaMa Manga；彩色复杂背景 → LaMa；纯色简单气泡 → Hayai Inpaint Nano。mask 扩张 8~15px；禁止大面积破坏原有画面线条。endpoint 未填时回退纯 JS 消字。"
     },
     "lettering": {
       "enabled": true,
+      "label": "嵌字渲染",
       "params": {
-        "autoFitBubble": true,
         "autoWrap": true,
+        "centerInBubble": true,
+        "autoShrinkOnOverflow": true,
         "noOverflow": true,
         "font": "漫画中文字体"
-      }
+      },
+      "_rule": "根据气泡包围盒自动排版换行，文字居中适配气泡；译文溢出时自动缩小字号，不超出框范围。"
     },
     "quality": {
       "enabled": true,
+      "label": "日志与容错",
+      "logEachStage": true,
+      "saveModelResponse": true,
       "markForReviewOnLowConfidence": true,
       "reviewTag": "人工校对",
-      "logEachStage": true
+      "neverForceOverwrite": true,
+      "logFile": "data/translations/pipeline.log",
+      "_rule": "每一步保存模型返回信息；检测 / OCR / 翻译 / 补图任一环节置信度不达标，返回带校对标记的结果，不强制覆盖原图。"
     }
   }
 }

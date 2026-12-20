@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, subscriptions } from '../lib/api';
 import type { Chapter, Comic, Page } from '../types';
@@ -47,23 +47,46 @@ export function ComicPage() {
   const isOwner = !!user && (comic?.ownerId === user.id || comic?.createdBy === user.id);
   const canWrite = !!user && (isOwner || comic?.scope === 'community');
 
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
+
   async function load() {
     if (!id) return;
     try {
       const c = await api.get(id);
+      if (!mountedRef.current) return;
       setComic(c);
-      // 并行拉取每章可撤销步数，驱动「撤销」按钮状态；失败不影响主流程
-      const info: Record<string, number> = {};
-      await Promise.all((c.chapters || []).map(async (ch) => {
-        try { info[ch.id] = (await api.undoStatus(c.id, ch.id)).canUndo; } catch { info[ch.id] = 0; }
-      }));
-      setUndoInfo(info);
-      // 拉取漫画级「撤销合并」状态；失败不影响主流程
-      try { setMergeUndoN((await api.mergeUndoStatus(c.id)).canUndo); } catch { setMergeUndoN(0); }
-    } catch (err) {
-      errorToast(err, '加载失败');
-    } finally {
+      // 详情主体（封面/章节列表/观看按钮）立即显示。
+      // 「撤销」按钮状态属于次要信息：改为后台异步加载，绝不能阻塞首屏——
+      // 以前把每章 undoStatus 串在 Promise.all 里再 setLoading(false)，章节一多
+      // （例：253 章小说）任一请求经公网网关超时/限流，详情页就一直停在转圈「空白」。
       setLoading(false);
+      void (async () => {
+        const info: Record<string, number> = {};
+        const chs = c.chapters || [];
+        // 限制并发，避免一次性打爆网关导致大面积超时。
+        const CONC = 8;
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(CONC, Math.max(chs.length, 1)) }, async () => {
+          for (;;) {
+            const cur = cursor++;
+            if (cur >= chs.length) break;
+            const ch = chs[cur];
+            try { info[ch.id] = (await api.undoStatus(c.id, ch.id)).canUndo; } catch { info[ch.id] = 0; }
+          }
+        });
+        await Promise.all(workers);
+        if (!mountedRef.current) return;
+        setUndoInfo(info);
+        try {
+          const n = (await api.mergeUndoStatus(c.id)).canUndo;
+          if (mountedRef.current) setMergeUndoN(n);
+        } catch { /* 失败不影响主流程 */ }
+      })();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setLoading(false);
+      errorToast(err, '加载失败');
     }
   }
 

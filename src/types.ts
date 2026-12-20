@@ -285,6 +285,42 @@ export interface TranslateConfig {
   activeModels?: { vision: string; text: string; inpaint: string; language: string; mode: string };
   /** v132 当前实际生效的翻译提示词 */
   effectivePrompt?: string;
+  /** v137 备用文本翻译引擎（DeepSeek 等纯文本模型）。默认 enabled=false，不实际调用 */
+  backup?: TranslateBackup | null;
+  /** v138 六阶段模型链配置（气泡检测→OCR→语种→翻译→补图→嵌字+日志容错） */
+  pipeline?: TranslatePipeline | null;
+  /** v138 各阶段运行时状态（是否启用 / 是否配置了模型） */
+  pipelineRuntime?: Record<string, { enabled: boolean; hasModel: boolean }>;
+}
+
+/** v138 六阶段模型链配置 */
+export interface TranslatePipeline {
+  version?: number;
+  _说明?: string;
+  pipeline: Record<string, {
+    enabled?: boolean;
+    label?: string;
+    model?: string;
+    fallbackModel?: string;
+    routes?: Record<string, unknown>;
+    params?: Record<string, unknown>;
+    prompt?: string;
+    endpoints?: Record<string, string>;
+    [key: string]: unknown;
+  }>;
+}
+
+/** v137 备用文本翻译引擎。DeepSeek 只有文本模型，只接管文本翻译，视觉识别仍走主引擎 */
+export interface TranslateBackup {
+  enabled: boolean;
+  usable: boolean;
+  label: string;
+  provider: string;
+  baseUrl: string;
+  model: string;
+  textModel: string;
+  apiKey: string;      // 打码串
+  hasKey: boolean;
 }
 
 export interface ModelOption { id: string; name: string; vendor: string; free: boolean; note: string }
