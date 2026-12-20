@@ -31,3 +31,6 @@ models/
 
 # 桌面端打包产物（超大二进制，不入库）
 desktop/release2/
+
+# 本机发版产物目录（安装包由 GitHub Release 单独上传，不入库）
+release-assets/
