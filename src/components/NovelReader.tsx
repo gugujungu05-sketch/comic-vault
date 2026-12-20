@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, absoluteUrl, mediaUrl, translation, online } from '../lib/api';
 import { readNovelTranslation, writeNovelTranslation, initNovelTranslationCache, rewriteNovelTranslations } from '../lib/translateStore';
 import type { Comic, GlossaryTerm } from '../types';
@@ -94,18 +94,35 @@ function absolutizeEpubHtml(html: string): string {
   );
 }
 
-function RichHtml({ html, fontSize, lineHeight, fg }: { html: string; fontSize: number; lineHeight: number; fg?: string }) {
+function RichHtml({ html, fontSize, lineHeight, fg, chapterTitles, onChapterLink }: {
+  html: string; fontSize: number; lineHeight: number; fg?: string;
+  chapterTitles?: string[]; onChapterLink?: (title: string) => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
+  // 回调放 ref，避免 effect 因函数引用变化而重复重建 shadow DOM
+  const onChapterLinkRef = useRef(onChapterLink);
+  onChapterLinkRef.current = onChapterLink;
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let resolved = absolutizeEpubHtml(html);
-    // v134 白底根因：EPUB 原书 CSS 常带 `body/p{background:#fff}` 或内联 style="background:white"，
-    // 在 shadow DOM 里优先级高于我们的 .epub-body 规则 → 文字底下透出白色填充块。
-    // 这里把原书 styles 里的背景声明强制剥掉，再补 !important 兜底，让正文背景完全透明、跟随阅读主题。
+    // 白底根因：EPUB 原书 CSS 常带 `body/p{background:#fff}`、`background-image:linear-gradient(...)` 或
+    // 内联 style="background:white"，在 shadow DOM 里优先级高于我们的 .epub-body 规则 → 文字底下透出白色填充块。
+    // 这里把原书 styles / 内联样式里的所有背景声明（含 background-image 渐变）强制剥掉，再补 !important 兜底。
+    const stripBg = (s: string) => s.replace(/background(-color|-image)?\s*:\s*[^;}"']+/gi, 'background:transparent');
     resolved = resolved
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (s) => s.replace(/background(-color)?\s*:\s*[^;}"']+/gi, 'background:transparent'))
-      .replace(/\sstyle\s*=\s*"([^"]*)"/gi, (_m, v: string) => ` style="${v.replace(/background(-color)?\s*:\s*[^;]+;?/gi, '')}"`);
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (s) => stripBg(s))
+      .replace(/\sstyle\s*=\s*"([^"]*)"/gi, (_m, v: string) => ` style="${v.replace(/background(-color|-image)?\s*:\s*[^;]+;?/gi, '')}"`);
+    // 原书 HTML 目录页的 <a href="#">章节名</a> 是空锚点，点了没反应。
+    // 若链接文本精确匹配本书某章节标题，转成可点击链接，点击回调按标题跳章。
+    if (onChapterLinkRef.current && chapterTitles?.length) {
+      const titleSet = new Set(chapterTitles);
+      resolved = resolved.replace(/<a\b[^>]*\bhref\s*=\s*["']#["'][^>]*>([\s\S]*?)<\/a>/gi, (full, inner: string) => {
+        const label = inner.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+        if (!titleSet.has(label)) return full;
+        return `<a href="#" data-cv-chapter="${label.replace(/"/g, '&quot;')}" style="cursor:pointer;text-decoration:underline;color:inherit">${inner}</a>`;
+      });
+    }
     registerEpubFontFaces(resolved);
     if (!host.shadowRoot) host.attachShadow({ mode: 'open' });
     const root = host.shadowRoot!;
@@ -117,7 +134,15 @@ function RichHtml({ html, fontSize, lineHeight, fg }: { html: string; fontSize: 
       `.epub-body{color:${color};}` +
       `img,video{max-width:100%;height:auto;}` +
       `</style><div class="epub-root"><div class="epub-body">${resolved}</div></div>`;
-  }, [html, fontSize, lineHeight, fg]);
+    // 绑定空锚点目录的点击跳转（shadow DOM 内事件需手动挂）
+    root.querySelectorAll('a[data-cv-chapter]').forEach((a) => {
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        const t = (a as HTMLElement).getAttribute('data-cv-chapter');
+        if (t && onChapterLinkRef.current) onChapterLinkRef.current(t);
+      });
+    });
+  }, [html, fontSize, lineHeight, fg, chapterTitles]);
   return <div ref={hostRef} className="novel-rich-html" />;
 }
 
@@ -492,6 +517,15 @@ export function NovelReader({
     requestAnimationFrame(() => stageRef.current?.scrollTo?.(0, 0));
   }
 
+  /** 章节标题列表（供原书 HTML 目录里的空锚点精确匹配跳章） */
+  const chapterTitles = useMemo(() => chapters.map((c) => (c.title || '').trim()), [chapters]);
+  /** 原书目录页空锚点点击：按标题精确定位章节，找不到则退回去空白（忽略） */
+  const jumpToChapterByTitle = useCallback((title: string) => {
+    const i = chapterTitles.findIndex((t) => t === title);
+    if (i >= 0) goChapter(i);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapterTitles]);
+
   /** 章内目录跳转：EPUB 锚点在 RichHtml 的 shadowRoot 里，逐个 host 查找并滚动定位 */
   function jumpAnchor(id: string) {
     setTocOpen(false);
@@ -552,7 +586,8 @@ export function NovelReader({
     if (!translateOn && rich) {
       return (
         <div className="novel-rich-paper">
-          <RichHtml html={rich} fontSize={prefs.fontSize} lineHeight={prefs.lineHeight} fg={th.fg} />
+          <RichHtml html={rich} fontSize={prefs.fontSize} lineHeight={prefs.lineHeight} fg={th.fg}
+            chapterTitles={chapterTitles} onChapterLink={jumpToChapterByTitle} />
         </div>
       );
     }
