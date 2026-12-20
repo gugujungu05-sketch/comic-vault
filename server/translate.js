@@ -2409,7 +2409,14 @@ export function registerTranslation(app) {
         provider: c.provider, mode: c.decoupled ? 'decoupled' : 'end-to-end',
       });
     } catch (err) {
-      res.status(502).json({ error: err?.message || '测试失败' });
+      const raw = String(err?.message || err || '');
+      // 把上游 401/403 翻译成用户能操作的提示：key 过期必须自己去换，代码无法代劳
+      const authFail = /401|403|invalid.*(api.?key|token)|令牌|expired|unauthor/i.test(raw)
+        || err?.status === 401 || err?.code === 401;
+      const msg = authFail
+        ? 'API Key 已过期或无效（上游返回 401）。请到对应服务商控制台重新生成 Key，填入下方「API Key」并保存。'
+        : (raw || '测试失败');
+      res.status(502).json({ error: msg });
     }
   });
 

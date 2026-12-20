@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { ImportTargetDialog } from '../components/ImportTargetDialog';
@@ -52,6 +52,9 @@ function mergedShelf(remote: OnlineShelfItem[]): OnlineShelfItem[] {
 
 export default function SourcesPage() {
   const { user: sessionUser } = useSession();
+  // 检索页「直达在线来源」：/?q=书名 进来后自动跨源搜索该作品
+  const [searchParams] = useSearchParams();
+  const directQuery = (searchParams.get('q') || '').trim();
   const [list, setList] = useState<SourceInfo[]>([]);
   const [loadError, setLoadError] = useState<string>('');
   const [tab, setTab] = useState<MediaTab>('comic');
@@ -373,6 +376,39 @@ export default function SourcesPage() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 检索页「直达」：来源列表就绪后，用 URL 里的书名自动跨全部来源搜索
+  const directDoneRef = useRef(false);
+  useEffect(() => {
+    if (!directQuery || !list.length || directDoneRef.current) return;
+    directDoneRef.current = true;
+    setKw(directQuery);
+    setActiveId(ALL_SOURCES);
+    // 等 state 生效后再触发跨源搜索
+    window.setTimeout(() => {
+      setSearching(true);
+      setResults([]);
+      void (async () => {
+        // 检索页直达：漫画源和小说源都搜，确保小说/漫画都能命中
+        const targets = list.filter((s) => s.id !== ALL_SOURCES);
+        const rs = await Promise.all(targets.map((s) =>
+          sourcesApi.search(s.id, directQuery, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
+        ));
+        const seen = new Set<string>(); const merged: SourceSearchItem[] = [];
+        for (let i = 0; i < rs.length; i++) for (const it of (rs[i].items || [])) {
+          const key = `${it.title.trim()}|${it.author || ''}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
+        }
+        setResults(merged);
+        setSearched(true);
+        setSearching(false);
+        toast(merged.length ? `在线来源找到 ${merged.length} 个「${directQuery}」相关结果` : '在线来源暂未找到这本书，可换个关键词');
+      })();
+    }, 100);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directQuery, list.length]);
 
   useEffect(() => {
     if (!activeId && tabSources.length) setActiveId(tabSources[0].id);
@@ -1710,7 +1746,9 @@ export default function SourcesPage() {
                       // sourceKey 存去掉 js: 前缀的源 id，与 openShelfItem 的 `js:${sourceKey}` 拼接保持一致
                       onlineShelfLocal.syncShelf(activeId.replace(/^js:/, ''), r.source || active?.name || '', items, r.syncedAt || Date.now());
                       setSyncResult({ ok: true, msg: `已同步 ${items.length} 本`, count: items.length, at: r.syncedAt || Date.now() });
-                      toast(`已同步 ${items.length} 本书到「${active?.name || '该源'}」书架`);
+                      setShelfView('remote'); // 同步后直接切到「站点同步」书架，避免用户看不到结果
+                      setShowAccount(false); // 关掉账号弹窗，露出书架
+                      toast(`已同步 ${items.length} 本书到「${active?.name || '该源'}」书架，已切换到站点同步视图`);
                     } catch (err) {
                       const m = (err as Error)?.message || '同步失败';
                       setSyncResult({ ok: false, msg: m, count: 0, at: Date.now() });

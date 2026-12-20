@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { unisearch, mediaUrl, getEnabledSources, setEnabledSources, type UniFilters, type UniSource } from '../lib/api';
 import { Icon } from '../components/Icon';
 import CoverImage from '../components/CoverImage';
@@ -1519,13 +1520,16 @@ function MediaCard({ m, pref, onOpen, onTagClick }: { m: UniversalMedia; pref: L
         {watch.length > 0 && <span className="media-watch"><Icon name="play" size={10} /> {watch.length} 个观看源</span>}
         {/* v120：检索卡片直达链接——内容在在线来源有页面时，给一个直达按钮（不打断卡片打开详情）。
             优先用第一个观看/在线源链接，退回元数据站 sourceUrl；仅当有链接时显示。 */}
-        {(watch[0]?.url || m.sourceUrl) && (
-          <a className="media-direct-link" href={watch[0]?.url || m.sourceUrl} target="_blank" rel="noreferrer"
-            title={`直达在线来源：${watch[0]?.site || m.source}`}
-            onClick={(e) => e.stopPropagation()}>
-            <Icon name="link" size={11} /> 直达
-          </a>
-        )}
+        {/* 直达：在本 App 的在线来源里搜这本书（不是跳外部网站）。优先中文名，退回原名/罗马音。 */}
+        {(() => {
+          const q = (m.chineseTitle || m.titles?.chinese || m.title || m.nativeTitle || m.englishTitle || '').trim();
+          return q ? (
+            <Link className="media-direct-link" to={`/sources?q=${encodeURIComponent(q)}`}
+              title={`在在线来源里搜索「${q}」`} onClick={(e) => e.stopPropagation()}>
+              <Icon name="link" size={11} /> 直达
+            </Link>
+          ) : null;
+        })()}
       </div>
     </div>
   );
