@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "at": "2026-12-19T12:00:01.557Z",
+  "at": "2026-12-20T00:00:20.063Z",
   "mode": "local",
-  "durationMs": 7989,
+  "durationMs": 7142,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 56,
+      "ok": 55,
       "stale": 0,
-      "netFail": 22,
+      "netFail": 23,
       "err": 18,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
@@ -56,7 +56,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 72,
+          "items": 70,
           "err": ""
         },
         {
@@ -65,7 +65,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 62,
+          "items": 61,
           "err": ""
         },
         {
@@ -74,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 40,
+          "items": 35,
           "err": ""
         },
         {
@@ -110,7 +110,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 180,
+          "items": 158,
           "err": ""
         },
         {
@@ -155,7 +155,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 19,
+          "items": 25,
           "err": ""
         },
         {
@@ -182,7 +182,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 55,
+          "items": 54,
           "err": ""
         },
         {
@@ -285,16 +285,7 @@
           "err": ""
         },
         {
-          "key": "lanraragi",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 8,
-          "err": ""
-        },
-        {
-          "key": "jcomic",
+          "key": "hot_manga",
           "ok": true,
           "netFail": false,
           "stale": false,
@@ -303,12 +294,12 @@
           "err": ""
         },
         {
-          "key": "nhentai",
+          "key": "lanraragi",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 2,
+          "items": 8,
           "err": ""
         },
         {
@@ -326,7 +317,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 45,
+          "items": 44,
           "err": ""
         },
         {
@@ -470,7 +461,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 138,
+          "items": 137,
           "err": ""
         },
         {
@@ -588,7 +579,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "Cannot read properties of undefined (reading 'NaN')"
+          "err": "Cannot read properties of undefined (reading '0')"
         },
         {
           "key": "picacg",
@@ -602,11 +593,11 @@
         {
           "key": "wnacg",
           "ok": false,
-          "netFail": false,
+          "netFail": true,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "Custom domain is not set"
+          "err": "探测超时"
         },
         {
           "key": "hitomi",
@@ -629,11 +620,11 @@
         {
           "key": "mxs",
           "ok": false,
-          "netFail": false,
+          "netFail": true,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "Failed to parse URL from null"
+          "err": "探测超时"
         },
         {
           "key": "ikmmh",
@@ -654,22 +645,13 @@
           "err": "fetch failed"
         },
         {
-          "key": "hot_manga",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "fetch failed"
-        },
-        {
           "key": "goda",
           "ok": false,
           "netFail": true,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": "探测超时"
         },
         {
           "key": "happy",
@@ -683,11 +665,11 @@
         {
           "key": "mh1234",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": ""
         },
         {
           "key": "mh18",
@@ -696,7 +678,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": "探测超时"
         },
         {
           "key": "komga",
@@ -741,7 +723,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": "探测超时"
         },
         {
           "key": "syosetu",
@@ -762,6 +744,15 @@
           "err": "探测超时"
         },
         {
+          "key": "jcomic",
+          "ok": false,
+          "netFail": true,
+          "stale": true,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
           "key": "kavita",
           "ok": false,
           "netFail": false,
@@ -769,6 +760,15 @@
           "repaired": false,
           "items": 0,
           "err": "CloudflareException: https://demo.kavitareader.com/"
+        },
+        {
+          "key": "nhentai",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
         },
         {
           "key": "rehanman_manhuajia",
@@ -854,11 +854,11 @@
         {
           "key": "cosplaytele",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": ""
         },
         {
           "key": "manwang",
@@ -944,5 +944,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 56正常/0降级/22网络不可达/18故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 55正常/0降级/23网络不可达/18故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
