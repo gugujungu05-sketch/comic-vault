@@ -221,6 +221,7 @@ export function SharePage() {
           title={data.title}
           comicId={shareCacheId}
           shareTranslations={!!data.share.shareTranslations}
+          defaultTranslateView="original"
           chapters={chapters}
           direction={data.direction}
           initialChapterId={startChapterId}

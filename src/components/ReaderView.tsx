@@ -191,6 +191,7 @@ export function ReaderView({
   readOnly = false,
   comicId,
   shareTranslations = false,
+  defaultTranslateView,
   onPagesChanged,
   ensurePages,
   onOpenDetail,
@@ -208,6 +209,8 @@ export function ReaderView({
   readOnly?: boolean;
   /** 分享访客模式且分享者允许切换 AI 译文：显示原文/译文切换与翻本页，隐藏重翻/预翻译/改译文 */
   shareTranslations?: boolean;
+  /** 打开阅读器时的默认显示模式；分享的书传 'original' 让访客默认先看原文 */
+  defaultTranslateView?: TranslateView;
   /** 传入后可启用页面编辑（旋转/裁剪） */
   comicId?: string;
   onPagesChanged?: (chapter: Chapter) => void;
@@ -259,7 +262,7 @@ export function ReaderView({
   const [translating, setTranslating] = useState<Set<string>>(new Set());
   // 显示模式：original=始终原文 / translated=始终译文 / auto=有译文则显示译文
   // v115：从 localStorage 恢复，避免组件重挂载后用户选的「原文」被重置回 auto（表现为切不回原文）
-  const [translateView, setTranslateViewState] = useState<TranslateView>(() => readTranslateView(comicId, title));
+  const [translateView, setTranslateViewState] = useState<TranslateView>(() => defaultTranslateView ?? readTranslateView(comicId, title));
   const setTranslateView = useCallback((v: TranslateView) => {
     setTranslateViewState(v);
     writeTranslateView(v, comicId, title);
