@@ -1,7 +1,7 @@
 import type {
   ActivityItem, Announcement, AnnouncementComment, Category, Chapter, Comic, ComicSummary, CommunityComic,
   ImportComicItem, ImportResult, MetaEntry, PlazaAttachment, PlazaBoard, PlazaPost,
-  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, GlossaryTerm, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo,
+  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, GlossaryTerm, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo, LocalOcrModel,
   UploadRecord, User,
 } from '../types';
 import { getShareCode } from './util';
@@ -1281,6 +1281,14 @@ export const translation = {
     request<{ ok: boolean }>('/api/translate/config', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
+  /** v139 本地内置 OCR 模型：列出下载状态 */
+  localModels: () => request<{ ok: boolean; models: LocalOcrModel[] }>('/api/translate/models'),
+  /** v139 触发下载模型（后台进行，用 localModels 轮询进度） */
+  downloadLocalModel: (id: string) =>
+    request<{ ok: boolean; started: boolean; id: string }>(`/api/translate/models/${encodeURIComponent(id)}/download`, { method: 'POST' }),
+  /** v139 删除已下载模型 */
+  deleteLocalModel: (id: string) =>
+    request<{ ok: boolean }>(`/api/translate/models/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   test: () => request<{ ok: boolean; regions: number; model: string; provider: string }>('/api/translate/test', {
     method: 'POST',
   }, false, 180000),

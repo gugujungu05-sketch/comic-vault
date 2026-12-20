@@ -49,6 +49,8 @@ import { attachUser, requireUser, comicGuard, assetGuard, registerSocial } from 
 import { registerSources, warmupDiscover } from './sources.js';
 import { registerOnline } from './online.js';
 import { registerTranslation } from './translate.js';
+// v139：本地内置 OCR/检测模型仓库（参考 VeneraX，一键下载，无需填地址）
+import { registerTranslationModels } from './translation-models.js';
 import { registerUniversalSearch } from './universal-search.js';
 import { registerUpdates } from './updates.js';
 import { registerDrive } from './drive.js';
@@ -2927,6 +2929,7 @@ registerOnline(app, {
   ensureDir,
 });
 registerTranslation(app);
+registerTranslationModels(app);
 registerUniversalSearch(app);
 registerUpdates(app);
 /* 云盘式文件分享：网盘 / 转存 / 订阅更新提醒（v120） */

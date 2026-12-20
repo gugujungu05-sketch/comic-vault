@@ -291,6 +291,20 @@ export interface TranslateConfig {
   pipeline?: TranslatePipeline | null;
   /** v138 各阶段运行时状态（是否启用 / 是否配置了模型） */
   pipelineRuntime?: Record<string, { enabled: boolean; hasModel: boolean }>;
+  /** v139 本地内置 OCR 开关：模型下载后在本机识别文字，不上传图片；默认 false */
+  useLocalOcr?: boolean;
+}
+
+/** v139 本地内置 OCR 模型（参考 VeneraX，一键下载，本机推理） */
+export interface LocalOcrModel {
+  id: string;
+  label: string;
+  purpose: 'detector' | 'recognizer' | 'enhancement';
+  lang: string | null;
+  desc: string;
+  installed: boolean;
+  bytes: number;
+  files: { name: string; size: number | null; expected: number | null; complete: boolean }[];
 }
 
 /** v138 六阶段模型链配置 */

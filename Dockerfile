@@ -3,6 +3,9 @@ FROM node:22-bookworm-slim
 WORKDIR /app
 
 COPY package*.json ./
+# onnxruntime-node 的 postinstall 默认从 GitHub 下载 CUDA EP（大且国内易超时）；
+# 本地 OCR 只用 CPU EP，跳过 CUDA 下载即可，模型权重由用户一键下载到数据卷。
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 RUN npm ci
 
 COPY . .

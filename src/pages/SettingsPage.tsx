@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, discover, social, networkDiag, translation, getApiBase, VPN_HINT } from '../lib/api';
 import { useSession } from '../lib/session';
-import type { Announcement, Stats, UpdateInfo, TranslateConfig } from '../types';
+import type { Announcement, Stats, UpdateInfo, TranslateConfig, LocalOcrModel } from '../types';
 import { Icon } from '../components/Icon';
 import { formatBytes, withShareCode, copyText } from '../lib/util';
 import { THEMES, normalizeTheme } from '../lib/themes';
@@ -54,6 +54,12 @@ export function SettingsPage() {
   const [trCfg, setTrCfg] = useState<TranslateConfig | null>(null);
   const [trBusy, setTrBusy] = useState(false);
   const [trTest, setTrTest] = useState<{ ok: boolean; msg: string } | null>(null);
+  // v139 本地内置 OCR 模型（一键下载，本机推理，无需填地址）
+  const [localModels, setLocalModels] = useState<LocalOcrModel[]>([]);
+  const [localDownloading, setLocalDownloading] = useState<Record<string, boolean>>({});
+  async function refreshLocalModels() {
+    try { const r = await translation.localModels(); setLocalModels(r.models || []); } catch { /* 忽略 */ }
+  }
   // v114 谷歌通道对比测试
   const [gBusy, setGBusy] = useState(false);
   const [gResult, setGResult] = useState<{ id: string; name: string; ok: boolean; ms: number; translations: string[] }[] | null>(null);
@@ -102,6 +108,7 @@ export function SettingsPage() {
     api.list().then((r) => setDirection(r.settings.defaultDirection || 'ltr')).catch(() => {});
     api.runtime().then(setRuntime).catch(() => {});
     translation.config().then((c) => { setTrCfg(c); setTrPreset(detectPreset(c)); }).catch(() => {});
+    void refreshLocalModels();
     discover.announcements().then((r) => {
       setAnnouncements(r.announcements);
       setCanAnnounce(r.canAnnounce);
@@ -444,6 +451,90 @@ export function SettingsPage() {
               </div>
             </div>
           )}
+
+          {/* v139：本地内置 OCR 模型（VeneraX 同款，一键下载，本机推理，无需填地址） */}
+          <div className="tr-active-models" style={{ width: '100%' }}>
+            <div className="tr-am-head">
+              <Icon name="globe" size={15} /> 本地内置 OCR 模型（可选 · 无需填地址）
+              <span className="muted sm-text" style={{ marginLeft: 'auto', fontWeight: 400 }}>
+                参考 VeneraX · 本机识别
+              </span>
+            </div>
+            <div className="muted sm-text" style={{ lineHeight: 1.7, marginTop: 6 }}>
+              下载模型后，文字检测与识别<strong>全部在本机完成</strong>，图片不上传、不依赖视觉模型地址；
+              只有识别出的文字会发给下方翻译引擎。模型未下载或日文 manga-ocr 未就绪时自动回退现有视觉模型。
+            </div>
+            {/* 启用开关 */}
+            <div className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', border: '1px solid var(--border, #333)', borderRadius: 8, marginTop: 10 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>使用本地 OCR 识别（代替视觉模型框字）</div>
+                <div className="muted sm-text">需先下载「文字检测」+ 对应语种识别模型；默认关闭保持现有行为</div>
+              </div>
+              <button
+                className={`btn sm ${trCfg?.useLocalOcr ? '' : 'ghost'}`}
+                onClick={() => {
+                  if (!trCfg) return;
+                  void saveTranslate({ useLocalOcr: !trCfg.useLocalOcr }).then(() => {
+                    setTrCfg((c) => c ? { ...c, useLocalOcr: !c.useLocalOcr } : c);
+                  });
+                }}
+              >
+                {trCfg?.useLocalOcr ? '已启用' : '已关闭'}
+              </button>
+            </div>
+            {/* 模型列表 */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+              {localModels.length === 0 && <div className="muted sm-text">正在读取模型状态…</div>}
+              {localModels.map((m) => {
+                const dl = !!localDownloading[m.id];
+                const sizeMB = m.bytes ? (m.bytes / 1048576).toFixed(1) + ' MB' : (m.files.find((f) => f.expected)?.expected ? ((m.files.find((f) => f.expected)!.expected!) / 1048576).toFixed(1) + ' MB' : '—');
+                return (
+                  <div key={m.id} className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', border: '1px solid var(--border, #333)', borderRadius: 8 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600 }}>
+                        {m.label}
+                        <span className={`badge ${m.installed ? 'ok' : ''}`} style={{ marginLeft: 8, fontSize: 11 }}>
+                          {m.installed ? '已下载' : '未下载'} · {sizeMB}
+                        </span>
+                      </div>
+                      <div className="muted sm-text" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 520 }}>{m.desc}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      {m.installed ? (
+                        <button className="btn sm ghost" onClick={() => {
+                          void translation.deleteLocalModel(m.id).then(() => refreshLocalModels()).catch((e) => errorToast(e));
+                        }}>删除</button>
+                      ) : (
+                        <button className="btn sm" disabled={dl} onClick={() => {
+                          setLocalDownloading((s) => ({ ...s, [m.id]: true }));
+                          void translation.downloadLocalModel(m.id).then(() => {
+                            // 轮询下载进度
+                            const timer = setInterval(async () => {
+                              try {
+                                const r = await translation.localModels();
+                                setLocalModels(r.models || []);
+                                const target = r.models?.find((x) => x.id === m.id);
+                                if (target?.installed) {
+                                  clearInterval(timer);
+                                  setLocalDownloading((s) => ({ ...s, [m.id]: false }));
+                                  toast(`${m.label} 下载完成`);
+                                }
+                              } catch { /* 继续轮询 */ }
+                            }, 1500);
+                            setTimeout(() => { clearInterval(timer); setLocalDownloading((s) => ({ ...s, [m.id]: false })); }, 15 * 60 * 1000);
+                          }).catch((e) => { setLocalDownloading((s) => ({ ...s, [m.id]: false })); errorToast(e); });
+                        }}>{dl ? '下载中…' : '一键下载'}</button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="muted sm-text" style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+              权重来自各发布方（Apache-2.0 等），国内走 hf-mirror 镜像下载。
+              <button className="btn sm ghost" onClick={() => void refreshLocalModels()}>刷新状态</button>
+            </div>
+          </div>
 
           {/* v137：备用文本翻译引擎（DeepSeek 等纯文本模型）。默认关闭；视觉识别始终走主引擎，不受影响 */}
           {trCfg?.backup?.hasKey && (

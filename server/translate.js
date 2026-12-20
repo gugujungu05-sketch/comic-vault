@@ -27,6 +27,8 @@ import { fileURLToPath as _cvFileURLToPath } from 'node:url';
 const _cvRequire = _cvCreateRequire(import.meta.url);
 // v138：六阶段模型链运行时（读取配置→分支判断→本地调用→日志→容错）
 import * as pipeRuntime from './translate-pipeline-runtime.js';
+// v139：本地内置 OCR 引擎（VeneraX 同款 onnx 模型，一键下载后本机推理，无需填地址）
+import * as localOcr from './translation-local-engine.js';
 
 /* 漫画翻译六阶段模型链配置文件（气泡检测→OCR→语种→翻译→补图→嵌字）。
    与源码同目录、随代码分发；用户可在设置里开关各阶段，参数集中在此文件。
@@ -453,6 +455,8 @@ function cfg() {
     // v138：用户在设置页切换的六阶段链路开关 / endpoint 覆盖（同步取 db 值，
     // 与文件默认配置的合并由 pipeRuntime.effectivePipeline() 异步完成）
     pipelineOverride: (t.pipeline && typeof t.pipeline === 'object') ? t.pipeline : null,
+    // v139：本地内置 OCR 开关（默认 false，保持现有视觉模型行为；用户下载模型后可在设置页开启）
+    useLocalOcr: t.useLocalOcr === true,
   };
 }
 
@@ -686,6 +690,39 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 - gradient：文字是否为渐变色/上浅下深/多色填色（不是纯色）——"none"=纯色；"linear"=线性渐变（含上下深浅）。
 - gradientColor：若为渐变，给出渐变的另一端颜色十六进制（主色已在 color 字段）；纯色给空字符串。
 只输出JSON，不要任何解释。`;
+
+/**
+ * v139 本地 OCR：用内置 onnx 模型在本机检测+识别文字，产出与 parseRegions 兼容的 regions。
+ * 仅当 conf.useLocalOcr=true 且模型已下载时调用；任何失败返回 null，由上层回退视觉模型。
+ * 识别出的「原文」放到 r.translation 字段（与解耦链路约定一致），后续 translateTexts 负责翻译。
+ */
+async function localOcrRegions(conf, buf) {
+  try {
+    if (!(await localOcr.engineAvailable())) return null;
+    const boxes = await localOcr.detectText(buf);
+    if (!boxes || !boxes.length) return null;
+    const out = [];
+    for (const b of boxes) {
+      const lang = conf.sourceLang && /ja|jpn/i.test(String(conf.sourceLang)) ? 'ja'
+        : conf.sourceLang && /ko/i.test(String(conf.sourceLang)) ? 'ko'
+        : conf.sourceLang && /en/i.test(String(conf.sourceLang)) ? 'en' : 'zh';
+      // 日文 manga-ocr 尚未接入（走回退视觉模型）；其余语言用 CTC 识别
+      if (lang === 'ja') return null;
+      const rec = await localOcr.recognizeLine(buf, b, lang);
+      if (!rec || !rec.text) continue;
+      out.push({
+        x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2,
+        translation: rec.text, original: rec.text,
+        vertical: !!b.vertical,
+        effect: 'none',
+        conf: rec.conf ?? b.conf ?? 0.8,
+      });
+    }
+    return out.length ? out : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 视觉识别：把页面交给多模态模型，返回文字框 JSON。
@@ -2145,17 +2182,30 @@ async function translateBuffer(buf, conf) {
        慢一点（后台队列可接受）但稳——不会再出现整页翻不出。 */
     const prompts = [null, retryPrompts[0], retryPrompts[1]];
     const sets = [];
-    for (let i = 0; i < prompts.length; i++) {
-      try {
-        const raw = await detectRegions(conf, buf, prompts[i]);
-        const parsed = parseRegions(raw, width, height);
-        if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} ok, regions=${parsed.length}`);
-        if (parsed.length) sets.push(parsed);
-        // 已识别到 >=2 个框（含可能的特效字）就够用，不再为省时间反复打接口
-        if (i === 0 && parsed.length >= 2) break;
-        if (i === 1 && sets.length && sets.reduce((a, s) => a + s.length, 0) >= 3) break;
-      } catch (e) {
-        if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} rejected:`, e?.message || e);
+    // v139：本地内置 OCR 优先（用户开启 + 模型已下载时）。本机检测+识别，不调用视觉模型、
+    // 不上传图片；失败自动回退下面的视觉模型链路。日文 manga-ocr 未接入时也回退。
+    let usedLocalOcr = false;
+    if (conf.useLocalOcr) {
+      const localRegions = await localOcrRegions(conf, buf);
+      if (localRegions && localRegions.length) {
+        sets.push(localRegions);
+        usedLocalOcr = true;
+        pipeRuntime.logStage(pipe, 'localOcr', { used: true, regions: localRegions.length, lang: conf.sourceLang });
+      }
+    }
+    if (!usedLocalOcr) {
+      for (let i = 0; i < prompts.length; i++) {
+        try {
+          const raw = await detectRegions(conf, buf, prompts[i]);
+          const parsed = parseRegions(raw, width, height);
+          if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} ok, regions=${parsed.length}`);
+          if (parsed.length) sets.push(parsed);
+          // 已识别到 >=2 个框（含可能的特效字）就够用，不再为省时间反复打接口
+          if (i === 0 && parsed.length >= 2) break;
+          if (i === 1 && sets.length && sets.reduce((a, s) => a + s.length, 0) >= 3) break;
+        } catch (e) {
+          if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} rejected:`, e?.message || e);
+        }
       }
     }
     if (!sets.length) throw new Error('文字识别失败（请检查识别模型与网络）');
@@ -2551,6 +2601,8 @@ export function registerTranslation(app) {
         mode: c.decoupled ? '解耦（识别+翻译分离）' : '端到端（看图直接翻译）',
       },
       effectivePrompt: c.translatePrompt,
+      // v139 本地内置 OCR 开关（用户下载模型后可在设置页开启；默认 false 保持视觉模型行为）
+      useLocalOcr: c.useLocalOcr,
       // v137 备用文本翻译引擎：key 打码，仅暴露状态供前端展示开关
       backup: c.backup ? {
         enabled: c.backup.enabled,
@@ -2572,7 +2624,7 @@ export function registerTranslation(app) {
     const b = req.body || {};
     const prev = (db.settings && db.settings.translate) || {};
     const next = { ...prev };
-    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle', 'eraseMode'];
+    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle', 'eraseMode', 'useLocalOcr'];
     for (const f of fields) if (f in b) next[f] = b[f];
     // 前端回传打码串时保留原 key
     if (b.apiKey && /••••/.test(String(b.apiKey))) next.apiKey = prev.apiKey;

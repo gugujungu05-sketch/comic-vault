@@ -29,6 +29,7 @@
     "nanoid": "^5.0.9",
     "node-unrar-js": "^2.0.2",
     "nodemailer": "^10.3.1",
+    "onnxruntime-node": "^1.20.1",
     "opencc-js": "^1.4.2",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",
