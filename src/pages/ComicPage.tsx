@@ -831,6 +831,7 @@ export function ComicPage() {
           comicTitle={comic.title}
           chapters={comic.chapters}
           initialSelected={exporting}
+          isNovel={comic.kind === 'novel'}
           onClose={() => setExporting(null)}
         />
       )}

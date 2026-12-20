@@ -40,6 +40,14 @@ export function DrivePage() {
   const [moveOpen, setMoveOpen] = useState(false);
   const [moving, setMoving] = useState(false);
 
+  // v133 文件操作：预览 / 重命名 / 压缩 / 解压 / 系统分享
+  const [previewFile, setPreviewFile] = useState<DriveFile | null>(null);
+  const [renamingFile, setRenamingFile] = useState<DriveFile | null>(null);
+  const [renameFileName, setRenameFileName] = useState('');
+  const [zipOpen, setZipOpen] = useState(false);
+  const [zipName, setZipName] = useState('');
+  const [busyFile, setBusyFile] = useState<string | null>(null);
+
   // 分享对话框
   const [shareOpen, setShareOpen] = useState(false);
   const [shareTitle, setShareTitle] = useState('');
@@ -110,6 +118,65 @@ export function DrivePage() {
     if (!confirm('确定删除这个文件？删除后所有引用它的分享也会更新。')) return;
     try { await drive.remove(id); toast('已删除'); setSelected((p) => { const n = new Set(p); n.delete(id); return n; }); await load(); }
     catch (e) { errorToast(e, '删除失败'); }
+  }
+
+  function canPreview(f: DriveFile) {
+    return /^(image\/|video\/|audio\/|application\/pdf$|text\/)/.test(f.mime || '')
+      || /\.(jpg|jpeg|png|webp|gif|bmp|svg|avif|mp4|webm|mp3|m4a|wav|pdf|txt|md|json)$/i.test(f.name);
+  }
+  function canUnzip(f: DriveFile) {
+    return /\.(zip|cbz|rar|cbr|7z|cb7|tar|gz|tgz)$/i.test(f.name);
+  }
+  async function onRenameFile() {
+    if (!renamingFile) return;
+    const name = renameFileName.trim();
+    if (!name) return;
+    try {
+      await drive.renameFile(renamingFile.id, name);
+      toast('已重命名'); setRenamingFile(null); await load();
+    } catch (e) { errorToast(e, '重命名失败'); }
+  }
+  async function onZip() {
+    setBusyFile('__zip__');
+    try {
+      const name = zipName.trim() || '打包.zip';
+      const r = await drive.zipFiles([...selected], name, curFolder);
+      toast(`已压缩成「${r.file.name}」放进当前文件夹`);
+      setZipOpen(false); setSelected(new Set()); await load();
+    } catch (e) { errorToast(e, '压缩失败'); }
+    finally { setBusyFile(null); }
+  }
+  async function onUnzip(f: DriveFile) {
+    if (!confirm(`解压「${f.name}」？解出的文件会放进当前文件夹。`)) return;
+    setBusyFile(f.id);
+    try {
+      const r = await drive.unzipFile(f.id, curFolder);
+      toast(`已解压 ${r.count} 个文件到当前文件夹`); await load();
+    } catch (e) { errorToast(e, '解压失败'); }
+    finally { setBusyFile(null); }
+  }
+  async function onShare(f: DriveFile) {
+    const url = drive.previewUrl(f.id);
+    const data: ShareData = { title: f.name, text: f.name, url };
+    try {
+      if (navigator.share) { await navigator.share(data); }
+      else { await copyText(url); toast('链接已复制，可粘贴到任意软件分享'); }
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') { await copyText(url).catch(() => {}); toast('链接已复制'); }
+    }
+  }
+
+  /** 像其他网盘一样识别剪贴板里的网盘分享链接，一键打开 */
+  async function onPasteLink() {
+    try {
+      const text = await navigator.clipboard.readText();
+      const m = text.match(/(?:drive\/s\/|drive\/share\/)([A-Za-z0-9_-]{6,})/);
+      if (!m) { toast('剪贴板里没有网盘分享链接', 'err'); return; }
+      const token = m[1];
+      if (confirm(`识别到网盘分享链接，是否打开？\n${text.slice(0, 120)}`)) {
+        window.location.assign(drive.sharePageUrl(token));
+      }
+    } catch { toast('无法读取剪贴板，请检查浏览器权限', 'err'); }
   }
 
   async function createFolder() {
@@ -224,6 +291,7 @@ export function DrivePage() {
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => void onUpload(e.target.files)} />
+          <button className="btn" onClick={() => void onPasteLink()} title="自动识别剪贴板里的网盘分享链接"><Icon name="link" size={15} /> 识别剪贴板</button>
           <button className="btn" onClick={() => setCreatingFolder(true)}><Icon name="folder" size={15} /> 新建文件夹</button>
           <button className="btn primary" onClick={() => fileInput.current?.click()} disabled={!!uploadPct}>
             <Icon name={uploadPct ? 'spinner' : 'plus'} size={16} className={uploadPct ? 'spin' : ''} />
@@ -283,6 +351,7 @@ export function DrivePage() {
             <div className="drive-bulk">
               <span>已选 {selected.size} 个</span>
               <button className="btn sm primary" onClick={() => openShareDialog()}><Icon name="share" size={14} /> 生成分享</button>
+              <button className="btn sm" onClick={() => { setZipName(`打包_${selected.size}个文件.zip`); setZipOpen(true); }}><Icon name="file" size={14} /> 压缩成 ZIP</button>
               <button className="btn sm" onClick={() => setMoveOpen(true)}><Icon name="folder" size={14} /> 移动到…</button>
               <button className="btn sm ghost" onClick={() => setSelected(new Set())}>取消选择</button>
             </div>
@@ -313,7 +382,11 @@ export function DrivePage() {
                     <div className="muted sm-text">{formatBytes(f.size)} · {formatDate(f.createdAt)}</div>
                   </div>
                   <div className="drive-file-actions">
+                    {canPreview(f) && <button className="btn sm ghost" onClick={() => setPreviewFile(f)} title="在线打开"><Icon name="eye" size={15} /></button>}
+                    <button className="btn sm ghost" onClick={() => void onShare(f)} title="分享到其他软件"><Icon name="share" size={15} /></button>
                     <button className="btn sm ghost" onClick={() => onDownload(f)} title="下载（显示进度）"><Icon name="download" size={15} /></button>
+                    {canUnzip(f) && <button className="btn sm ghost" disabled={busyFile === f.id} onClick={() => void onUnzip(f)} title="解压到当前文件夹"><Icon name="folder" size={15} /></button>}
+                    <button className="btn sm ghost" onClick={() => { setRenamingFile(f); setRenameFileName(f.name); }} title="重命名"><Icon name="edit" size={15} /></button>
                     <button className="btn sm ghost" onClick={() => onDelete(f.id)} title="删除"><Icon name="trash" size={15} /></button>
                   </div>
                 </div>
@@ -367,6 +440,57 @@ export function DrivePage() {
             </div>
           ))}
         </div>
+      )}
+
+      {/* 在线预览 */}
+      {previewFile && (
+        <Modal title={previewFile.name} icon={<Icon name="eye" size={16} />} onClose={() => setPreviewFile(null)}
+          footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn" onClick={() => void onShare(previewFile)}><Icon name="share" size={14} /> 分享</button>
+            <button className="btn primary" onClick={() => onDownload(previewFile)}><Icon name="download" size={14} /> 下载</button>
+          </div>}>
+          <div className="drive-preview-box">
+            {/^image\//.test(previewFile.mime || '') || /\.(jpg|jpeg|png|webp|gif|bmp|svg|avif)$/i.test(previewFile.name) ? (
+              <img src={drive.previewUrl(previewFile.id)} alt={previewFile.name} />
+            ) : /\.pdf$/i.test(previewFile.name) ? (
+              <iframe src={drive.previewUrl(previewFile.id)} title={previewFile.name} />
+            ) : /^(video\/|audio\/)/.test(previewFile.mime || '') || /\.(mp4|webm|mp3|m4a|wav)$/i.test(previewFile.name) ? (
+              <video src={drive.previewUrl(previewFile.id)} controls style={{ maxWidth: '100%' }} />
+            ) : (
+              <iframe src={drive.previewUrl(previewFile.id)} title={previewFile.name} className="drive-preview-text" />
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {/* 重命名文件 */}
+      {renamingFile && (
+        <Modal title="重命名文件" icon={<Icon name="edit" size={16} />} onClose={() => setRenamingFile(null)}
+          footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn ghost" onClick={() => setRenamingFile(null)}>取消</button>
+            <button className="btn primary" onClick={() => void onRenameFile()}>保存</button>
+          </div>}>
+          <div className="prop-field">
+            <span className="prop-label">文件名</span>
+            <input className="input" autoFocus value={renameFileName} onChange={(e) => setRenameFileName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void onRenameFile()} style={{ width: '100%' }} />
+          </div>
+        </Modal>
+      )}
+
+      {/* 压缩成 ZIP */}
+      {zipOpen && (
+        <Modal title={`压缩 ${selected.size} 个文件`} icon={<Icon name="file" size={16} />} onClose={() => setZipOpen(false)}
+          footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn ghost" onClick={() => setZipOpen(false)}>取消</button>
+            <button className="btn primary" disabled={busyFile === '__zip__'} onClick={() => void onZip()}>{busyFile === '__zip__' ? '压缩中…' : '开始压缩'}</button>
+          </div>}>
+          <div className="prop-field">
+            <span className="prop-label">压缩包文件名（.zip）</span>
+            <input className="input" autoFocus value={zipName} onChange={(e) => setZipName(e.target.value)} style={{ width: '100%' }} />
+          </div>
+          <p className="muted sm-text" style={{ marginTop: 8 }}>压缩好的 zip 会放进当前文件夹，可再下载或分享。</p>
+        </Modal>
       )}
 
       {/* 新建文件夹 */}

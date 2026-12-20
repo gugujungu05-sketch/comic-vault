@@ -16,8 +16,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 import { nanoid } from 'nanoid';
-import { DATA_DIR, STORE_DIR, loadDb, saveDb, saveDbSoon, newId } from './store.js';
+import { DATA_DIR, STORE_DIR, loadDb, saveDb, saveDbSoon, newId, getComic } from './store.js';
 import { attachUser, requireUser } from './social.js';
+import { extractWith7z } from './archive.js';
+import { exportArchive, exportPdf, exportEpub } from './exporters.js';
 
 const DRIVE_DIR = path.join(STORE_DIR, '_drive');
 const DRIVE_FILE = path.join(DATA_DIR, 'drive.json');
@@ -408,6 +410,175 @@ export function registerDrive(app, { uploadDrive }) {
     sub.lastRev = share?.rev || sub.lastRev;
     writeDrive();
     res.json({ ok: true });
+  });
+
+  /** 把书架里的书导出成指定格式放进网盘，并一键生成网盘分享（返回可直接转存/下载的链接） */
+  router.post('/export-share', requireUser, async (req, res) => {
+    const comic = getComic(String(req.body?.comicId || ''));
+    if (!comic) return res.status(404).json({ error: '漫画不存在' });
+    const ownerId = String(comic.ownerId || '');
+    if (ownerId !== req.user.id) return res.status(403).json({ error: '只能分享自己的书' });
+    const format = ['cbz', 'zip', 'pdf', 'epub'].includes(String(req.body?.format || '').toLowerCase())
+      ? String(req.body.format).toLowerCase() : 'cbz';
+    let chapters = comic.chapters || [];
+    const chaptersRaw = req.body?.chapterIds;
+    if (Array.isArray(chaptersRaw) && chaptersRaw.length) {
+      const set = new Set(chaptersRaw.map(String));
+      chapters = chapters.filter((c) => set.has(c.id));
+    }
+    if (!chapters.length) return res.status(400).json({ error: '没有可导出的章节' });
+    const baseName = safeName(String(req.body?.name || '').trim() || comic.title, 'comic');
+    const fileName = `${baseName}.${format}`;
+    const stored = `d_${nanoid(16)}.${format}`;
+    const out = path.join(DRIVE_DIR, stored);
+    // 造一个可写流 + setHeader 的假 res，让 exporters 把字节写进网盘文件而不是 HTTP 响应
+    const sink = fs.createWriteStream(out);
+    const fakeRes = { setHeader() {}, pipe: sink.pipe.bind(sink), writable: true,
+      write: sink.write.bind(sink), end: sink.end.bind(sink), on: sink.on.bind(sink), once: sink.once.bind(sink),
+      emit: sink.emit.bind(sink), removeListener: sink.removeListener.bind(sink) };
+    const done = new Promise((resolve, reject) => { sink.on('close', resolve); sink.on('error', reject); });
+    try {
+      if (format === 'pdf') await exportPdf(fakeRes, { comic, chapters, filename: baseName });
+      else if (format === 'epub') await exportEpub(fakeRes, { comic, chapters, filename: baseName });
+      else await exportArchive(fakeRes, { comic, chapters, format: format === 'zip' ? 'zip' : 'cbz', filename: baseName });
+      await done;
+    } catch (e) {
+      await fsp.rm(out, { force: true }).catch(() => {});
+      return res.status(500).json({ error: '导出失败：' + (e?.message || e) });
+    }
+    const stat = await fsp.stat(out);
+    const d = readDrive();
+    const folderId = req.body?.folderId || null;
+    if (folderId && !folderBelongsTo(d, folderId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
+    const rec = {
+      id: newId('df'), ownerId: req.user.id, folderId: folderId || null,
+      name: fileName, size: stat.size, mime: format === 'pdf' ? 'application/pdf' : 'application/octet-stream',
+      ext: format, stored, createdAt: Date.now(),
+    };
+    d.files.push(rec);
+    // 一键生成网盘分享（密码可选）
+    const token = nanoid(14);
+    const share = {
+      token, ownerId: req.user.id, createdAt: Date.now(), rev: 1,
+      title: fileName, fileIds: [rec.id], allowDownload: req.body?.allowDownload !== false, expiresAt: null,
+    };
+    if (req.body?.password) share.passwordHash = hashPwd(String(req.body.password));
+    d.shares.push(share);
+    writeDrive();
+    res.json({
+      file: { ...rec, downloadUrl: `/api/drive/download/${rec.id}` },
+      shareToken: token, shareUrl: `/comic-vault/drive/s/${token}`,
+      hasPassword: !!share.passwordHash,
+    });
+  });
+
+  /** 批量压缩：把多个网盘文件打包成 zip 放回网盘（不依赖前端下载） */
+  router.post('/zip', requireUser, async (req, res) => {
+    const d = readDrive();
+    const ids = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const files = ids.map((id) => d.files.find((f) => f.id === id && f.ownerId === req.user.id)).filter(Boolean);
+    if (!files.length) return res.status(400).json({ error: '请先选择要压缩的文件' });
+    const folderId = req.body?.folderId || null;
+    if (folderId && !folderBelongsTo(d, folderId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
+    const name = safeName(String(req.body?.name || '').trim() || '打包.zip').replace(/\.zip$/i, '') + '.zip';
+    const stored = `d_${nanoid(16)}.zip`;
+    const out = path.join(DRIVE_DIR, stored);
+    try {
+      const archiver = (await import('archiver')).default;
+      await new Promise((resolve, reject) => {
+        const output = fs.createWriteStream(out);
+        const zip = archiver('zip', { zlib: { level: 6 } });
+        output.on('close', resolve);
+        output.on('error', reject);
+        zip.on('error', reject);
+        zip.pipe(output);
+        const used = new Set();
+        for (const f of files) {
+          let nm = f.name;
+          if (used.has(nm)) nm = `${Date.now()}_${nm}`;
+          used.add(nm);
+          zip.file(path.join(DRIVE_DIR, f.stored), { name: nm });
+        }
+        void zip.finalize();
+      });
+      const stat = await fsp.stat(out);
+      const rec = {
+        id: newId('df'), ownerId: req.user.id, folderId: folderId || null,
+        name, size: stat.size, mime: 'application/zip', ext: 'zip', stored, createdAt: Date.now(),
+      };
+      d.files.push(rec);
+      writeDrive();
+      res.json({ file: { ...rec, downloadUrl: `/api/drive/download/${rec.id}` } });
+    } catch (e) {
+      await fsp.rm(out, { force: true }).catch(() => {});
+      res.status(500).json({ error: '压缩失败：' + (e?.message || e) });
+    }
+  });
+
+  /** 解压：把 zip/cbz/rar/7z/cbr 等归档解出的文件放进网盘（当前目录或指定文件夹） */
+  router.post('/unzip/:id', requireUser, async (req, res) => {
+    const d = readDrive();
+    const f = d.files.find((x) => x.id === req.params.id && x.ownerId === req.user.id);
+    if (!f) return res.status(404).json({ error: '文件不存在' });
+    if (!/\.(zip|cbz|rar|cbr|7z|cb7|tar|gz|tgz)$/i.test(f.name)) {
+      return res.status(400).json({ error: '这个文件不是可解压的压缩包' });
+    }
+    const folderId = req.body?.folderId || null;
+    if (folderId && !folderBelongsTo(d, folderId, req.user.id)) return res.status(400).json({ error: '目标文件夹不存在' });
+    const tmp = path.join(DRIVE_DIR, `_unzip_${nanoid(10)}`);
+    await fsp.mkdir(tmp, { recursive: true });
+    const added = [];
+    try {
+      await extractWith7z(path.join(DRIVE_DIR, f.stored), tmp);
+      const ALLOWED = new Set(['jpg','jpeg','png','webp','gif','bmp','svg','avif','mp4','webm','mkv','avi','mov','mp3','m4a','wav','pdf','txt','md','epub','cbz','zip','json','srt','ass']);
+      async function walk(dir, prefix) {
+        const entries = await fsp.readdir(dir, { withFileTypes: true });
+        for (const ent of entries) {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) { await walk(full, prefix ? `${prefix}/${ent.name}` : ent.name); continue; }
+          if (!ent.isFile()) continue;
+          const ext = path.extname(ent.name).slice(1).toLowerCase();
+          if (!ALLOWED.has(ext)) continue;
+          const stat = await fsp.stat(full);
+          if (stat.size > 500 * 1024 * 1024) continue;
+          const stored = `d_${nanoid(16)}.${ext}`;
+          await fsp.copyFile(full, path.join(DRIVE_DIR, stored));
+          const rec = {
+            id: newId('df'), ownerId: req.user.id, folderId: folderId || null,
+            name: safeName(prefix ? `${prefix}/${ent.name}` : ent.name),
+            size: stat.size, mime: '', ext, stored, createdAt: Date.now(),
+          };
+          d.files.push(rec);
+          added.push({ ...rec, downloadUrl: `/api/drive/download/${rec.id}` });
+        }
+      }
+      await walk(tmp, '');
+      writeDrive();
+      if (!added.length) return res.status(400).json({ error: '压缩包里没有可导入的文件' });
+      res.json({ files: added, count: added.length });
+    } catch (e) {
+      res.status(500).json({ error: '解压失败：' + (e?.message || e) });
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  /** 内联预览：图片/PDF/文本/音视频走 Range，供网盘内直接打开（下载仍走 /download） */
+  router.get('/preview/:id', (req, res) => {
+    const d = readDrive();
+    const f = d.files.find((x) => x.id === req.params.id);
+    if (!f) return res.status(404).json({ error: '文件不存在' });
+    const own = req.user && f.ownerId === req.user.id;
+    const viaShare = d.shares.some((s) => s.fileIds.includes(f.id) && s.allowDownload !== false && shareOk(s, req));
+    if (!own && !viaShare) return res.status(403).json({ error: '无权预览此文件' });
+    const full = path.join(DRIVE_DIR, f.stored);
+    const previewable = /^(image\/|video\/|audio\/|application\/pdf$|text\/)/.test(f.mime || '')
+      || /\.(jpg|jpeg|png|webp|gif|bmp|svg|avif|mp4|webm|mp3|m4a|wav|pdf|txt|md|json)$/i.test(f.name);
+    if (!previewable) return res.status(415).json({ error: '这个文件类型不支持在线预览' });
+    res.setHeader('Content-Type', f.mime || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+    res.sendFile(full, (err) => { if (err && !res.headersSent) res.status(404).end('文件已丢失'); });
   });
 
   /** 文件下载：需登录（本人文件）或分享 token 校验；走分享时校验 allowDownload */

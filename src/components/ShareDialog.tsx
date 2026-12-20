@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Modal } from './Modal';
 import { Icon } from './Icon';
 import { QrCode, qrExportDataUrl, QR_EXPORT_SIZES, QR_EXPORT_FORMATS, type QrExportSize, type QrExportFormat } from './QrCode';
-import { api, shareLandingUrl } from '../lib/api';
+import { api, shareLandingUrl, drive } from '../lib/api';
 import type { Chapter, ComicSummary, ShareLog } from '../types';
 import { copyText, formatDate } from '../lib/util';
 import { useErrorToast, useToast } from './Toasts';
@@ -42,6 +41,30 @@ export function ShareDialog({
   /* 二维码导出参数：尺寸 × 格式（有的平台限制图片大小） */
   const [qrSize, setQrSize] = useState<QrExportSize>(512);
   const [qrFormat, setQrFormat] = useState<QrExportFormat>('png');
+  /* 网盘分享（v133）：导出成文件 → 网盘链接，可选格式/密码 */
+  const [driveShareOpen, setDriveShareOpen] = useState(false);
+  const [driveFormat, setDriveFormat] = useState('cbz');
+  const [drivePwd, setDrivePwd] = useState('');
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveLink, setDriveLink] = useState('');
+
+  async function submitDriveShare() {
+    setDriveBusy(true);
+    setDriveLink('');
+    try {
+      const r = await drive.exportToDrive({
+        comicId: comic.id, format: driveFormat,
+        chapterIds: scope === 'part' ? selected : undefined,
+        password: drivePwd || undefined,
+      });
+      let url = '';
+      try { url = drive.sharePageUrl(r.shareToken); } catch { url = r.shareUrl; }
+      setDriveLink(url);
+      await copyText(url).catch(() => {});
+      toast('网盘链接已生成并复制');
+    } catch (e) { errorToast(e, '生成网盘分享失败'); }
+    finally { setDriveBusy(false); }
+  }
 
   useEffect(() => {
     if (comic.share?.expiresAt) {
@@ -188,6 +211,7 @@ export function ShareDialog({
       : chapters.filter((c) => selected.includes(c.id)).reduce((n, c) => n + c.pages.length, 0);
 
   return (
+    <>
     <Modal
       title="分享漫画"
       icon={<Icon name="share" />}
@@ -233,12 +257,12 @@ export function ShareDialog({
       <div className="share-form-row">
         <span className="share-form-label">分享形式</span>
         <span className="share-form-chip active"><Icon name="link" size={13} /> ① 在线阅读分享</span>
-        <Link className="share-form-chip" to="/drive" onClick={onClose}>
+        <button className="share-form-chip" onClick={() => setDriveShareOpen(true)}>
           <Icon name="folder" size={13} /> ② 文件网盘分享 <Icon name="right" size={12} />
-        </Link>
+        </button>
       </div>
       <p className="muted sm-text" style={{ margin: '4px 0 8px' }}>
-        形式一：别人点链接在线阅读本书（可在下方设置范围/密码/下载）。形式二：把书导出成文件传到网盘，支持转存、直接下载和订阅更新提醒。
+        形式一：别人点链接在线阅读本书（可在下方设置范围/密码/下载）。形式二：把书导出成文件直接生成网盘链接（可选格式/密码，别人可转存或下载）。
       </p>
 
       <div className="row" style={{ gap: 6, marginTop: 4 }}>
@@ -521,5 +545,43 @@ export function ShareDialog({
         </>
       )}
     </Modal>
+
+    {/* v133：文件网盘分享 —— 导出成文件 + 直接出网盘链接 */}
+    {driveShareOpen && (
+      <Modal title="文件网盘分享" icon={<Icon name="folder" size={16} />} onClose={() => { setDriveShareOpen(false); setDriveLink(''); }}
+        footer={<div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+          {driveLink && <button className="btn" onClick={() => void copyText(driveLink).then(() => toast('链接已复制'))}><Icon name="copy" size={14} /> 复制链接</button>}
+          <button className="btn primary" disabled={driveBusy} onClick={() => void submitDriveShare()}>
+            {driveBusy ? '生成中…' : driveLink ? '重新生成' : '生成网盘链接'}
+          </button>
+        </div>}>
+        <p className="muted sm-text" style={{ marginTop: 0 }}>
+          把这本书导出成文件存进你的网盘，并直接生成网盘分享链接。别人打开可转存到自己的网盘或直接下载，无需跳到网盘页手动操作。
+        </p>
+        <div className="prop-field">
+          <span className="prop-label">文件格式</span>
+          <select className="input" value={driveFormat} onChange={(e) => setDriveFormat(e.target.value)} style={{ width: '100%' }}>
+            <option value="cbz">CBZ（漫画，带 ComicInfo 元数据）</option>
+            <option value="zip">ZIP（通用压缩包）</option>
+            <option value="pdf">PDF（适合打印/平板）</option>
+            <option value="epub">EPUB（电子书排版）</option>
+          </select>
+        </div>
+        <div className="prop-field">
+          <span className="prop-label">访问密码（留空则公开，无需密码）</span>
+          <input className="input" value={drivePwd} onChange={(e) => setDrivePwd(e.target.value)} placeholder="不填则任何人可打开" style={{ width: '100%' }} />
+        </div>
+        {scope === 'part' && selected.length > 0 && (
+          <p className="muted sm-text">将导出已选的 {selected.length} 话（与主分享的「分享范围」一致）。</p>
+        )}
+        {driveLink && (
+          <div className="auth-hint" style={{ marginTop: 10, wordBreak: 'break-all' }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>✓ 网盘链接已生成并复制：</div>
+            <a href={driveLink} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{driveLink}</a>
+          </div>
+        )}
+      </Modal>
+    )}
+    </>
   );
 }

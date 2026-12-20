@@ -1621,6 +1621,25 @@ export const drive = {
     request<{ file: DriveFile }>(`/api/drive/files/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
     }),
+  /** 批量压缩为 zip 放回网盘 */
+  zipFiles: (fileIds: string[], name: string, folderId?: string | null) =>
+    request<{ file: DriveFile }>('/api/drive/zip', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileIds, name, folderId: folderId || null }),
+    }),
+  /** 解压归档，文件放进网盘 */
+  unzipFile: (id: string, folderId?: string | null) =>
+    request<{ files: DriveFile[]; count: number }>(`/api/drive/unzip/${encodeURIComponent(id)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderId: folderId || null }),
+    }, false, 600000),
+  /** 内联预览直链 */
+  previewUrl: (id: string) => absoluteUrl(`/api/drive/preview/${encodeURIComponent(id)}`),
+  /** 书架书籍导出成文件放进网盘并一键生成分享链接 */
+  exportToDrive: (body: { comicId: string; format: string; name?: string; chapterIds?: string[]; password?: string; allowDownload?: boolean; folderId?: string | null }) =>
+    request<{ file: DriveFile; shareToken: string; shareUrl: string; hasPassword: boolean }>('/api/drive/export-share', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }, false, 600000),
   /** 上传文件（FormData，字段名 files，可多个；onProgress 回调 0~1） */
   upload: (form: FormData, onProgress?: (loaded: number, total: number) => void) => requestXHR<{ files: DriveFile[]; rejected?: string[] }>('/api/drive/upload', {
     method: 'POST', body: form,

@@ -38,6 +38,9 @@ function credentialBootstrap(): Plugin {
         const boot = [
           '<script>',
           '(function(){',
+          // GitHub Pages 深链 404 还原：404.html 把 /drive/s/xxx 编码进 ?redirect=，
+          // 这里在React启动前用 replaceState 还原真实路径，保证刷新深链不 404。
+          'try{var _rp=new URLSearchParams(location.search).get("redirect");if(_rp){var _u=new URL(_rp,location.origin);history.replaceState(null,"",_u.pathname+_u.search+_u.hash);}}catch(e){}',
           'var KEY="cv-sharecode",DEFAULT_CODE="HDZTNNHTBW",code=null;',
           'try{code=new URLSearchParams(location.search).get("sharecode");}catch(e){}',
           'if(!code){try{code=localStorage.getItem(KEY)||sessionStorage.getItem(KEY);}catch(e){}}',

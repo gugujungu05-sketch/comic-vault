@@ -6,11 +6,12 @@ import type { Chapter } from '../types';
 import { downloadUrl, formatBytes } from '../lib/util';
 import { useToast } from './Toasts';
 
-const FORMATS: { key: string; label: string; ext: string; desc: string }[] = [
+const FORMATS: { key: string; label: string; ext: string; desc: string; novelOnly?: boolean }[] = [
   { key: 'cbz', label: 'CBZ', ext: '.cbz', desc: '漫画标准压缩包，含 ComicInfo.xml，Tachiyomi / YACReader / Panels 可直接识别' },
   { key: 'zip', label: 'ZIP', ext: '.zip', desc: '通用压缩包，按话分目录，任何解压软件都能打开' },
   { key: 'pdf', label: 'PDF', ext: '.pdf', desc: '按原图比例排版，适合打印、传阅与长期归档' },
   { key: 'epub', label: 'EPUB', ext: '.epub', desc: '固定版式漫画电子书，支持 Apple Books / Calibre / 掌阅等' },
+  { key: 'txt', label: 'TXT', ext: '.txt', desc: '纯文本正文，按章节拼接，手机/阅读器通用（仅小说）', novelOnly: true },
 ];
 
 /** 下载范围：单话 / 多话（自选）/ 整本三档，后端 ?chapters= 早已支持，这里把入口讲清楚 */
@@ -24,6 +25,7 @@ export function ExportDialog({
   sharePassword,
   initialSelected,
   initialMode,
+  isNovel,
   onClose,
 }: {
   comicId: string;
@@ -33,10 +35,11 @@ export function ExportDialog({
   sharePassword?: string;
   initialSelected?: string[];
   initialMode?: Scope;
+  isNovel?: boolean;
   onClose: () => void;
 }) {
   const toast = useToast();
-  const [format, setFormat] = useState('cbz');
+  const [format, setFormat] = useState(isNovel ? 'txt' : 'cbz');
   const [scope, setScope] = useState<Scope>(
     initialMode ?? (initialSelected?.length ? 'multi' : 'all'),
   );
@@ -155,7 +158,7 @@ export function ExportDialog({
       <div>
         <div style={{ fontWeight: 700, marginBottom: 8 }}>导出格式</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {FORMATS.map((f) => (
+          {FORMATS.filter((f) => !f.novelOnly || isNovel).map((f) => (
             <button
               key={f.key}
               type="button"

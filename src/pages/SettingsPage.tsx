@@ -76,6 +76,17 @@ export function SettingsPage() {
     openai: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', label: 'OpenAI GPT-4o（付费 · 需能访问）', hint: 'platform.openai.com 创建 API Key。识图翻译准确，按量付费。' },
   };
   const [trPreset, setTrPreset] = useState('gemini');
+  // v132：模型下拉面板 / 提示词折叠
+  const [trModelTab, setTrModelTab] = useState<'vision' | 'text' | 'inpaint' | 'language'>('vision');
+  const [trPromptOpen, setTrPromptOpen] = useState(false);
+  const DEFAULT_TR_PROMPT = `你是顶级漫画汉化译者，把下列{SOURCE}台词翻译成{LANG}，目标是达到商业汉化组水准。
+【人名准确】专有名词、人物名字必须按【人名/专名词典】给出的译名逐字照抄，绝不自创译名；词典里没有的用最常见中文汉字译名，同一名字全篇一致。
+【漫画语言】口语化、自然、简洁，符合角色语气；用中文漫画惯用表达；不要书面腔、不要逐字硬译。
+【拟声词】原文拟声/拟态词用中文漫画拟声表达（如「ドキドキ」→"扑通扑通"）。
+【语言纯净】译文必须是纯{LANG}，不保留日文假名/韩文/英文原字，不加解释。
+【人名/专名词典】（原文=指定译名，必须严格遵守）：{TERMS}
+严格只输出 JSON 数组 ["译1","译2",...]，数量与输入顺序一致：
+{TEXTS}`;
 
   // 由后端配置反推当前预设，避免「选了智谱却显示 Gemini」的错位
   function detectPreset(cfg: TranslateConfig): string {
@@ -343,11 +354,39 @@ export function SettingsPage() {
           <div>
             <div className="chapter-title"><Icon name="globe" size={15} /> AI 翻译生肉漫画</div>
             <div className="chapter-sub">
-              在阅读器里对非中文页面点「AI 翻译」：多模态大模型看懂画面上下文后翻译，服务端自动修补底图、把译文排回原位。
-              哪家翻译最准就用哪家——推荐 Gemini（识图与排版最强）或 OpenAI GPT-4o；也支持自定义兼容接口。
-              需自备对应服务的 API Key（本机/服务端保存，不会上传到别处）。
+              在阅读器里对非中文页面点「AI 翻译」。翻译管线分四步，每一步用哪个模型一目了然（下方「当前生效模型」）；
+              自备对应服务的 API Key，只保存在服务端、不上传到别处。
             </div>
           </div>
+
+          {/* v132：当前生效模型 —— 翻译管线每一步实际用哪个模型，用户可见 */}
+          {trCfg?.activeModels && (
+            <div className="tr-active-models" style={{ width: '100%' }}>
+              <div className="tr-am-head">
+                <Icon name="check" size={15} /> 当前生效模型
+                <span className="muted sm-text" style={{ marginLeft: 'auto', fontWeight: 400 }}>
+                  {trCfg.activeModels.mode}
+                </span>
+              </div>
+              <div className="tr-am-grid">
+                {([
+                  ['文字识别 / 气泡定位', trCfg.activeModels.vision, 'vision'],
+                  ['文本翻译', trCfg.activeModels.text, 'text'],
+                  ['补图 / 消字', trCfg.modelCatalog?.inpaint?.find?.((m) => m.id === trCfg.activeModels?.inpaint)?.name || trCfg.activeModels.inpaint, 'inpaint'],
+                  ['源语言识别', trCfg.modelCatalog?.language?.find?.((m) => m.id === trCfg.activeModels?.language)?.name || trCfg.activeModels.language, 'language'],
+                ] as const).map(([label, value, key]) => (
+                  <div className="tr-am-item" key={key}>
+                    <div className="tr-am-label">{label}</div>
+                    <div className="tr-am-value">{value}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="muted sm-text" style={{ marginTop: 6 }}>
+                识别与翻译分离模式下，视觉模型负责在图上框字并抄录原文，文本模型负责翻译；下方「翻译引擎」可改这两个模型。
+              </div>
+            </div>
+          )}
+
           {!trCfg ? (
             <div className="muted sm-text">正在读取翻译设置…</div>
           ) : (
@@ -389,6 +428,39 @@ export function SettingsPage() {
                   由上方预设决定；如需更换，请重新选择「① 选翻译服务」
                 </div>
               </div>
+
+              {/* v132：模型目录 —— 四类能力分别可选，点一下即保存，当前项高亮 */}
+              {trCfg.modelCatalog && (
+                <div className="tr-model-catalog" style={{ width: '100%' }}>
+                  <div className="tr-mc-head"><Icon name="check" size={15} /> ② 选择模型（四类能力分别设置，点选即生效）</div>
+                  <div className="tr-mc-tabs">
+                    {([['vision', '文字识别 / 气泡'], ['text', '文本翻译'], ['inpaint', '补图 / 消字'], ['language', '源语言']] as const).map(([k, label]) => (
+                      <button key={k} className={trModelTab === k ? 'active' : ''} onClick={() => setTrModelTab(k)}>{label}</button>
+                    ))}
+                  </div>
+                  <div className="tr-mc-list">
+                    {trCfg.modelCatalog[trModelTab].map((m) => {
+                      const cur = trModelTab === 'vision' ? trCfg.detectorModel
+                        : trModelTab === 'text' ? trCfg.textModel
+                        : trModelTab === 'inpaint' ? trCfg.eraseMode
+                        : trCfg.sourceLang;
+                      const active = (cur || (trModelTab === 'vision' ? 'glm-4.1v-thinking-flash' : trModelTab === 'text' ? 'glm-4.7-flash' : trModelTab === 'inpaint' ? 'smart' : 'auto')) === m.id;
+                      return (
+                        <button key={m.id} className={`tr-mc-item${active ? ' active' : ''}`} onClick={() => {
+                          if (trModelTab === 'vision') void saveTranslate({ detectorModel: m.id, model: m.id });
+                          else if (trModelTab === 'text') void saveTranslate({ textModel: m.id });
+                          else if (trModelTab === 'inpaint') void saveTranslate({ eraseMode: m.id as 'smart' | 'solid' | 'off' });
+                          else void saveTranslate({ sourceLang: m.id });
+                        }}>
+                          <span className="tr-mc-radio">{active ? '●' : '○'}</span>
+                          <span className="tr-mc-name">{m.name} <span className="muted sm-text">· {m.vendor}{m.free ? ' · 免费' : ''}</span></span>
+                          <span className="tr-mc-note muted sm-text">{m.note}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {/* 谷歌翻译：多免费通道，一键对比挑当前网络最优 */}
               {trCfg.provider === 'google' && (
                 <div className="field" style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
@@ -505,16 +577,31 @@ export function SettingsPage() {
                       onChange={(e) => setTrCfg({ ...trCfg, terms: e.target.value })}
                     />
                   </label>
-                  <label className="field" style={{ width: '100%' }}>
-                    <span>AI 训练词 · 翻译提示词（可编辑；支持 {'{LANG}'}/{'{SOURCE}'}/{'{TERMS}'}/{'{TEXTS}'}）</span>
-                    <textarea
-                      className="input"
-                      rows={4}
-                      value={trCfg.translatePrompt || ''}
-                      onChange={(e) => setTrCfg({ ...trCfg, translatePrompt: e.target.value })}
-                      style={{ resize: 'vertical', lineHeight: 1.5 }}
-                    />
-                  </label>
+                  <div className="field" style={{ width: '100%' }}>
+                    <button className="tr-prompt-toggle" onClick={() => setTrPromptOpen(!trPromptOpen)}>
+                      <Icon name={trPromptOpen ? 'up' : 'down'} size={14} /> AI 训练词 · 翻译提示词
+                      <span className="muted sm-text" style={{ marginLeft: 6, fontWeight: 400 }}>
+                        {trPromptOpen ? '点击收起' : '展开编辑（一般无需改）'}
+                      </span>
+                    </button>
+                    {trPromptOpen && (
+                      <>
+                        <textarea
+                          className="input"
+                          rows={7}
+                          value={trCfg.translatePrompt || ''}
+                          onChange={(e) => setTrCfg({ ...trCfg, translatePrompt: e.target.value })}
+                          style={{ resize: 'vertical', lineHeight: 1.6, marginTop: 6, fontSize: 13 }}
+                        />
+                        <div className="row" style={{ gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                          <button className="btn sm ghost" onClick={() => setTrCfg({ ...trCfg, translatePrompt: DEFAULT_TR_PROMPT })}>
+                            恢复推荐提示词
+                          </button>
+                          <span className="muted sm-text">支持占位符 {'{LANG}'} / {'{SOURCE}'} / {'{TERMS}'} / {'{TEXTS}'}。改完记得点底部「保存翻译设置」。</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </>
               )}
               <label className="field" style={{ width: '100%' }}>

@@ -2379,6 +2379,23 @@ app.get('/api/export/:comicId', assetGuard, async (req, res) => {
   try {
     if (format === 'pdf') return await exportPdf(res, { comic, chapters, filename });
     if (format === 'epub') return await exportEpub(res, { comic, chapters, filename });
+    // 小说 TXT：按章节顺序拼接纯文本正文（每章标题 + 正文，章间空行）
+    if (format === 'txt') {
+      const parts = [];
+      for (const c of chapters) {
+        parts.push(c.title || '正文');
+        let body = '';
+        if (c.textFile && isSafeSegment(c.textFile)) {
+          const tf = path.join(novelDir(comic.id), c.textFile);
+          if (fs.existsSync(tf)) body = fs.readFileSync(tf, 'utf8');
+        }
+        parts.push(body.trim());
+        parts.push('');
+      }
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}.txt`);
+      return res.send('\ufeff' + parts.join('\n\n')); // BOM 兼容 Windows 记事本
+    }
     return await exportArchive(res, { comic, chapters, format: format === 'zip' ? 'zip' : 'cbz', filename });
   } catch (err) {
     console.error('[export] 失败:', err);

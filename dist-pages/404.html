@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>正在打开…</title>
+<script>
+  // GitHub Pages 纯静态站没有 SPA fallback：直接访问 /drive/s/xxx 会 404。
+  // 经典方案：把当前路径+查询串编码进 query，重定向回 /index.html，
+  // 由 index.html 启动脚本还原成真实路径，React Router 正常接管。
+  (function () {
+    var BASE = '/comic-vault';
+    var path = location.pathname + location.search + location.hash;
+    // 去掉部署前缀，保留相对路径（如 /drive/s/TOKEN）
+    var rel = path.indexOf(BASE) === 0 ? path.slice(BASE.length) : path;
+    var target = BASE + '/index.html?redirect=' + encodeURIComponent(rel);
+    location.replace(target);
+  })();
+</script>
+</head>
+<body>正在打开漫画库…</body>
+</html>

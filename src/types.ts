@@ -275,6 +275,20 @@ export interface TranslateConfig {
   /** AI 修复补图（消字）模式：smart=智能修复 / solid=色块遮盖 / off=不消字 */
   eraseMode?: 'smart' | 'solid' | 'off';
   defaults: Record<'gemini' | 'openai' | 'custom' | 'google', { baseUrl: string; model: string }>;
+  /** v132 模型目录：四类能力的可选模型清单，用户可见可选 */
+  modelCatalog?: ModelCatalog;
+  /** v132 当前实际生效的模型（翻译管线各环节） */
+  activeModels?: { vision: string; text: string; inpaint: string; language: string; mode: string };
+  /** v132 当前实际生效的翻译提示词 */
+  effectivePrompt?: string;
+}
+
+export interface ModelOption { id: string; name: string; vendor: string; free: boolean; note: string }
+export interface ModelCatalog {
+  vision: ModelOption[];
+  text: ModelOption[];
+  inpaint: ModelOption[];
+  language: ModelOption[];
 }
 
 export interface TranslateResult {

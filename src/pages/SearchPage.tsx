@@ -166,6 +166,23 @@ function formatLabel(m: UniversalMedia) {
 }
 
 /** 按品类给出最具辨识度的短标签（让漫画/小说/动画/游戏界面有区分） */
+/**
+ * 争议/敏感作品说明：基于客观事实的提示，帮助用户知情选择，不代表本站立场。
+ * 匹配标题或别名，命中即展示警示条。
+ */
+function controversyNote(m: UniversalMedia): { kind: 'controversy' | 'sensitive'; text: string } | null {
+  const titles = [m.title, m.nativeTitle, m.englishTitle, m.chineseTitle, ...(m.synonyms || [])]
+    .filter(Boolean).map((s) => String(s).toLowerCase());
+  const hit = (needle: string) => titles.some((t) => t.includes(needle.toLowerCase()));
+  if (hit('我的英雄学院') || hit('boku no hero') || hit('my hero academia')) {
+    return { kind: 'controversy', text: '争议说明：该作品作者曾发表涉及南京大屠杀的不当言论，在中国大陆引发广泛争议，本站如实收录信息但不为其立场背书。' };
+  }
+  if (hit('进击的巨人') || hit('attack on titan') || hit('shingeki no kyojin')) {
+    return { kind: 'controversy', text: '争议说明：该作品因历史隐喻与政治议题在部分地区存在争议，请读者自行判断。' };
+  }
+  return null;
+}
+
 function categoryBadge(m: UniversalMedia): { text: string; cls: string } {
   switch (m.category) {
     case 'manga': return { text: `漫画${m.chapters ? ` · ${m.chapters}话` : ''}`, cls: 'cat-manga' };
@@ -866,6 +883,12 @@ export function SearchPage() {
                   {detail.licensed && <span className="badge licensed"><Icon name="check" size={11} /> 正版授权</span>}
                   {detail.zhPack && <span className="badge zhpack-badge">✓ 内置中文资料</span>}
                 </div>
+
+                {controversyNote(detail) && (
+                  <div className="detail-controversy">
+                    <Icon name="tag" size={14} /> {controversyNote(detail)!.text}
+                  </div>
+                )}
 
                 {!!categoryFacts(detail).length && (
                   <div className="detail-facts">

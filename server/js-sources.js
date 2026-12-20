@@ -921,7 +921,22 @@ export async function jsDiscoverLoad(source, tabIndex, page = 1) {
   if (!tab || typeof tab.load !== 'function') throw new Error('这个来源没有可浏览的分类');
   const out = await tab.load(Math.max(1, Number(page) || 1));
   let comics;
-  if (Array.isArray(out)) comics = out;
+  // multiPartPage：load() 返回 [{ title, comics, viewMore }, ...] 分区结构。
+  // 绝不能把分区数组直接当漫画列表 —— 否则每个分区标题（首页推荐/周一/人气榜…）
+  // 会被 toComicItems 当成一本没有封面的漫画，前端渲染成「首」「周」「人」大字块。
+  // 这里把所有分区的 comics 展平，并把分区名打到标签上保留语义。
+  const isParts = (arr) => Array.isArray(arr) && arr.length > 0
+    && arr.some((x) => x && typeof x === 'object' && Array.isArray(x.comics));
+  if ((tab.type === 'multiPartPage' || isParts(out)) && isParts(out)) {
+    comics = [];
+    for (const part of out) {
+      const group = Array.isArray(part.comics) ? part.comics : [];
+      for (const c of group) {
+        if (!c || !c.title) continue;
+        comics.push({ ...c, tags: [...(Array.isArray(c.tags) ? c.tags : []), part.title].slice(0, 6) });
+      }
+    }
+  } else if (Array.isArray(out)) comics = out;
   else if (out?.comics) comics = out.comics;
   else {
     // singlePageWithMultiPart：{ "分组名": [cards], ... } —— 把所有分组的卡片合并

@@ -4349,3 +4349,38 @@ html, body, #root { overscroll-behavior-x: none; }
 .share-form-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); color: var(--text, inherit); text-decoration: none; cursor: pointer; }
 .share-form-chip.active { background: color-mix(in srgb, var(--accent, #6c8cff) 14%, transparent); border-color: var(--accent, #6c8cff); color: var(--accent, #6c8cff); }
 .share-form-chip:hover { border-color: var(--accent, #6c8cff); }
+
+/* ===== v132 翻译配置：当前生效模型 + 模型目录 + 提示词折叠 ===== */
+.tr-active-models { border: 1px solid color-mix(in srgb, var(--accent, #6c8cff) 30%, transparent); background: color-mix(in srgb, var(--accent, #6c8cff) 6%, transparent); border-radius: 10px; padding: 12px 14px; }
+.tr-am-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; margin-bottom: 10px; }
+.tr-am-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tr-am-item { background: var(--surface-1, rgba(128,128,128,.06)); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.tr-am-label { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.tr-am-value { font-size: 13px; font-weight: 600; word-break: break-all; color: var(--accent, #6c8cff); }
+.tr-model-catalog { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.tr-mc-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; margin-bottom: 10px; }
+.tr-mc-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.tr-mc-tabs button { background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+.tr-mc-tabs button.active { background: var(--accent, #6c8cff); color: #fff; border-color: var(--accent, #6c8cff); }
+.tr-mc-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.tr-mc-item { display: flex; align-items: center; gap: 8px; text-align: left; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1, rgba(128,128,128,.05)); cursor: pointer; color: inherit; flex-wrap: wrap; }
+.tr-mc-item:hover { border-color: var(--accent, #6c8cff); }
+.tr-mc-item.active { border-color: var(--accent, #6c8cff); background: color-mix(in srgb, var(--accent, #6c8cff) 10%, transparent); }
+.tr-mc-radio { color: var(--accent, #6c8cff); font-size: 14px; flex: 0 0 auto; }
+.tr-mc-name { font-size: 13px; font-weight: 600; }
+.tr-mc-note { flex: 1 1 100%; padding-left: 22px; font-size: 12px; }
+.tr-prompt-toggle { display: inline-flex; align-items: center; gap: 5px; background: none; border: none; color: var(--text, inherit); font-size: 14px; font-weight: 600; cursor: pointer; padding: 0; }
+@media (max-width: 640px) {
+  .tr-am-grid { grid-template-columns: 1fr; }
+}
+
+/* v133 网盘：文件操作（预览/压缩/解压/分享） */
+.drive-file-actions { flex-wrap: wrap; justify-content: flex-end; }
+.drive-preview-box { width: 100%; min-height: 260px; max-height: 70vh; display: grid; place-items: center; background: var(--surface-1, rgba(128,128,128,.05)); border-radius: 10px; overflow: auto; }
+.drive-preview-box img { max-width: 100%; max-height: 68vh; object-fit: contain; }
+.drive-preview-box iframe { width: 100%; height: 68vh; border: none; background: #fff; }
+.drive-preview-box .drive-preview-text { background: var(--surface-0, #fff); }
+
+/* v133 检索详情：争议作品说明 */
+.detail-controversy { display: flex; align-items: flex-start; gap: 7px; margin: 10px 0; padding: 9px 11px; border-radius: 8px; font-size: 12px; line-height: 1.5; color: #b45309; background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); }
+.detail-controversy svg { flex: 0 0 auto; margin-top: 1px; }

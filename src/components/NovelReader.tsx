@@ -94,22 +94,30 @@ function absolutizeEpubHtml(html: string): string {
   );
 }
 
-function RichHtml({ html, fontSize, lineHeight }: { html: string; fontSize: number; lineHeight: number }) {
+function RichHtml({ html, fontSize, lineHeight, fg }: { html: string; fontSize: number; lineHeight: number; fg?: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const resolved = absolutizeEpubHtml(html);
+    let resolved = absolutizeEpubHtml(html);
+    // v134 白底根因：EPUB 原书 CSS 常带 `body/p{background:#fff}` 或内联 style="background:white"，
+    // 在 shadow DOM 里优先级高于我们的 .epub-body 规则 → 文字底下透出白色填充块。
+    // 这里把原书 styles 里的背景声明强制剥掉，再补 !important 兜底，让正文背景完全透明、跟随阅读主题。
+    resolved = resolved
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (s) => s.replace(/background(-color)?\s*:\s*[^;}"']+/gi, 'background:transparent'))
+      .replace(/\sstyle\s*=\s*"([^"]*)"/gi, (_m, v: string) => ` style="${v.replace(/background(-color)?\s*:\s*[^;]+;?/gi, '')}"`);
     registerEpubFontFaces(resolved);
     if (!host.shadowRoot) host.attachShadow({ mode: 'open' });
     const root = host.shadowRoot!;
+    const color = fg || '#262626';
     root.innerHTML =
       `<style>` +
-      `:host{display:block;color:#262626;font-size:${fontSize}px;line-height:${lineHeight};}` +
-      `.epub-body{color:#262626;background:transparent;}` +
+      `:host{display:block;color:${color};font-size:${fontSize}px;line-height:${lineHeight};}` +
+      `.epub-root,.epub-body,.epub-body *{background:transparent !important;color:inherit !important;}` +
+      `.epub-body{color:${color};}` +
       `img,video{max-width:100%;height:auto;}` +
       `</style><div class="epub-root"><div class="epub-body">${resolved}</div></div>`;
-  }, [html, fontSize, lineHeight]);
+  }, [html, fontSize, lineHeight, fg]);
   return <div ref={hostRef} className="novel-rich-html" />;
 }
 
@@ -193,6 +201,9 @@ export function NovelReader({
   const segmentsRef = useRef<Segment[]>([]);
   const continuousRef = useRef(prefs.continuous);
   const loadingMoreLock = useRef(false);
+  const loadingPrevLock = useRef(false);
+  // 定位 effect 只在这一章号真正变化时才把滚动条归零；连续模式追加章节不改它，避免"划着划着跳回第一页"
+  const positionedChapter = useRef<number>(-1);
 
   const chapter = chapters[chapterIndex];
   const th = THEMES[prefs.theme] || THEMES.dark;
@@ -262,10 +273,14 @@ export function NovelReader({
     return () => window.clearTimeout(t);
   }, [text, html, segments, loading, loadingMore, continuous]);
 
-  // 正文渲染完成后定位到记忆的进度（或回到顶部）。连续模式每次只挂载首章，按顶部定位即可。
+  // 正文渲染完成后定位到记忆的进度（或回到顶部）。
+  // 关键修复：只有 chapterIndex 真的换了才重置滚动条。连续模式下 loadMore 追加章节会
+  // 反复触发 text/segments 变化，若每次都归零就会出现"划着划着跳回第一页"。
   useEffect(() => {
     const el = stageRef.current;
     if (!el || !text) return;
+    if (positionedChapter.current === chapterIndex) return; // 同一章的正文/译文变化不动滚动位置
+    positionedChapter.current = chapterIndex;
     const r = pendingRatio.current;
     requestAnimationFrame(() => {
       el.scrollTop = r > 0 ? r * Math.max(1, el.scrollHeight - el.clientHeight) : 0;
@@ -302,6 +317,36 @@ export function NovelReader({
     } finally {
       loadingMoreLock.current = false;
       setLoadingMore(false);
+    }
+  }
+
+  /** 连续阅读：往上滑到顶部时加载上一章并插到最前面，保持当前阅读位置不跳变 */
+  async function loadPrev() {
+    if (!continuousRef.current || loadingPrevLock.current) return;
+    const cur = segmentsRef.current;
+    const firstIdx = cur.length ? cur[0].idx : chapterIndex;
+    const prevIdx = firstIdx - 1;
+    if (prevIdx < 0 || cur.some((s) => s.idx === prevIdx)) return;
+    loadingPrevLock.current = true;
+    const el = stageRef.current;
+    const oldHeight = el?.scrollHeight || 0;
+    const oldTop = el?.scrollTop || 0;
+    try {
+      const r = await api.novelChapter(comic.id, chapters[prevIdx].id);
+      setSegments((c) => c.some((s) => s.idx === prevIdx) ? c : [{ idx: prevIdx, text: r.text || '', html: r.html }, ...c]);
+      if (r.html) setAnchors((prev) => {
+        const more = parseAnchors(r.html!);
+        const seen = new Set(prev.map((a) => a.id));
+        return [...more.filter((a) => a.id && !seen.has(a.id)), ...prev].slice(0, 600);
+      });
+      // 在顶部插入内容后，把滚动条下移新增的高度，视觉上保持原位（不跳到新章开头）
+      requestAnimationFrame(() => {
+        const e = stageRef.current;
+        if (e) e.scrollTop = oldTop + (e.scrollHeight - oldHeight);
+      });
+    } catch { /* 加载失败不中断阅读 */ }
+    finally {
+      loadingPrevLock.current = false;
     }
   }
 
@@ -409,6 +454,8 @@ export function NovelReader({
         ));
       }
       if (r > 0.98) loadMore();
+      // 往上滑到顶：加载上一章（连续模式），并保持视觉位置
+      if (r < 0.02 && segmentsRef.current.length && segmentsRef.current[0].idx > 0) loadPrev();
     }
 
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
@@ -418,6 +465,7 @@ export function NovelReader({
   function goChapter(next: number) {
     if (next < 0 || next >= chapters.length) return;
     pendingRatio.current = 0;
+    positionedChapter.current = -1; // 允许换章后重新定位到顶部
     setRatio(0);
     setSegments([]);
     setAnchors([]);
@@ -486,7 +534,7 @@ export function NovelReader({
     if (!translateOn && rich) {
       return (
         <div className="novel-rich-paper">
-          <RichHtml html={rich} fontSize={prefs.fontSize} lineHeight={prefs.lineHeight} />
+          <RichHtml html={rich} fontSize={prefs.fontSize} lineHeight={prefs.lineHeight} fg={th.fg} />
         </div>
       );
     }

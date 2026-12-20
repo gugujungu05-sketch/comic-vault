@@ -96,6 +96,52 @@ const PROVIDER_DEFAULTS = {
   google: { baseUrl: 'https://translate.googleapis.com/translate_a/single', model: 'gtx' },
 };
 
+/**
+ * 模型目录（v132）：把翻译管线四类能力用到的模型全部公开，用户在设置里可见、可选。
+ * 参考 VeneraX 的解耦思路：识别 / 气泡定位 / 文本翻译 / 补图 各司其职。
+ * 说明基于官方文档（2026-12 检索）：
+ *  - 智谱 GLM：GLM-OCR（专 OCR）、GLM-5V-Turbo / GLM-4.6V / GLM-4.5V（视觉）、
+ *    glm-4.1v-thinking-flash（免费视觉）、glm-4.7-flash（免费文本翻译）。
+ *  - 硅基流动：Qwen3-VL-32B-Instruct（32 语言 OCR，稳定）、Qwen3-VL-8B-Instruct（便宜）、
+ *    Qwen3-VL-30B-A3B-Instruct（MoE 快）。
+ *  - Google：gemini-2.5-flash / gemini-2.5-pro；OpenAI：gpt-4o / gpt-4.1。
+ *  - 补图：LaMa（本地 AI 消字，需 CV_LAMA_URL）/ smart 纯 JS 智能修复 / solid 色块。
+ */
+const MODEL_CATALOG = {
+  vision: [
+    { id: 'glm-4.1v-thinking-flash', name: 'GLM-4.1V-Thinking-Flash', vendor: '智谱', free: true, note: '免费、实时气泡框选准（当前默认识别模型）' },
+    { id: 'glm-4.6v-flash', name: 'GLM-4.6V-Flash', vendor: '智谱', free: true, note: '免费视觉，共享线路偶尔限流' },
+    { id: 'glm-4.5v', name: 'GLM-4.5V', vendor: '智谱', free: false, note: '106B MoE，视觉推理 SOTA，需余额' },
+    { id: 'glm-5v-turbo', name: 'GLM-5V-Turbo', vendor: '智谱', free: false, note: '新一代视觉旗舰，需余额' },
+    { id: 'GLM-OCR', name: 'GLM-OCR', vendor: '智谱', free: false, note: '专注 OCR 文字识别，文档/漫画文字还原强' },
+    { id: 'Qwen/Qwen3-VL-32B-Instruct', name: 'Qwen3-VL-32B', vendor: '硅基流动', free: false, note: '32 语言 OCR 增强、细粒度定位（需用硅基流动接口）' },
+    { id: 'Qwen/Qwen3-VL-8B-Instruct', name: 'Qwen3-VL-8B', vendor: '硅基流动', free: false, note: '便宜够用，多语言 OCR' },
+    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', vendor: 'Google', free: false, note: '看图排版最强，免费额度大（需能访问谷歌）' },
+    { id: 'gpt-4o', name: 'GPT-4o', vendor: 'OpenAI', free: false, note: '识图翻译准确，按量付费' },
+  ],
+  text: [
+    { id: 'glm-4.7-flash', name: 'GLM-4.7-Flash', vendor: '智谱', free: true, note: '免费、200K 上下文、专为翻译优化（当前默认翻译模型）' },
+    { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash', vendor: '智谱', free: false, note: '纯文本强模型，长文流畅度高，需余额' },
+    { id: 'glm-4-plus', name: 'GLM-4-Plus', vendor: '智谱', free: false, note: '老牌文本模型，需余额' },
+    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', vendor: 'Google', free: false, note: '文本翻译质量高' },
+    { id: 'gpt-4.1', name: 'GPT-4.1', vendor: 'OpenAI', free: false, note: '文本翻译细腻，需余额' },
+  ],
+  inpaint: [
+    { id: 'smart', name: '智能修复（纯 JS）', vendor: '内置', free: true, note: '还原气泡底色/网点，无需外部服务（当前默认）' },
+    { id: 'lama', name: 'LaMa AI 消字', vendor: '本地模型', free: true, note: '生成式修补，效果最好，需部署 CV_LAMA_URL 服务' },
+    { id: 'solid', name: '色块遮盖', vendor: '内置', free: true, note: '最快，边界略硬' },
+    { id: 'off', name: '不消字', vendor: '—', free: true, note: '仅供对照，原文会残留' },
+  ],
+  /** 语言识别：auto 时由视觉模型顺带判断；也可显式指定 */
+  language: [
+    { id: 'auto', name: '自动检测', vendor: '内置', free: true, note: '由识别模型判断原语种' },
+    { id: 'ja', name: '日语', vendor: '内置', free: true, note: '日文生肉' },
+    { id: 'ko', name: '韩语', vendor: '内置', free: true, note: '韩漫生肉' },
+    { id: 'en', name: '英语', vendor: '内置', free: true, note: '英文生肉' },
+    { id: 'zh', name: '中文', vendor: '内置', free: true, note: '中文（通常无需翻译）' },
+  ],
+};
+
 /* 谷歌免费翻译：client=gtx 非官方接口，无需 Key。参考 Venera 的「谷歌翻译」服务商。
    把多模态模型识别出的原文批量翻译，失败时返回原文本，绝不阻断渲染。 */
 /* 谷歌翻译免费通道（无需 API Key）——参考 Venera/kototoro 的「谷歌翻译」服务商。
@@ -2300,6 +2346,17 @@ export function registerTranslation(app) {
       eraseMode: c.eraseMode,
       bubbleBackdrop: c.bubbleBackdrop,
       defaults: PROVIDER_DEFAULTS,
+      // v132：模型目录 + 当前实际生效模型，让用户在设置里看得见翻译管线到底用了什么
+      modelCatalog: MODEL_CATALOG,
+      activeModels: {
+        // 解耦模式：视觉找字框、文本翻译；端到端模式：两者都用 model
+        vision: c.decoupled ? c.detectorModel : c.model,
+        text: c.decoupled ? c.textModel : c.model,
+        inpaint: c.eraseMode || 'smart',
+        language: c.sourceLang || 'auto',
+        mode: c.decoupled ? '解耦（识别+翻译分离）' : '端到端（看图直接翻译）',
+      },
+      effectivePrompt: c.translatePrompt,
     });
   });
 
