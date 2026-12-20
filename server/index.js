@@ -1597,11 +1597,13 @@ function novelDir(comicId) {
 
 /** 正文独立落盘，db.json 只存文件名：整本小说不会拖慢所有接口。
  *  几百话的书逐章同步 writeFileSync 很慢，改为 64 路并发批量写。 */
-async function createNovelComic(req, { title, author, description, chapters, mergeShort, minChars, cover, coverHeaders, imageFiles, coverFile, assets }) {
+async function createNovelComic(req, { title, author, description, chapters, mergeShort, minChars, cover, coverHeaders, imageFiles, coverFile, assets, replaceComicId, onlineSource }) {
   const db = loadDb();
   const t = now();
+  // 就地更新（在线小说重新导入以刷新分卷）：复用旧书 id/进度/收藏，只换章节与正文
+  const old = replaceComicId ? db.comics.find((c) => c.id === replaceComicId && c.ownerId === req.user.id) : null;
   const comic = {
-    id: newId('c'),
+    id: old ? old.id : newId('c'),
     title: String(title || '未命名小说').trim().slice(0, 120) || '未命名小说',
     author: String(author || '').slice(0, 60),
     artist: '', description: String(description || '').slice(0, 2000),
@@ -1614,7 +1616,30 @@ async function createNovelComic(req, { title, author, description, chapters, mer
     category: 'other', views: 0, downloads: 0, likes: [],
     createdAt: t, updatedAt: t, lastActivityAt: t,
   };
+  if (onlineSource) comic.onlineSource = onlineSource;
+  else if (old?.onlineSource) comic.onlineSource = old.onlineSource;
+  if (old) {
+    comic.favorite = old.favorite;
+    comic.progress = old.progress;
+    comic.share = old.share;
+    comic.createdAt = old.createdAt;
+    comic.views = old.views || 0;
+    comic.likes = old.likes || [];
+    comic.scope = old.scope || 'personal';
+    comic.visibility = old.visibility || 'private';
+    comic.allowDownload = old.allowDownload !== false;
+    comic.glossary = old.glossary;
+    comic.aliases = old.aliases || [];
+    comic.tagEntries = old.tagEntries || [];
+    comic.activeAliasId = old.activeAliasId;
+  }
   const dir = novelDir(comic.id);
+  if (old) {
+    // 清掉旧正文/富文本，避免重新导入后残留旧章节文件
+    for (const f of await fsp.readdir(dir).catch(() => [])) {
+      if (/\.txt$|\.html$/i.test(f)) await fsp.rm(path.join(dir, f), { force: true }).catch(() => {});
+    }
+  }
   fs.mkdirSync(dir, { recursive: true });
   // 小说插图落盘：走标准文件路由 /api/files/:comicId/_images/:file，
   // 所以目录必须是 comicDir/_images（与 chapterId='_images' 对应），而非 _text 下。
@@ -1648,6 +1673,7 @@ async function createNovelComic(req, { title, author, description, chapters, mer
       id, title: String(c.title || `第 ${i + 1} 章`).trim().slice(0, 120),
       number: i + 1, pages: [], textFile: `${id}.txt`,
       ...(c.html ? { htmlFile: `${id}.html` } : {}),
+      ...(c.volume ? { volume: String(c.volume).slice(0, 120) } : {}),
       createdAt: t, uploadedBy: req.user.id,
     };
   });
@@ -1700,7 +1726,12 @@ async function createNovelComic(req, { title, author, description, chapters, mer
       }
     } catch { /* 封面抓取失败不影响小说入库 */ }
   }
-  db.comics.unshift(comic);
+  if (old) {
+    const idx = db.comics.findIndex((c) => c.id === old.id);
+    if (idx >= 0) db.comics[idx] = comic; else db.comics.unshift(comic);
+  } else {
+    db.comics.unshift(comic);
+  }
   saveDbSoon();
   return { ...summarize(comic), chapters: comic.chapters };
 }
@@ -1971,6 +2002,10 @@ async function epubChaptersFromDir(outDir) {
     const html = await read(rel);
     if (!html) continue;
     imageCount += (html.match(/<img\b|<image\b/gi) || []).length;
+    // 卷信息：优先读我们在生成端写入的 <meta name="cv-volume">；兼容标准 EPUB 的 EPUB3 nav 里 data 属性
+    const vm = html.match(/<meta\b[^>]*\bname\s*=\s*["']cv-volume["'][^>]*\bcontent\s*=\s*["']([^"']+)["']/i)
+      || html.match(/<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']cv-volume["']/i);
+    const volume = vm ? vm[1].replace(/&amp;/g, '&').trim().slice(0, 120) : '';
     const hm = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || html.match(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i);
     const headTitle = hm ? hm[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
     const rawBody = (html.match(/<body[^>]*>([\s\S]*?)<\/body>/i) || [, ''])[1];
@@ -1993,9 +2028,9 @@ async function epubChaptersFromDir(outDir) {
     // 正常 EPUB 每个 spine 文档就是一话：直接用文件标题，不再按正文里的数字行二次切章
     //（否则「3. 岖峕钃…」这类正文/乱码行会被误判成章节标题）；只有整本书仅 1~2 个文档时才按标题切。
     const sub = spineCount <= 2 ? splitNovelChapters(body) : [];
-    if (sub.length > 1) for (const s of sub) chapters.push({ title: s.title, text: s.text });
+    if (sub.length > 1) for (const s of sub) chapters.push({ title: s.title, text: s.text, ...(volume ? { volume } : {}) });
     else {
-      const ch = { title: headTitle || `第 ${chapters.length + 1} 章`, text: body };
+      const ch = { title: headTitle || `第 ${chapters.length + 1} 章`, text: body, ...(volume ? { volume } : {}) };
       // 只有确实带样式/插图/结构化排版时才启用富文本，纯文字书仍走轻量纯文本
       if (richHtml && (stylesOrLayout(richHtml))) ch.html = richHtml;
       chapters.push(ch);

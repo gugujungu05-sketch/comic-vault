@@ -48,7 +48,7 @@ async function buildTextNovelEpub(source, bookId, helpers) {
     info = { cover: cat.cover || '', name: title };
     const refs = [];
     for (const v of (cat.volumes || [])) for (const c of (v.chapters || [])) {
-      refs.push({ id: c.id, title: c.title, volumeId: v.id });
+      refs.push({ id: c.id, title: c.title, volumeId: v.id, volume: v.title || v.name || '' });
     }
     if (!refs.length) throw new Error('这本书没有可用的章节');
     const bodies = await mapLimit(refs, 10, async (c) => {
@@ -56,7 +56,7 @@ async function buildTextNovelEpub(source, bookId, helpers) {
     });
     for (let i = 0; i < refs.length; i++) {
       if (!bodies[i] || !bodies[i].trim()) continue;
-      chapters.push({ title: String(refs[i].title || '正文'), html: bodies[i] });
+      chapters.push({ title: String(refs[i].title || '正文'), html: bodies[i], volume: String(refs[i].volume || '') });
     }
     if (!chapters.length) throw new Error('这本书没有抓取到章节正文');
   } else {
@@ -74,12 +74,18 @@ async function buildTextNovelEpub(source, bookId, helpers) {
     author = (info.authors || []).map((a) => a.name).filter(Boolean).join('、');
     const volumes = Array.isArray(info.volumes) ? info.volumes : [];
     if (!volumes.length) throw new Error('这本书没有可用的卷');
-    const volData = await mapLimit(volumes.filter((v) => v && v.vid), 6, async (vol) => {
+    const volList = volumes.filter((v) => v && v.vid);
+    const volData = await mapLimit(volList, 6, async (vol) => {
       try { return ((await getJson(`/api/bili/novel/${bookId}/vol/${vol.vid}`)).data) || {}; } catch { return {}; }
     });
     const refs = [];
-    for (const vd of volData) for (const c of (Array.isArray(vd?.chapters) ? vd.chapters : [])) {
-      if (c && c.cid) refs.push(c);
+    for (let vi = 0; vi < volData.length; vi++) {
+      const vd = volData[vi];
+      // 卷名优先取卷详情里的 name，退回详情列表里的 title
+      const volName = String(vd?.name || volList[vi]?.title || volList[vi]?.volume || '').trim();
+      for (const c of (Array.isArray(vd?.chapters) ? vd.chapters : [])) {
+        if (c && c.cid) refs.push({ ...c, volume: volName });
+      }
     }
     const bodies = await mapLimit(refs, 10, async (c) => {
       try { return String(((await getJson(`/api/bili/novel/${bookId}/chapter/${c.cid}`)).data || {}).content || ''); } catch { return ''; }
@@ -87,7 +93,7 @@ async function buildTextNovelEpub(source, bookId, helpers) {
     for (let i = 0; i < refs.length; i++) {
       const body = bodies[i];
       if (!body || !body.trim()) continue;
-      chapters.push({ title: String(refs[i].title || '正文'), html: body });
+      chapters.push({ title: String(refs[i].title || '正文'), html: body, volume: String(refs[i].volume || '') });
     }
     if (!chapters.length) throw new Error('这本书没有抓取到章节正文');
   }
@@ -127,7 +133,8 @@ async function buildTextNovelEpub(source, bookId, helpers) {
 
   const xhtml = chapters.map((c, i) => {
     const paras = String(c.html).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '');
-    return `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${xml(c.title)}</title><meta charset="utf-8"/></head><body><h2>${xml(c.title)}</h2>${paras}</body></html>`;
+    const volMeta = c.volume ? `<meta name="cv-volume" content="${xml(c.volume)}"/>` : '';
+    return `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${xml(c.title)}</title><meta charset="utf-8"/>${volMeta}</head><body><h2>${xml(c.title)}</h2>${paras}</body></html>`;
   });
   const names = xhtml.map((_, i) => `chapter_${String(i + 1).padStart(4, '0')}.xhtml`);
   const container = `<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`;
@@ -160,7 +167,31 @@ async function buildTextNovelEpub(source, bookId, helpers) {
   const spine = names.map((_, i) => `<itemref idref="c${i}"/>`).join('');
   const opf = `<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${xml(title)}</dc:title><dc:creator>${xml(author)}</dc:creator><dc:language>zh-CN</dc:language><dc:identifier id="bookid">novel-${bookId}</dc:identifier>${coverMeta}</metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>${manifest}</manifest><spine toc="ncx">${spine}</spine></package>`;
   arc.append(opf, { name: 'OEBPS/content.opf' });
-  const navPoints = chapters.map((c, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${xml(c.title)}</text></navLabel><content src="${names[i]}"/></navPoint>`).join('');
+  // NCX 用「卷 → 章节」嵌套 navPoint：卷为父节点，章节为子节点，兼容标准阅读器与本书目录分组。
+  // 无卷信息的章节（如按标题切分）平铺在顶层。
+  const hasVolumes = chapters.some((c) => c.volume);
+  let navPoints = '';
+  if (hasVolumes) {
+    let order = 0;
+    let vi = 0;
+    let i = 0;
+    while (i < chapters.length) {
+      const vol = chapters[i].volume || '';
+      if (!vol) {
+        navPoints += `<navPoint id="n${i}" playOrder="${++order}"><navLabel><text>${xml(chapters[i].title)}</text></navLabel><content src="${names[i]}"/></navPoint>`;
+        i += 1;
+        continue;
+      }
+      // 连续同卷的章节归到同一个父 navPoint
+      const group = [];
+      while (i < chapters.length && chapters[i].volume === vol) { group.push(i); i += 1; }
+      const volId = `v${vi++}`;
+      const kids = group.map((gi) => `<navPoint id="n${gi}" playOrder="${++order}"><navLabel><text>${xml(chapters[gi].title)}</text></navLabel><content src="${names[gi]}"/></navPoint>`).join('');
+      navPoints += `<navPoint id="${volId}" playOrder="${++order}"><navLabel><text>${xml(vol)}</text></navLabel><content src="${names[group[0]]}"/>${kids}</navPoint>`;
+    }
+  } else {
+    navPoints = chapters.map((c, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${xml(c.title)}</text></navLabel><content src="${names[i]}"/></navPoint>`).join('');
+  }
   const ncx = `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="novel-${bookId}"/></head><docTitle><text>${xml(title)}</text></docTitle><navMap>${navPoints}</navMap></ncx>`;
   arc.append(ncx, { name: 'OEBPS/toc.ncx' });
   names.forEach((n, i) => arc.append(xhtml[i], { name: 'OEBPS/' + n }));
@@ -502,6 +533,10 @@ export function registerOnline(app, helpers) {
             parsed.coverHeaders = { 'User-Agent': UA_DEFAULT, ...ih };
           } catch { /* 无防盗链头时直接抓 */ }
         }
+        // 就地更新：前端传 replaceComicId 时复用旧书 id/进度/收藏，只刷新章节与分卷
+        if (req.body?.replaceComicId) parsed.replaceComicId = String(req.body.replaceComicId);
+        // 记录在线来源，供书架/阅读器「从书源更新分卷」使用
+        parsed.onlineSource = { sourceKey: source.key, bookId: String(bookId) };
         const comic = await helpers.createNovelComic(req, parsed);
         return res.json({ kind: 'novel', comic });
       } finally {

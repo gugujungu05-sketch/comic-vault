@@ -1058,9 +1058,10 @@ export const online = {
     request<{ images: string[]; count: number }>(`/api/online/${sourceKey}/chapter`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookId, chapterUrl }),
     }),
-  importBook: (sourceKey: string, bookId: string) =>
+  importBook: (sourceKey: string, bookId: string, replaceComicId?: string) =>
     request<{ kind: string; comic: { id: string; chapterCount: number; kind?: string } }>(`/api/online/${sourceKey}/import-book`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookId }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookId, ...(replaceComicId ? { replaceComicId } : {}) }),
     }),
 };
 

@@ -22,6 +22,8 @@ export interface Chapter {
   textFile?: string;
   /** 富文本 EPUB 章节：原书 HTML 文件名（保留原书 CSS/字体/插图） */
   htmlFile?: string;
+  /** 分卷名（在线小说整本导入时保留原书卷结构，目录按卷分组显示） */
+  volume?: string;
   createdAt?: number;
   uploadedBy?: string | null;
   uploadedByName?: string;
@@ -220,6 +222,8 @@ export interface GlossaryTerm {
 
 export interface Comic extends ComicSummary {
   chapters: Chapter[];
+  /** 在线小说来源信息：供「从书源更新分卷/章节」使用 */
+  onlineSource?: { sourceKey: string; bookId: string };
 }
 
 /** 阅读器滤镜预设 */

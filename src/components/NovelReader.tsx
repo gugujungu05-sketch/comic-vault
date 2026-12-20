@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, absoluteUrl, mediaUrl, translation } from '../lib/api';
+import { api, absoluteUrl, mediaUrl, translation, online } from '../lib/api';
 import { readNovelTranslation, writeNovelTranslation, initNovelTranslationCache, rewriteNovelTranslations } from '../lib/translateStore';
 import type { Comic, GlossaryTerm } from '../types';
 
@@ -180,6 +180,24 @@ export function NovelReader({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
+  // 分卷目录折叠：默认展开当前章所在卷；无卷的书退回平铺
+  const hasVolumes = chapters.some((c) => !!c.volume);
+  const [collapsedVols, setCollapsedVols] = useState<Set<string>>(() => new Set());
+  // 从书源重新导入以刷新分卷（在线小说）
+  const [refreshingVol, setRefreshingVol] = useState(false);
+  async function refreshVolumes() {
+    const src = comic.onlineSource;
+    if (!src || refreshingVol) return;
+    if (!window.confirm('将从此书的在线来源重新抓取章节与分卷（保留阅读进度和收藏），继续吗？')) return;
+    setRefreshingVol(true);
+    try {
+      await online.importBook(src.sourceKey, src.bookId, comic.id);
+      window.location.reload();
+    } catch (e) {
+      window.alert('更新失败：' + (e instanceof Error ? e.message : String(e)));
+      setRefreshingVol(false);
+    }
+  }
   const [chromeVisible, setChromeVisible] = useState(true); // 顶部/底部工具栏显隐（沉浸阅读）
   const [ratio, setRatio] = useState(initialRatio);
   const [html, setHtml] = useState('');
@@ -572,15 +590,64 @@ export function NovelReader({
 
       {tocOpen && (
         <div className="novel-toc" style={{ background: th.bar }}>
-          <div className="nv-toc-head">目录 · 共 {chapters.length} 章</div>
-          <div className="nv-toc-list">
-            {chapters.map((c, i) => (
-              <button key={c.id} className={`nv-toc-item ${i === chapterIndex ? 'on' : ''}`}
-                onClick={() => goChapter(i)}>
-                <span>{i + 1}.</span> {c.title}
+          <div className="nv-toc-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ flex: 1 }}>目录 · 共 {chapters.length} 章{hasVolumes ? ' · 按卷分组' : ''}</span>
+            {comic.onlineSource && (
+              <button className="nv-toc-refresh" disabled={refreshingVol} onClick={refreshVolumes}
+                title="从在线书源重新抓取章节与分卷（保留进度）">
+                {refreshingVol ? '更新中…' : '⟳ 更新分卷'}
               </button>
-            ))}
+            )}
           </div>
+          {hasVolumes ? (
+            <div className="nv-toc-volumes">
+              {(() => {
+                // 按卷连续分组，保留原始 index 用于跳转
+                const groups: { vol: string; items: { c: typeof chapters[number]; i: number }[] }[] = [];
+                chapters.forEach((c, i) => {
+                  const vol = c.volume || '正文';
+                  const last = groups[groups.length - 1];
+                  if (last && last.vol === vol) last.items.push({ c, i });
+                  else groups.push({ vol, items: [{ c, i }] });
+                });
+                return groups.map((g, gi) => {
+                  const collapsed = collapsedVols.has(g.vol);
+                  return (
+                    <div key={`${g.vol}-${gi}`} className="nv-toc-vol">
+                      <button className="nv-toc-vol-head" onClick={() => setCollapsedVols((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(g.vol)) next.delete(g.vol); else next.add(g.vol);
+                        return next;
+                      })}>
+                        <span className="nv-toc-vol-arrow">{collapsed ? '▸' : '▾'}</span>
+                        <span className="nv-toc-vol-name">{g.vol}</span>
+                        <span className="nv-toc-vol-count">{g.items.length}</span>
+                      </button>
+                      {!collapsed && (
+                        <div className="nv-toc-list">
+                          {g.items.map(({ c, i }) => (
+                            <button key={c.id} className={`nv-toc-item ${i === chapterIndex ? 'on' : ''}`}
+                              onClick={() => goChapter(i)}>
+                              <span>{i + 1}.</span> {c.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          ) : (
+            <div className="nv-toc-list">
+              {chapters.map((c, i) => (
+                <button key={c.id} className={`nv-toc-item ${i === chapterIndex ? 'on' : ''}`}
+                  onClick={() => goChapter(i)}>
+                  <span>{i + 1}.</span> {c.title}
+                </button>
+              ))}
+            </div>
+          )}
           {anchors.length > 0 && (
             <>
               <div className="nv-toc-head" style={{ marginTop: 10 }}>本章目录（原书索引） · {anchors.length}</div>

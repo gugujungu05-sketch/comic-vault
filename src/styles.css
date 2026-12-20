@@ -2746,6 +2746,22 @@ html, body, #root { overscroll-behavior-x: none; }
 .nv-toc-item:hover { background: rgba(128, 128, 128, .14); }
 .nv-toc-item.on { background: rgba(124, 108, 255, .22); font-weight: 700; }
 .nv-toc-item span { opacity: .6; margin-right: 4px; }
+/* 分卷目录（v133） */
+.nv-toc-volumes { display: flex; flex-direction: column; gap: 8px; }
+.nv-toc-vol { border: 1px solid rgba(128,128,128,.18); border-radius: 8px; overflow: hidden; }
+.nv-toc-vol-head {
+  display: flex; align-items: center; gap: 7px; width: 100%; text-align: left;
+  border: 0; background: rgba(128,128,128,.09); color: inherit; cursor: pointer;
+  font-size: 13px; font-weight: 700; padding: 9px 11px;
+}
+.nv-toc-vol-head:hover { background: rgba(128,128,128,.16); }
+.nv-toc-vol-arrow { flex: 0 0 auto; opacity: .7; font-size: 11px; }
+.nv-toc-vol-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-toc-vol-count { flex: 0 0 auto; font-size: 11px; opacity: .55; font-weight: 400; }
+.nv-toc-vol .nv-toc-list { padding: 6px; }
+.nv-toc-refresh { flex: 0 0 auto; border: 1px solid rgba(124,108,255,.5); background: rgba(124,108,255,.12); color: inherit; border-radius: 6px; font-size: 11px; padding: 4px 9px; cursor: pointer; }
+.nv-toc-refresh:hover { background: rgba(124,108,255,.24); }
+.nv-toc-refresh:disabled { opacity: .55; cursor: default; }
 /* 富文本 EPUB：按原书 CSS 排版的纸张容器（Shadow DOM 内为原书样式） */
 .novel-rich-paper {
   max-width: 820px; margin: 0 auto 26px; background: #fbfaf6; color: #262626;

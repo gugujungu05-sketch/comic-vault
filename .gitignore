@@ -28,3 +28,6 @@ models/
 
 # WorkBuddy 自动化同步用 GitHub token（禁止提交）
 .github-token
+
+# 桌面端打包产物（超大二进制，不入库）
+desktop/release2/
