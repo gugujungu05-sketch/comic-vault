@@ -42,6 +42,7 @@ export function ComicPage() {
   const [selChMode, setSelChMode] = useState(false);
   const [selCh, setSelCh] = useState<Record<string, boolean>>({});
   const [mergeUndoN, setMergeUndoN] = useState(0);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const addPagesRef = useMemo(() => ({ current: null as HTMLInputElement | null }), []);
   const { user } = useSession();
   const isOwner = !!user && (comic?.ownerId === user.id || comic?.createdBy === user.id);
@@ -181,8 +182,6 @@ export function ComicPage() {
       errorToast(err);
     }
   }
-
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   async function addChapter() {
     if (!comic) return;
