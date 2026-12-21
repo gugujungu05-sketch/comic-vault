@@ -3,12 +3,18 @@
  *
  * 1) 托管环境（*.app.workbuddy.host）要求每个请求都带 ?sharecode= 凭据，
  *    这里统一拦截同源请求并补上凭据，避免 <img>、动态 chunk 等 403 白屏。
- * 2) 缓存应用外壳，让「安装为应用 / 桌面软件」在断网时仍能打开界面。
- *
- * 重要：/api/ 数据请求永不缓存，保证软件与网站看到的始终是同一份实时数据。
+ * 2) 缓存策略（v138 提速 + 离线书架）：
+ *    - hash 化的应用外壳（/assets/、/icons/）：cache-first，二次打开秒开
+ *    - 图片资源（/api/files/、/api/thumbs/）：cache-first + 离线回退，
+ *      已加载过的封面与章节页断网也能看
+ *    - 导航 HTML：network-first（3s 超时回退缓存），保证离线能打开应用外壳
+ *    - 其它 /api/ 数据：纯代理不缓存，保证多端实时同步；
+ *      书架/详情/章节文本由前端 IndexedDB 快照提供离线能力
  */
-const CACHE = 'cv-shell-v137';
-const VERSION = '2.7.0.137.0';
+const CACHE = 'cv-shell-v138';
+const IMAGE_CACHE = 'cv-images-v138';
+const VERSION = '2.7.0.138.0';
+const MAX_IMAGE_ENTRIES = 400;
 let CODE = null;
 
 self.addEventListener('message', (event) => {
@@ -41,7 +47,8 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) => {
-        const old = keys.filter((k) => k !== CACHE);
+        const keep = new Set([CACHE, IMAGE_CACHE]);
+        const old = keys.filter((k) => !keep.has(k));
         hadOldCache = old.length > 0;
         return Promise.all(old.map((k) => caches.delete(k)));
       })
@@ -61,12 +68,41 @@ self.addEventListener('activate', (event) => {
 
 function isShellAsset(pathname) {
   return (
-    pathname.startsWith('/assets/') ||
-    pathname.startsWith('/comic-vault/assets/') ||
-    pathname.startsWith('/icons/') ||
-    pathname.startsWith('/comic-vault/icons/') ||
+    /^\/(?:comic-vault\/)?assets\//.test(pathname) ||
+    /^\/(?:comic-vault\/)?icons\//.test(pathname) ||
     /\.(?:js|css|woff2?|png|svg|ico|webp)$/i.test(pathname)
   );
+}
+
+function isImageData(pathname) {
+  return /^\/(?:comic-vault\/)?api\/(?:files|thumbs)\//.test(pathname);
+}
+
+/** 归一化缓存 key：去掉临时凭据参数，避免同一张图因 sharecode/cvtoken 不同重复缓存 */
+function canonicalKey(url) {
+  const u = new URL(url.toString());
+  u.searchParams.delete('sharecode');
+  u.searchParams.delete('cvtoken');
+  return u.toString();
+}
+
+async function putBounded(cache, key, res) {
+  await cache.put(key, res.clone()).catch(() => {});
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_IMAGE_ENTRIES) {
+      await Promise.all(
+        keys.slice(0, keys.length - MAX_IMAGE_ENTRIES).map((k) => cache.delete(k).catch(() => {})),
+      );
+    }
+  } catch { /* 忽略配额异常 */ }
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('sw-timeout')), ms)),
+  ]);
 }
 
 self.addEventListener('fetch', (event) => {
@@ -90,35 +126,47 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 接口请求保持纯代理，绝不缓存（数据实时互通的关键）
-  if (url.pathname.startsWith('/api/')) {
+  // 其它 /api/ 数据请求保持纯代理，绝不缓存（数据实时互通的关键）
+  if (url.pathname.startsWith('/api/') && !isImageData(url.pathname)) {
     if (!needsCode) return;
     event.respondWith(fetch(new Request(url.toString(), request)));
     return;
   }
 
-  // 页面与静态资源：network-first，离线时回落缓存
   const target = needsCode ? new Request(url.toString(), request) : request;
+  const key = canonicalKey(url);
+  const isNav = request.mode === 'navigate';
+  const cacheFirst = isImageData(url.pathname) || (isShellAsset(url.pathname) && !isNav);
+
   event.respondWith(
     (async () => {
       let cache = null;
       try {
-        cache = await caches.open(CACHE);
+        cache = await caches.open(isImageData(url.pathname) ? IMAGE_CACHE : CACHE);
       } catch {
         /* 隐私模式下缓存不可用 */
       }
+
+      // cache-first：hash 资源与图片命中即返回，无需等待网络
+      if (cacheFirst && cache) {
+        const hit = (await cache.match(key)) || (await cache.match(request));
+        if (hit) return hit;
+      }
+
       try {
-        const res = await fetch(target);
-        if (res && res.ok && cache && (isShellAsset(url.pathname) || request.mode === 'navigate')) {
-          await cache.put(target, res.clone()).catch(() => {});
+        // 明确断网时直接走缓存，不必等 network-first 的 3 秒超时
+        if (self.navigator.onLine === false) throw new Error('sw-offline');
+        const res = await (isNav ? withTimeout(fetch(target), 3000) : fetch(target));
+        if (res && res.ok && cache && (cacheFirst || isNav)) {
+          await putBounded(cache, key, res).catch(() => {});
         }
         return res;
       } catch {
         if (cache) {
-          const hit = (await cache.match(target)) || (await cache.match(request));
+          const hit = (await cache.match(key)) || (await cache.match(request)) || (await cache.match(target));
           if (hit) return hit;
         }
-        if (request.mode === 'navigate') {
+        if (isNav) {
           const html =
             '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>暂时无法连接 · 漫画库</title>' +
             '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;' +
@@ -126,7 +174,7 @@ self.addEventListener('fetch', (event) => {
             '.c{max-width:520px}h1{font-size:22px}p{color:#97a1b6}' +
             'button{margin-top:18px;padding:10px 18px;border:0;border-radius:9px;background:#7c6cff;color:#fff;font-size:14px;cursor:pointer}' +
             '</style></head><body><div class="c"><h1>暂时连不上 ComicVault 服务器</h1>' +
-            '<p>请检查网络后重试。漫画与账号数据都保存在服务器端，恢复连接后重新加载即可，不会丢失。</p>' +
+            '<p>请检查网络后重试。书架已保存在本机，恢复连接后重新加载即可同步，不会丢失。</p>' +
             '<button onclick="location.reload()">重新连接</button></div></body></html>';
           return new Response(html, {
             status: 200,

@@ -11,6 +11,16 @@ interface SessionValue {
   setUser: (u: User | null) => void;
 }
 
+const USER_CACHE_KEY = 'cv-user-cache';
+
+function cachedUser(): User | null {
+  try {
+    return JSON.parse(localStorage.getItem(USER_CACHE_KEY) || 'null') as User | null;
+  } catch {
+    return null;
+  }
+}
+
 const Ctx = createContext<SessionValue>({
   user: null,
   loading: true,
@@ -35,8 +45,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUser(s.user);
       setNeedsSetup(s.needsSetup);
       setCodeLogin(s.codeLogin);
+      try {
+        if (s.user) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(s.user));
+        else localStorage.removeItem(USER_CACHE_KEY);
+      } catch { /* 忽略配额 */ }
     } catch {
-      setUser(null);
+      // 断网 / 服务器暂不可用时不能清空登录态：恢复上次缓存的用户，
+      // 否则书架会直接落回「未登录」引导页，本地离线快照永远没机会显示。
+      setUser(cachedUser());
     } finally {
       setLoading(false);
     }

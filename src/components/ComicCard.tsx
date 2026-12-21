@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Icon } from './Icon';
 import CoverImage from './CoverImage';
+import { coverThumbUrl } from '../lib/util';
 import type { ComicSummary } from '../types';
 
 export function ComicCard({
@@ -32,7 +33,7 @@ export function ComicCard({
         {isNovel ? (
           // 小说用独立「书籍」样式：书脊 + 书名 + 作者排版，不套漫画的逐页封面
           <div className="novel-cover-art" title={comic.title}>
-            {comic.coverUrl && <img className="novel-cover-bg" src={comic.coverUrl} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+            {comic.coverUrl && <img className="novel-cover-bg" src={coverThumbUrl(comic.coverUrl)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
             <div className="novel-cover-spine" />
             <div className="novel-cover-text">
               <span className="novel-cover-kicker">小 说</span>
@@ -42,7 +43,7 @@ export function ComicCard({
             </div>
           </div>
         ) : (
-          <CoverImage src={comic.coverUrl || undefined} title={comic.title} />
+          <CoverImage src={coverThumbUrl(comic.coverUrl) || undefined} title={comic.title} />
         )}
         <div className="cover-badge">
           <span className="badge">{comic.chapterCount} 章</span>

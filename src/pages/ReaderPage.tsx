@@ -7,6 +7,7 @@ import { NovelReader } from '../components/NovelReader';
 import { ExportDialog } from '../components/ExportDialog';
 import { Icon } from '../components/Icon';
 import { useErrorToast } from '../components/Toasts';
+import { loadComicSnapshot, saveComicSnapshot } from '../lib/offlineStore';
 
 export function ReaderPage() {
   const { id } = useParams();
@@ -18,13 +19,23 @@ export function ReaderPage() {
 
   useEffect(() => {
     if (!id) return;
+    let alive = true;
     api
       .get(id)
-      .then(setComic)
-      .catch((err) => {
-        errorToast(err, '加载失败');
-        navigate('/');
+      .then((c) => {
+        if (!alive) return;
+        setComic(c);
+        saveComicSnapshot(c);
+      })
+      .catch(async (err) => {
+        const snap = await loadComicSnapshot(id);
+        if (snap && alive) setComic(snap);
+        else if (alive) {
+          errorToast(err, '加载失败');
+          navigate('/');
+        }
       });
+    return () => { alive = false; };
   }, [id]);
 
   if (!comic) {

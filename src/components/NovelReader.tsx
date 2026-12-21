@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, absoluteUrl, mediaUrl, translation, online } from '../lib/api';
 import { readNovelTranslation, writeNovelTranslation, initNovelTranslationCache, rewriteNovelTranslations } from '../lib/translateStore';
+import { loadChapterSnapshot, saveChapterSnapshot } from '../lib/offlineStore';
 import type { Comic, GlossaryTerm } from '../types';
 
 /**
@@ -313,6 +314,7 @@ export function NovelReader({
         if (!alive) return;
         setText(r.text || '');
         setHtml(r.html || '');
+        void saveChapterSnapshot(comic.id, chapter.id, { text: r.text || '', html: r.html || '' });
         if (continuousRef.current) {
           // 连续模式首次进入：先把当前章挂上，再预取下一章，保证「第一章就能连着读」
           setSegments([{ idx: chapterIndex, text: r.text || '', html: r.html }]);
@@ -320,7 +322,18 @@ export function NovelReader({
         // 解析本章富文本里的标题锚点（<h1-6 id> 与 <a name>），供「本章目录」点击跳转
         setAnchors(parseAnchors(r.html || ''));
       })
-      .catch(() => { if (alive) setText('（正文加载失败，请返回重试）'); })
+      .catch(async () => {
+        const snap = await loadChapterSnapshot(comic.id, chapter.id);
+        if (!alive) return;
+        if (snap) {
+          setText(snap.text || '');
+          setHtml(snap.html || '');
+          if (continuousRef.current) setSegments([{ idx: chapterIndex, text: snap.text || '', html: snap.html }]);
+          setAnchors(parseAnchors(snap.html || ''));
+        } else {
+          setText('（正文加载失败，请返回重试）');
+        }
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [comic.id, chapter?.id]);
