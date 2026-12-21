@@ -58,10 +58,12 @@ import { storePage } from './page-store.js';
 import { snapshotChapter, undoChapter, undoStatus, clearUndo, snapshotChapterMerge, undoChapterMerge, mergeUndoStatus } from './page-undo.js';
 import { recordActivity, recordUpload } from './activity.js';
 import { registerDiscovery, ensureSamples, APP_VERSION } from './discovery.js';
+import { gzipResponses } from './compress.js';
 
 const app = express();
 // 识别反向代理（Cloudflare Tunnel 等）转发的 https 协议，让会话 cookie 正确置 secure
 app.set('trust proxy', true);
+app.use(gzipResponses);
 const PORT = Number(process.env.PORT || 8787);
 const ALLOW_FS_IMPORT = process.env.CV_ALLOW_FS_IMPORT !== '0';
 
@@ -2853,6 +2855,28 @@ app.get('/api/files/:comicId/:chapterId/:file', assetGuard, async (req, res) => 
     res.setHeader('Content-Type', FONT_MIME[ext]);
     return res.sendFile(full);
   }
+  // 按需缩略图：书架封面原图动辄 3MB，首屏 10 张就是 7MB。
+  // 前端给书架封面加 ?w=360，这里生成并落盘 WebP 缩略图（sharp 不可用时自动回退原图）。
+  const wantW = Number(req.query.w || 0);
+  if (wantW > 0 && /\.(jpe?g|png|webp|gif|bmp|avif|heif|heic|tiff?)$/i.test(file)) {
+    const w = Math.min(1200, Math.max(120, Math.round(wantW)));
+    const smallPath = path.join(STORE_DIR, comicId, '_thumbs', chapterId, `${file}.w${w}.webp`);
+    try {
+      let data = fs.existsSync(smallPath) ? await fsp.readFile(smallPath) : null;
+      if (!data) {
+        const out = await thumbnail(await fsp.readFile(full), w);
+        if (out) {
+          await fsp.mkdir(path.dirname(smallPath), { recursive: true });
+          await fsp.writeFile(smallPath, out).catch(() => {});
+          data = out;
+        }
+      }
+      if (data) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return res.type('image/webp').send(data);
+      }
+    } catch { /* 转码失败则继续走原图逻辑 */ }
+  }
   if (/\.(jpe?g|png|webp|gif|bmp|avif|heif|heic|tiff?)$/i.test(file)) {
     try {
       if (ext === '.avif' || ext === '.heif' || ext === '.heic' || !looksLikeImage(await fsp.readFile(full).catch(() => Buffer.alloc(0)))) {
@@ -2882,22 +2906,40 @@ app.get('/api/thumbs/:comicId/:chapterId/:file', assetGuard, (req, res) => {
 
 /* ------------------------------ 设置与统计 ------------------------------ */
 
+// dirStats 需要递归 stat 整个存储目录（数万文件、十几 GB），每次请求都要 2 秒，
+// 曾把书架首屏的 Promise.all 整个拖慢。缓存 30 秒，统计数字短暂滞后可接受。
+let statsCache = null;
+const STATS_TTL = 30_000;
+
 app.get('/api/stats', async (req, res) => {
-  const db = loadDb();
-  const pageCount = db.comics.reduce(
-    (n, c) => n + (c.chapters || []).reduce((m, ch) => m + (ch.pages?.length || 0), 0),
-    0,
-  );
-  const stats = await dirStats(STORE_DIR);
-  res.json({
-    comicCount: db.comics.length,
-    chapterCount: db.comics.reduce((n, c) => n + (c.chapters?.length || 0), 0),
-    pageCount,
-    storageBytes: stats.size,
-    storageFiles: stats.files,
-    hasSharp,
-    archiveEngine: await engineStatus(),
-  });
+  try {
+    if (statsCache && Date.now() - statsCache.at < STATS_TTL) return res.json(statsCache.data);
+    if (statsCache?.pending) return res.json(await statsCache.pending);
+    const pending = (async () => {
+      const db = loadDb();
+      const pageCount = db.comics.reduce(
+        (n, c) => n + (c.chapters || []).reduce((m, ch) => m + (ch.pages?.length || 0), 0),
+        0,
+      );
+      const stats = await dirStats(STORE_DIR);
+      return {
+        comicCount: db.comics.length,
+        chapterCount: db.comics.reduce((n, c) => n + (c.chapters?.length || 0), 0),
+        pageCount,
+        storageBytes: stats.size,
+        storageFiles: stats.files,
+        hasSharp,
+        archiveEngine: await engineStatus(),
+      };
+    })();
+    statsCache = { at: 0, pending };
+    const data = await pending;
+    statsCache = { at: Date.now(), data };
+    res.json(data);
+  } catch {
+    statsCache = null;
+    res.status(500).json({ error: '统计失败' });
+  }
 });
 
 app.put('/api/settings', (req, res) => {

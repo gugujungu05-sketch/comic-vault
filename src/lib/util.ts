@@ -153,6 +153,15 @@ export function debounce<F extends (...args: never[]) => void>(fn: F, wait = 300
   };
 }
 
+/** 书架封面缩略图地址：原图动辄 3MB，服务端按需生成 WebP 小图（仅对 /api/files 生效） */
+export function coverThumbUrl(url: string | null | undefined, width = 360): string {
+  if (!url) return '';
+  if (/\/api\/files\//.test(url) && !/[?&]w=/.test(url)) {
+    return `${url}${url.includes('?') ? '&' : '?'}w=${width}`;
+  }
+  return url;
+}
+
 export const SHARE_CODE_KEY = 'cv-sharecode';
 
 /** 取当前凭据：地址栏 > localStorage > sessionStorage */
@@ -342,7 +351,7 @@ function showUpdateBanner() {
   bar.id = 'cv-update-banner';
   bar.setAttribute('role', 'status');
   bar.innerHTML =
-    '<span class="cv-upd-text">发现新版本：已修复小说白底/滑动跳页、详情页空白、阅读器目录跳转等问题，更新后生效</span>' +
+    '<span class="cv-upd-text">发现新版本：网站加载大幅提速（gzip + 封面缩略图 + 缓存优先），书架支持断网离线阅读，更新后生效</span>' +
     '<button type="button" class="cv-upd-btn">立即更新</button>' +
     '<button type="button" class="cv-upd-close" aria-label="稍后">×</button>';
   const apply = async () => {

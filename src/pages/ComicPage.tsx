@@ -10,6 +10,7 @@ import { ShareDialog } from '../components/ShareDialog';
 import { PageEditor } from '../components/PageEditor';
 import { useErrorToast, useToast } from '../components/Toasts';
 import { copyText, formatDate } from '../lib/util';
+import { loadComicSnapshot, saveComicSnapshot } from '../lib/offlineStore';
 import { useSession } from '../lib/session';
 import {
   jobsFromComic, chapterTranslatedCount, subscribeTranslations,
@@ -57,6 +58,7 @@ export function ComicPage() {
       const c = await api.get(id);
       if (!mountedRef.current) return;
       setComic(c);
+      saveComicSnapshot(c);
       // 详情主体（封面/章节列表/观看按钮）立即显示。
       // 「撤销」按钮状态属于次要信息：改为后台异步加载，绝不能阻塞首屏——
       // 以前把每章 undoStatus 串在 Promise.all 里再 setLoading(false)，章节一多
@@ -87,7 +89,13 @@ export function ComicPage() {
     } catch (err) {
       if (!mountedRef.current) return;
       setLoading(false);
-      errorToast(err, '加载失败');
+      const snap = await loadComicSnapshot(id);
+      if (snap) {
+        setComic(snap);
+        toast('离线模式：显示本地书籍详情');
+      } else {
+        errorToast(err, '加载失败');
+      }
     }
   }
 

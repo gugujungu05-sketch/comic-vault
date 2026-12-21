@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1001;
     /** 独立客户端「多选导入」使用的原生文件选择器 */
     private static final int REQ_PICK_IMPORT = 1002;
-    private static final String APP_VERSION = "3.4.0.110.0";
+    private static final String APP_VERSION = "3.4.0.111.0";
     private static final String LOCAL_APP_URL = "file:///android_asset/app/index.html";
     /**
      * 网站同款界面（Vite 构建产物 dist/）打包进 APK 的 assets/site/，由本类在

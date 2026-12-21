@@ -10,7 +10,8 @@ import { ShareDialog } from '../components/ShareDialog';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { useErrorToast, useToast } from '../components/Toasts';
 import { useSession } from '../lib/session';
-import { formatBytes } from '../lib/util';
+import { coverThumbUrl, formatBytes } from '../lib/util';
+import { isOffline, loadLatestShelfSnapshot, loadShelfSnapshot, loadStatsSnapshot, saveShelfSnapshot, saveStatsSnapshot } from '../lib/offlineStore';
 
 type SortKey = 'updated' | 'title' | 'pages' | 'created';
 
@@ -38,18 +39,41 @@ export function LibraryPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkTag, setBulkTag] = useState('');
+  const [offline, setOffline] = useState(() => isOffline());
 
   async function load() {
     if (!user) {
+      const snap = await loadLatestShelfSnapshot();
+      if (snap?.comics?.length) {
+        setComics(snap.comics);
+        setStats(snap.stats ?? (await loadStatsSnapshot()));
+        setOffline(true);
+      } else {
+        setComics([]);
+      }
       setLoading(false);
       return;
     }
     try {
-      const [list, st] = await Promise.all([api.list(), api.stats()]);
+      // 先渲染书架，统计（全盘扫目录）放后台，绝不能拖慢首屏
+      const list = await api.list();
       setComics(list.comics);
-      setStats(st);
+      setOffline(false);
+      saveShelfSnapshot(user.id, list.comics);
+      api.stats().then((st) => {
+        setStats(st);
+        saveStatsSnapshot(st);
+        saveShelfSnapshot(user.id, list.comics, st);
+      }).catch(() => {});
     } catch (err) {
-      errorToast(err, '加载失败');
+      const snap = await loadShelfSnapshot(user.id);
+      if (snap?.comics?.length) {
+        setComics(snap.comics);
+        setStats(snap.stats ?? (await loadStatsSnapshot()));
+        setOffline(true);
+      } else {
+        errorToast(err, '加载失败');
+      }
     } finally {
       setLoading(false);
     }
@@ -57,7 +81,18 @@ export function LibraryPage() {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [user?.id]);
+
+  useEffect(() => {
+    const onOffline = () => setOffline(true);
+    const onOnline = () => { setOffline(false); load(); };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [user?.id]);
 
   // 打开书架时检查在线书源自动更新（内置定时自检 + 热修复已在服务端运行）：
   // 对比上次快照，若有源恢复/新失效则提示一次；用 localStorage 节流，避免每次进书架都打扰。
@@ -321,6 +356,13 @@ export function LibraryPage() {
         </div>
       )}
 
+      {offline && (
+        <div className="offline-banner" role="status">
+          <span>离线模式 · 正在显示本地书架（已读章节与已加载封面可继续查看）</span>
+          <button className="btn sm" onClick={() => load()}>重试连接</button>
+        </div>
+      )}
+
       {loading ? (
         <div className="empty">
           <Icon name="spinner" size={26} className="spin" />
@@ -390,7 +432,7 @@ export function LibraryPage() {
                 </button>
               )}
               <div className="chapter-thumb">
-                {c.coverUrl && <img src={c.coverUrl} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+                {c.coverUrl && <img src={coverThumbUrl(c.coverUrl)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
               </div>
               <div className="chapter-main">
                 <div className="chapter-title">

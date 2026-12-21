@@ -4400,3 +4400,6 @@ html, body, #root { overscroll-behavior-x: none; }
 /* v133 检索详情：争议作品说明 */
 .detail-controversy { display: flex; align-items: flex-start; gap: 7px; margin: 10px 0; padding: 9px 11px; border-radius: 8px; font-size: 12px; line-height: 1.5; color: #b45309; background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); }
 .detail-controversy svg { flex: 0 0 auto; margin-top: 1px; }
+
+/* v138 离线书架提示条 */
+.offline-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 9px 13px; border-radius: 9px; font-size: 12px; line-height: 1.5; color: var(--warn, #f59e0b); background: rgba(245,158,11,.10); border: 1px solid rgba(245,158,11,.32); }
