@@ -35,10 +35,37 @@ self.addEventListener('install', (event) => {
   try {
     const fromUrl = new URL(self.location.href).searchParams.get('sharecode');
     if (fromUrl) CODE = fromUrl;
-  } catch {
-    /* 忽略 */
-  }
-  self.skipWaiting();
+  } catch { /* 忽略 */ }
+
+  // 首次打开时 SW 尚未接管页面，导航/JS/CSS 不会经过 fetch 事件，
+  // 必须在 install 阶段主动预缓存应用外壳，否则第一次断网就没有外壳可用。
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(CACHE);
+      const scopeUrl = new URL(self.registration.scope);
+      const htmlUrl = new URL(scopeUrl.pathname, self.location.origin);
+      if (CODE) htmlUrl.searchParams.set('sharecode', CODE);
+      const htmlRes = await fetch(htmlUrl.toString());
+      if (htmlRes.ok) {
+        const text = await htmlRes.clone().text();
+        await cache.put(canonicalKey(htmlUrl), htmlRes.clone());
+        // index.html 里 CSS/JS 由内联脚本动态注入：CSS=["..."],JS=["..."]
+        const refs = new Set();
+        for (const m of text.matchAll(/["'](\/[^"']+\.(?:js|css))["']/g)) refs.add(m[1]);
+        for (const m of text.matchAll(/(?:href|src)="([^"]+\.(?:js|css))"/g)) refs.add(m[1]);
+        for (const ref of refs) {
+          const u = new URL(ref, htmlUrl);
+          if (u.origin !== self.location.origin) continue;
+          if (CODE && !u.searchParams.has('sharecode')) u.searchParams.set('sharecode', CODE);
+          try {
+            const r = await fetch(u.toString());
+            if (r.ok) await cache.put(canonicalKey(u), r);
+          } catch { /* 单个资源失败不影响外壳 */ }
+        }
+      }
+    } catch { /* 安装预缓存失败不阻塞 SW 安装 */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
