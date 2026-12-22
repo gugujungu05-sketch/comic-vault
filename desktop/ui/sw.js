@@ -11,9 +11,9 @@
  *    - 其它 /api/ 数据：纯代理不缓存，保证多端实时同步；
  *      书架/详情/章节文本由前端 IndexedDB 快照提供离线能力
  */
-const CACHE = 'cv-shell-v138';
+const CACHE = 'cv-shell-v139';
 const IMAGE_CACHE = 'cv-images-v138';
-const VERSION = '2.7.0.138.0';
+const VERSION = '2.7.0.139.0';
 const MAX_IMAGE_ENTRIES = 400;
 let CODE = null;
 

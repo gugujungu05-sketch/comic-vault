@@ -428,56 +428,68 @@ explore = [
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
         load: async (keyword, options, page) => {
-            let url = `https://www.yamibo.com/search/manga?SearchForm%5Bkeyword%5D=${encodeURIComponent(keyword)}&page=${page}`;
-    let res = await Network.get(url, {
-        headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/114.0"
-        }
-    });
-
-    if (res.status !== 200) {
-        throw `Invalid status code: ${res.status}`;
-    }
-
-    let document = new HtmlDocument(res.body);
-    // 获取最大页数
-    let lastPageElement = document.querySelector('li.last > a');
-    let maxPage = lastPageElement ? parseInt(lastPageElement.attributes['data-page']) + 1 : 1;
-    // 提取漫画列表
-    let mangaList = [];
-                // 获取所有漫画行
-                let rows = document.querySelectorAll('tr[data-key]');
-                rows.forEach(row => {
-                    // 提取信息
-                    let href = row.querySelector('a').attributes['href'];
-                    // 提取最后的数字作为 id
-                    let rawId = href.match(/\/manga\/(\d+)$/)[1];
-                    // 补零处理 - 确保id是3位数
-                    let id = rawId.padStart(3, '0');
-                    let title = row.querySelector('a').text;
-
-                    // 获取更新时间作为描述
-                    let updateTime = row.querySelector('td:last-child').text.trim();
-
-                    // 构建封面 URL
-                    let cover = `https://www.yamibo.com/coverm/000/000/${id}.jpg`;
-
-                    // 构建漫画对象
-                    let manga = {
-                        id: id,
-                        title: title,
-                        cover: cover, // 使用有效封面或默认封面
+            // 站点 /search/manga 已改为强制登录，游客直接跳到登录页导致搜索 0 条；
+            // /manga/list 免登录且可翻页（每页 50 条，全站仅数页），
+            // 并发拉全量列表后按标题/作者本地过滤，既不用登录也不会漏结果。
+            const headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/114.0"
+            };
+            const parseRows = (html) => {
+                const document = new HtmlDocument(html);
+                const out = [];
+                document.querySelectorAll('tr[data-key]').forEach(row => {
+                    const link = row.querySelector('a');
+                    if (!link) return;
+                    const href = String(link.attributes['href'] || '');
+                    const m = href.match(/\/manga\/(\d+)/);
+                    if (!m) return;
+                    const id = m[1];
+                    const cells = row.querySelectorAll('td');
+                    const title = String(link.text || '').trim();
+                    const author = cells.length > 2 ? String(cells[2].text || '').trim() : '';
+                    const updateTime = cells.length ? String(cells[cells.length - 1].text || '').trim() : '';
+                    out.push({
+                        id,
+                        title,
+                        author,
+                        cover: `https://www.yamibo.com/coverm/000/000/${id}.jpg`,
                         tags: [],
-                        description: `更新于: ${updateTime}`
-                    };
-
-                    mangaList.push(manga);
+                        description: `更新于: ${updateTime}`,
+                    });
                 });
-
-                return {
-                    comics: mangaList,
-                    maxPage: maxPage // 从分页信息可以看出总共8页
-                };
+                return out;
+            };
+            const firstUrl = `${this.baseUrl}/manga/list?page=1&per-page=50`;
+            const first = await Network.get(firstUrl, { headers });
+            if (first.status !== 200) throw `Invalid status code: ${first.status}`;
+            const firstDoc = new HtmlDocument(first.body);
+            const lastPageLink = firstDoc.querySelector('li.last > a');
+            let maxPage = 5;
+            if (lastPageLink) {
+                const m = String(lastPageLink.attributes['href'] || '').match(/page=(\d+)/);
+                if (m) maxPage = Math.min(20, Math.max(1, parseInt(m[1]) || 1));
+            }
+            let all = parseRows(first.body);
+            if (maxPage > 1) {
+                const rest = await Promise.all(
+                    Array.from({ length: maxPage - 1 }, (_, i) =>
+                        Network.get(`${this.baseUrl}/manga/list?page=${i + 2}&per-page=50`, { headers })
+                            .then(r => r.status === 200 ? parseRows(r.body) : [])
+                            .catch(() => [])
+                    )
+                );
+                for (const rows of rest) all = all.concat(rows);
+            }
+            const seen = new Set();
+            const kw = String(keyword || '').trim().toLowerCase();
+            const comics = [];
+            for (const c of all) {
+                if (seen.has(c.id)) continue;
+                seen.add(c.id);
+                if (kw && !String(c.title).toLowerCase().includes(kw) && !String(c.author || '').toLowerCase().includes(kw)) continue;
+                comics.push(c);
+            }
+            return { comics, maxPage: 1 };
         },
 
         /**

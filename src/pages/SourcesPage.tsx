@@ -62,6 +62,8 @@ export default function SourcesPage() {
   const [kw, setKw] = useState('');
   const [searchMode, setSearchMode] = useState<'fuzzy' | 'exact'>('fuzzy');
   const [searching, setSearching] = useState(false);
+  /** v139 增量搜索进度：边搜边显示，不再等最慢的源 */
+  const [searchProgress, setSearchProgress] = useState<{ done: number; total: number } | null>(null);
   const [results, setResults] = useState<SourceSearchItem[]>([]);
   const [discoverTabs, setDiscoverTabs] = useState<{ index: number; title: string }[]>([]);
   const [discoverTab, setDiscoverTab] = useState(0);
@@ -251,6 +253,48 @@ export default function SourcesPage() {
   /** 结果前端再过一道屏蔽：聚合模式结果在本地合并、抽奖书池在服务端过滤，这里统一兜底 */
   const shownResults = useMemo(() => results.filter((it) => !blockedTags.isBlocked(it.tags, viewBlocked)), [results, viewBlocked]);
 
+  /** v139 增量跨源搜索：受控并发（16 路）+ 单源 9s 超时 + 每完成一个源立即渲染，
+   *  不再用 Promise.all 等 96 个源里最慢的那个（以前经常卡几十秒一片空白）。 */
+  async function searchIncremental(targets: SourceInfo[], query: string, seq: number, mode: 'fuzzy' | 'exact' = 'fuzzy') {
+    const seen = new Set<string>();
+    const merged: SourceSearchItem[] = [];
+    let done = 0;
+    let idx = 0;
+    const q = query.toLowerCase().replace(/\s+/g, '');
+    setSearchProgress({ done: 0, total: targets.length });
+    async function worker() {
+      while (idx < targets.length) {
+        const s = targets[idx++];
+        let items: SourceSearchItem[] = [];
+        try {
+          const r = await sourcesApi.search(s.id, query, 1, blockedTags.get(s.id), 9000);
+          items = r.items || [];
+        } catch { /* 单源失败/超时不影响其它源 */ }
+        if (seq !== loadSeqRef.current) return;
+        const adds: SourceSearchItem[] = [];
+        for (const it of items) {
+          const key = `${String(it.title || '').trim()}|${String(it.author || '')}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          if (mode === 'exact' && String(it.title || '').toLowerCase().replace(/\s+/g, '') !== q) continue;
+          adds.push({ ...it, sourceId: s.id, sourceName: s.name });
+        }
+        if (adds.length) {
+          merged.push(...adds);
+          setResults([...merged]);
+        }
+        done++;
+        setSearchProgress({ done, total: targets.length });
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(16, targets.length) }, () => worker()));
+    if (seq !== loadSeqRef.current) return;
+    setSearchProgress(null);
+    setSearched(true);
+    if (!merged.length) toast(mode === 'exact' ? '精准搜索无完全匹配，试试模糊搜索' : '没有搜到结果，试试别的关键词或换个书源');
+    else if (targets.length > 1) toast(`已搜索 ${targets.length} 个来源，找到 ${merged.length} 个结果`);
+  }
+
   /** 点击结果卡片上的标签 → 按该标签搜索同类作品（所有源通用：标签作关键词） */
   function searchByTag(tag: string) {
     setKw(tag);
@@ -267,23 +311,8 @@ export default function SourcesPage() {
     resetToList();
     setResults([]);
     try {
-      const rs = await Promise.all(targets.map((s) =>
-        sourcesApi.search(s.id, tag, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
-      ));
-      if (seq !== loadSeqRef.current) return;
-      const seen = new Set<string>();
-      const merged: SourceSearchItem[] = [];
-      for (let i = 0; i < rs.length; i++) {
-        for (const it of rs[i].items || []) {
-          const key = `${it.title.trim()}|${it.author || ''}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
-        }
-      }
-      setResults(merged);
-      setSearchMode('fuzzy');
-      if (!merged.length) toast(`没有找到标签「${tag}」相关的作品`);
+      await searchIncremental(targets, tag, seq, 'fuzzy');
+      if (seq === loadSeqRef.current) setSearchMode('fuzzy');
     } catch (err) {
       if (seq === loadSeqRef.current) errorToast(err, '按标签搜索失败');
     } finally {
@@ -386,25 +415,17 @@ export default function SourcesPage() {
     setActiveId(ALL_SOURCES);
     // 等 state 生效后再触发跨源搜索
     window.setTimeout(() => {
+      const seq = ++loadSeqRef.current;
       setSearching(true);
       setResults([]);
       void (async () => {
         // 检索页直达：漫画源和小说源都搜，确保小说/漫画都能命中
         const targets = list.filter((s) => s.id !== ALL_SOURCES);
-        const rs = await Promise.all(targets.map((s) =>
-          sourcesApi.search(s.id, directQuery, 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
-        ));
-        const seen = new Set<string>(); const merged: SourceSearchItem[] = [];
-        for (let i = 0; i < rs.length; i++) for (const it of (rs[i].items || [])) {
-          const key = `${it.title.trim()}|${it.author || ''}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
+        try {
+          await searchIncremental(targets, directQuery, seq, 'fuzzy');
+        } finally {
+          if (seq === loadSeqRef.current) setSearching(false);
         }
-        setResults(merged);
-        setSearched(true);
-        setSearching(false);
-        toast(merged.length ? `在线来源找到 ${merged.length} 个「${directQuery}」相关结果` : '在线来源暂未找到这本书，可换个关键词');
       })();
     }, 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -449,6 +470,10 @@ export default function SourcesPage() {
         type Disco = Awaited<ReturnType<typeof sourcesApi.discover>>;
         const sources = tabSources;
         const seen = new Set<string>();
+        // v139：聚合发现最多 300 张卡片、每源最多 12 张。
+        // 之前 91 源 × 50 条一次渲染 4000+ 张卡片，DOM 与封面图片直接把页面拖卡。
+        const MAX_AGG_ITEMS = 300;
+        const PER_SOURCE = 12;
         const tabsSeen: NonNullable<Disco['tabs']> = [];
         setDiscoverMaxPage(1);
         setDiscoverTab(tab);
@@ -465,12 +490,13 @@ export default function SourcesPage() {
           // 按源批量去重后一次性追加，减少 setState 次数
           const add: SourceSearchItem[] = [];
           for (const it of r.items || []) {
+            if (add.length >= PER_SOURCE) break;
             const key = it.title.trim();
             if (seen.has(key)) continue;
             seen.add(key);
             add.push({ ...it, sourceId: s.id, sourceName: s.name });
           }
-          if (add.length) setResults((prev) => [...prev, ...add]);
+          if (add.length) setResults((prev) => prev.length >= MAX_AGG_ITEMS ? prev : [...prev, ...add]);
           if (r.tabs?.length && !tabsSeen.length) { tabsSeen.push(...r.tabs); setDiscoverTabs(r.tabs); }
           if ((r.maxPage || 1) > 1) setDiscoverMaxPage((m) => Math.max(m, r.maxPage || 1));
         }));
@@ -537,30 +563,7 @@ export default function SourcesPage() {
     resetToList();
     setResults([]);
     try {
-      const rs = await Promise.all(targets.map((s) =>
-        sourcesApi.search(s.id, kw.trim(), 1, blockedTags.get(s.id)).catch(() => ({ items: [] as SourceSearchItem[] })),
-      ));
-      if (seq !== loadSeqRef.current) return;
-      const seen = new Set<string>();
-      const merged: SourceSearchItem[] = [];
-      for (let i = 0; i < rs.length; i++) {
-        for (const it of rs[i].items || []) {
-          const key = `${it.title.trim()}|${it.author || ''}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          merged.push({ ...it, sourceId: targets[i].id, sourceName: targets[i].name });
-        }
-      }
-      // 精准模式：只保留标题与关键词完全一致（忽略大小写/空白）的结果；
-      // 模糊模式：保留源站返回的全部结果（默认，包含匹配）。
-      const q = kw.trim().toLowerCase().replace(/\s+/g, '');
-      const finalResults = mode === 'exact'
-        ? merged.filter((it) => String(it.title || '').toLowerCase().replace(/\s+/g, '') === q)
-        : merged;
-      setResults(finalResults);
-      setSearched(true);
-      if (!finalResults.length) toast(mode === 'exact' ? '精准搜索无完全匹配，试试模糊搜索' : '没有搜到结果，试试别的关键词或换个书源');
-      else if (isAll) toast(`合并 ${targets.length} 个来源，找到 ${finalResults.length} 个结果`);
+      await searchIncremental(targets, kw.trim(), seq, mode);
     } catch (err) {
       if (seq === loadSeqRef.current) errorToast(err, '搜索失败');
     } finally {
@@ -1235,6 +1238,11 @@ export default function SourcesPage() {
               {searchMode === 'exact' ? '🎯 精准' : '🔍 模糊'}
             </button>
           </div>
+          {searching && searchProgress && (
+            <div className="muted" style={{ margin: '-10px 0 14px', fontSize: 12 }}>
+              正在搜索 {searchProgress.done}/{searchProgress.total} 个来源 · 已找到 {shownResults.length} 条（边搜边显示）
+            </div>
+          )}
 
           {/* 发现分类（未搜索时显示）：手机端横向滚动单行，避免铺满首屏 */}
           {!searched && !detail && !!discoverTabs.length && (

@@ -1135,11 +1135,29 @@ export function registerSources(app) {
   });
 
   // 搜索（短时缓存：同一关键词重复搜索秒回，降低站点压力与等待）
+  // v139 提速：单源超时可控（默认 9s，不再等 30s×2 次重试）；失败也短缓存避免反复卡住；
+  // 首页结果偏少时自动补抓 2~3 页并去重合并，解决「每个源只搜到三五个」的问题。
   const searchCache = new Map();
   const SEARCH_TTL = 3 * 60 * 1000;
+  const SEARCH_FAIL_TTL = 45 * 1000;
+  const DEFAULT_SEARCH_TIMEOUT = 9000;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const dedupeItems = (arr) => {
+    const seen = new Set();
+    const out = [];
+    for (const it of arr || []) {
+      const k = `${String(it.title || '').trim()}|${String(it.link || '').trim()}`;
+      if (!k.trim('|')) continue;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(it);
+    }
+    return out;
+  };
   router.get('/:id/search', async (req, res) => {
     const kw = String(req.query.kw || '').trim();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const timeout = Math.min(25000, Math.max(3000, Number(req.query.timeout) || DEFAULT_SEARCH_TIMEOUT));
     const blocked = blockedSetOf(req.query);
     if (!kw) return res.status(400).json({ error: '请输入搜索关键词' });
     const sck = `${req.params.id}:${kw}:${page}`;
@@ -1153,13 +1171,42 @@ export function registerSources(app) {
         return blocked.size ? full.filter((it) => !isTagBlocked(it.tags, blocked)) : full;
       })(),
     });
-    if (sh && now() - sh.t < SEARCH_TTL) return res.json({ ...applyBlock(sh.data), cached: true });
+    const cacheHit = sh && now() - sh.t < (sh.data.items?.length ? SEARCH_TTL : SEARCH_FAIL_TTL);
+    if (cacheHit) return res.json({ ...applyBlock(sh.data), cached: true });
     try {
       const js = jsInst;
       if (js) {
-        const items = await jsSearch(js, kw, page);
+        const work = (async () => {
+          let items = await jsSearch(js, kw, page);
+          // 首页命中不足时补页：很多源单页只有 10~20 条，或第一页只返回少量精确匹配
+          if (page === 1 && items.length > 0 && items.length < 12) {
+            const merged = dedupeItems(items);
+            for (const p of [2, 3]) {
+              const more = await Promise.race([
+                jsSearch(js, kw, p).catch(() => []),
+                sleep(3500).then(() => []),
+              ]);
+              if (!Array.isArray(more) || !more.length) break;
+              const before = merged.length;
+              for (const it of dedupeItems(more)) merged.push(it);
+              if (merged.length === before || merged.length >= 24) break;
+            }
+            items = dedupeItems(merged);
+          }
+          return items;
+        })();
+        // 超时不等待慢源；后台任务继续但不影响客户端响应
+        const items = await Promise.race([
+          work,
+          sleep(timeout).then(() => null),
+        ]);
+        if (items === null) {
+          if (sh) return res.json({ ...applyBlock(sh.data), cached: true, timeout: true });
+          return res.json({ items: [], url: '', timeout: true });
+        }
         const data = { items };
-        if (items.length) { searchCache.set(sck, { t: now(), data }); if (searchCache.size > 300) searchCache.delete(searchCache.keys().next().value); }
+        searchCache.set(sck, { t: now(), data });
+        if (searchCache.size > 400) searchCache.delete(searchCache.keys().next().value);
         return res.json(applyBlock(data));
       }
       const source = allSources().find((s) => s.id === req.params.id);
@@ -1177,6 +1224,8 @@ export function registerSources(app) {
       });
       res.json({ items, url });
     } catch (err) {
+      // 失败也写入短缓存，避免聚合搜索时同一个坏源每次都卡满超时
+      searchCache.set(sck, { t: now(), data: { items: [], url: '' } });
       sourceError(res, err);
     }
   });

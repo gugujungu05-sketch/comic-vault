@@ -351,7 +351,7 @@ function showUpdateBanner() {
   bar.id = 'cv-update-banner';
   bar.setAttribute('role', 'status');
   bar.innerHTML =
-    '<span class="cv-upd-text">发现新版本：网站加载大幅提速（gzip + 封面缩略图 + 缓存优先），书架支持断网离线阅读，更新后生效</span>' +
+    '<span class="cv-upd-text">发现新版本：在线源搜索大幅提速+补全（边搜边显示、百合会等免登录全量搜索、修复章节列表空白），更新后生效</span>' +
     '<button type="button" class="cv-upd-btn">立即更新</button>' +
     '<button type="button" class="cv-upd-close" aria-label="稍后">×</button>';
   const apply = async () => {

@@ -1179,10 +1179,10 @@ export const sources = {
     source?: string; syncedAt?: number;
   }>(`/api/sources/${id}/sync-shelf`),
 
-  search: (id: string, kw: string, page = 1, blocked?: string[]) => {
-    const q = new URLSearchParams({ kw, page: String(page) });
+  search: (id: string, kw: string, page = 1, blocked?: string[], timeout = 9000) => {
+    const q = new URLSearchParams({ kw, page: String(page), timeout: String(timeout) });
     if (blocked?.length) q.set('blocked', blocked.join(','));
-    return request<{ items: SourceSearchItem[]; url: string }>(
+    return request<{ items: SourceSearchItem[]; url: string; cached?: boolean; timeout?: boolean }>(
       `/api/sources/${id}/search?${q.toString()}`,
     );
   },

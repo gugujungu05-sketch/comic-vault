@@ -333,13 +333,13 @@ class RuManHua extends ComicSource {
             if (this.isLegacyId(code)) {
                 const bridged = await this.resolveLegacyId(code);
                 if (bridged) {
-                    return this.loadInfoByCode(bridged);
+                    return this.comic.loadInfoByCode(bridged);
                 }
                 const guess = LEGACY_TITLE_MAP[code] ? `（书名《${LEGACY_TITLE_MAP[code]}》未在新站搜到，可能已下架）` : "";
                 throw `这条历史来自旧站 www.rumanhua.org（旧 id = ${code}）${guess}。\n旧站已关停，且新旧两站漫画 id 不互通，无法自动映射。\n处理：① 在「搜索」里按书名重新打开；② 或把 "${code}": "书名" 写进源文件顶部 LEGACY_TITLE_MAP，之后点它就能自动跳到新站同一本。`;
             }
 
-            return this.loadInfoByCode(code);
+            return this.comic.loadInfoByCode(code);
         },
 
         loadInfoByCode: async (code) => {

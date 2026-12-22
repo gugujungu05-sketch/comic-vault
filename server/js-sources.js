@@ -342,6 +342,14 @@ function markBaseFailed(sourceKey, base) {
 }
 
 async function httpRequest(method, url, headers = {}, body = undefined, sourceKey = '') {
+  /* Venera 的 Network.get/post 允许相对 URL（宿主会按源 baseUrl 解析），
+     之前直接 fetch 相对路径会报 "Failed to parse URL from xxx"（如 manhuaren 的 loadEp）。 */
+  if (url && !/^https?:\/\//i.test(String(url))) {
+    try {
+      const src = getJsSource(sourceKey);
+      if (src?.baseUrl) url = new URL(String(url), src.baseUrl).toString();
+    } catch { /* 解析失败则保留原值由 fetch 报错 */ }
+  }
   /* 请求头提前准备：尤其 Cookie 必须在算缓存 key 之前注入。
      历史 bug：缓存 key 用原始 headers（无 Cookie）计算，导致未登录时缓存的登录页
      在登录后 5 分钟内仍被命中 → 漫蛙等源「同步书架 0 本」。现在 head 带真实 Cookie 后再算 key。 */
@@ -361,6 +369,11 @@ async function httpRequest(method, url, headers = {}, body = undefined, sourceKe
   if (body !== undefined && body !== null) {
     if (typeof body === 'string') payload = body;
     else if (Buffer.isBuffer(body)) payload = body;
+    /* Venera 源常用 Convert.encodeUtf8(json) 传 Uint8Array/ArrayBuffer：
+       之前落入 new URLSearchParams(body) 会报 ERR_INVALID_TUPLE，
+       导致 comic_walker / rehanman_manhuajia / rumanhua_multi 等源全部搜索失败。 */
+    else if (ArrayBuffer.isView(body)) payload = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+    else if (body instanceof ArrayBuffer) payload = Buffer.from(body);
     else {
       const ct = Object.keys(head).find((k) => k.toLowerCase() === 'content-type') || '';
       payload = /json/i.test(ct) ? JSON.stringify(body) : new URLSearchParams(body).toString();
@@ -588,6 +601,8 @@ function buildSandbox(sourceKey) {
       toast: (msg) => { console.log('[源提示]', sourceKey, String(msg)); },
     },
     log: (level, ...args) => { console.log(`[源:${sourceKey}:${level}]`, ...args); },
+    /* Venera 全局 APP：部分源（如 manga_dex）用它决定标题语言/平台 */
+    APP: { locale: 'zh_CN', language: 'zh_CN', platform: 'android', version: '1.4.0', isAndroid: true },
     JSON, Math, Date, URL, URLSearchParams, Number, String, Array, Object, Map, Set, RegExp,
     Error, TypeError, parseInt, parseFloat, isNaN, encodeURIComponent, decodeURIComponent,
     Uint8Array, Promise, Symbol, Boolean,
@@ -672,9 +687,12 @@ export function loadJsSources() {
         loadSetting(k) {
           const m = dataMap[ctor.key] || {};
           if (m[k] !== undefined && m[k] !== null) return m[k];
-          // settings 是实例字段：优先从实例取默认值
-          const d = this?.settings?.[k]?.default ?? ctor.settings?.[k]?.default;
-          return d === undefined ? null : d;
+          // settings 是实例字段：优先取 default；select 类型无 default 时取第一项 value
+          // （如 jm 的 apiDomain：之前返回 null 导致 baseUrl 变成 undefined，整源搜索挂掉）
+          const st = this?.settings?.[k] ?? ctor.settings?.[k];
+          if (st && st.default !== undefined && st.default !== null) return st.default;
+          if (st && Array.isArray(st.options) && st.options.length) return st.options[0].value;
+          return null;
         }
       };
       vm.createContext(sandbox);
@@ -763,7 +781,20 @@ function headersOf(config) {
 /** 搜索：返回统一结构 { title, link, cover, author?, latestChapter? } */
 export async function jsSearch(source, keyword, page = 1) {
   await ensureInit(source);
-  const out = await source.search.load(keyword, [], page);
+  let out;
+  if (typeof source.search?.load === 'function') {
+    out = await source.search.load(keyword, [], page);
+  } else if (typeof source.search?.loadNext === 'function') {
+    // Venera 允许源只实现 loadNext（如 ehentai）：用 optionList 的默认值构造 options
+    const opts = (source.search.optionList || []).map((o) => {
+      if (o.default !== undefined) return typeof o.default === 'string' ? o.default : JSON.stringify(o.default);
+      if (o.type === 'multi-select') return '[]';
+      return null;
+    });
+    out = await source.search.loadNext(keyword, opts, page > 1 ? String(page) : null);
+  } else {
+    throw new Error('该源未实现搜索接口');
+  }
   const comics = Array.isArray(out) ? out : out?.comics || [];
   return comics.map((c) => ({
     title: c.title || '',
@@ -829,6 +860,27 @@ export async function jsComicDetail(source, bookId) {
       return true;
     });
   }
+  // Venera 源的 chapters 有两种形态：
+  //   1) 单层 Map/对象：chapterUrl -> chapterTitle（如 baihehui）
+  //   2) 两层 Map/对象：groupName -> Map<chapterUrl, chapterTitle>（如 manga_dex / manhuaren）
+  // 之前 Object.entries(Map) 恒为空；只展一层又会把内层 Map 当标题、分组名当 URL（[object Map] / 404）。
+  const entriesOf = (v) => {
+    if (!v || typeof v !== 'object') return null;
+    if (v instanceof Map || typeof v.entries === 'function') return [...v.entries()];
+    return Object.entries(v);
+  };
+  let chapterPairs = null;
+  if (chaptersMap) {
+    chapterPairs = [];
+    for (const [key, val] of (entriesOf(chaptersMap) || [])) {
+      const nested = val && typeof val === 'object' ? entriesOf(val) : null;
+      if (nested && nested.length) {
+        for (const [p, t] of nested) chapterPairs.push([String(p), String(t ?? '')]);
+      } else {
+        chapterPairs.push([String(key), String(val ?? '')]);
+      }
+    }
+  }
   return {
     title,
     cover: info.cover || '',
@@ -837,8 +889,8 @@ export async function jsComicDetail(source, bookId) {
     description: info.description || '',
     tags,
     kind: info.mediaType === 'novel' || source.mediaType === 'novel' ? 'novel' : 'comic',
-    chapters: chaptersMap
-      ? sortChaptersByNumber(Object.entries(chaptersMap).map(([p, t], i) => ({ title: String(t || `第 ${i + 1} 话`), url: String(p) })))
+    chapters: chapterPairs
+      ? sortChaptersByNumber(chapterPairs.map(([p, t], i) => ({ title: String(t || `第 ${i + 1} 话`), url: String(p) })))
       : null, // null = 小说整本（EPUB）下载
   };
 }
@@ -1079,7 +1131,11 @@ export function genreTags(raw) {
   };
   if (Array.isArray(raw)) { for (const t of raw) push(t); return out; }
   if (!raw || typeof raw !== 'object') return [];
-  for (const [g, arr] of Object.entries(raw)) {
+  // Venera 源常用 Map 返回分组标签（如 baihehui 的 {"标签": [...]}）；Object.entries(Map) 为空
+  const entries = (raw instanceof Map || typeof raw.entries === 'function')
+    ? [...raw.entries()]
+    : Object.entries(raw);
+  for (const [g, arr] of entries) {
     const gk = String(g).trim().toLowerCase();
     if (META_GROUP_KEYS.includes(gk) || META_GROUP_KEYS.includes(String(g).trim())) continue;
     if (!Array.isArray(arr)) continue;
@@ -1088,9 +1144,10 @@ export function genreTags(raw) {
   return out;
 }
 
-/** 把书上的 tags（数组或 {分组:[...]} 对象）摊平成字符串数组（含元数据，用于屏蔽匹配等兼容场景） */
+/** 把书上的 tags（数组或 {分组:[...]} 对象 / Map）摊平成字符串数组（含元数据，用于屏蔽匹配等兼容场景） */
 export function flattenTags(tags) {
   if (Array.isArray(tags)) return tags.map(String);
+  if (tags instanceof Map || (tags && typeof tags.entries === 'function')) return [...tags.values()].flat().map(String);
   if (tags && typeof tags === 'object') return Object.values(tags).flat().map(String);
   return [];
 }
