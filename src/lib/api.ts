@@ -625,6 +625,11 @@ export const api = {
     const form = new FormData();
     form.append('file', file, file.name);
     return request<{
+      kind?: 'novel' | 'image';
+      comic?: Comic;
+      reused?: boolean;
+      reason?: string;
+      notice?: string;
       sessionId: string;
       files: { path: string; name: string; size: number }[];
       meta: Record<string, string> | null;

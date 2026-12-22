@@ -7,7 +7,7 @@ let cvBoot = { apiBase: '', apiCredential: '', token: '' };
 try { cvBoot = ipcRenderer.sendSync('cv:boot') || cvBoot; } catch { /* 忽略 */ }
 contextBridge.exposeInMainWorld('cvBoot', cvBoot);
 
-const VERSION = '3.4.0.110.0';
+const VERSION = '3.4.0.111.0';
 
 contextBridge.exposeInMainWorld('cvApp', {
   version: VERSION,

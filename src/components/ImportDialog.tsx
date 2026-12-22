@@ -188,10 +188,13 @@ export function ImportDialog({
         try {
           const file = p.blob instanceof File ? p.blob : new File([p.blob], p.name);
           const res = await api.importArchive(file);
-          if ((res as { kind?: string }).kind === 'novel' && (res as unknown as { comic?: { id?: string } }).comic?.id) {
-            setNovelCreatedId((res as unknown as { comic: { id: string } }).comic.id);
-            msgs.push(`${p.name}：识别为文字版 PDF，已自动分章导入小说`);
+          if (res.kind === 'novel' && res.comic?.id) {
+            setNovelCreatedId(res.comic.id);
+            msgs.push(res.reused
+              ? `${p.name}：混淆字体 PDF（文字层乱码），已关联书架中已有的可读版本《${res.comic.title}》，秒级完成`
+              : `${p.name}：识别为文字版 PDF，已自动分章导入小说`);
           } else {
+            if (res.notice) msgs.push(`${p.name}：${res.notice}`);
             for (const f of res.files) {
               next.push({ name: f.name, blob: new Blob(), path: f.path, remote: true });
             }
