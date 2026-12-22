@@ -307,6 +307,20 @@ export interface LocalOcrModel {
   files: { name: string; size: number | null; expected: number | null; complete: boolean }[];
 }
 
+/** v140 本地模型实时下载进度 */
+export interface LocalOcrDownloadState {
+  state: 'downloading' | 'done' | 'error';
+  file: string;
+  received: number;
+  total: number;
+  percent: number;
+  speed: number;
+  etaSec: number;
+  fileIndex: number;
+  totalFiles: number;
+  error: string | null;
+}
+
 /** v138 六阶段模型链配置 */
 export interface TranslatePipeline {
   version?: number;

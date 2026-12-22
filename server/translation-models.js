@@ -50,7 +50,7 @@ const MODEL_CATALOG = [
     label: '日文识别（Manga OCR）',
     purpose: 'recognizer',
     lang: 'ja',
-    desc: '日文漫画识别，支持横排与竖排。编码器/解码器/词表约 460 MB，CPU 推理。',
+    desc: '日文漫画识别（TrOCR 架构，实验性）。编码器/解码器/词表约 460 MB；实测 ONNX 导出对图像敏感度不足，推荐改用「日文识别增强 PP-OCRv5 Server」。',
     files: [
       { name: 'encoder.onnx', urls: ['{hf}/mayocream/manga-ocr-onnx/resolve/main/encoder_model.onnx'] },
       { name: 'decoder.onnx', urls: ['{hf}/mayocream/manga-ocr-onnx/resolve/main/decoder_model.onnx'] },
@@ -113,6 +113,37 @@ const MODEL_CATALOG = [
           'https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/v2.7.0/ppocr/utils/dict/korean_dict.txt',
         ],
       },
+    ],
+  },
+  {
+    id: 'ocr_ja_v5',
+    label: '日文识别增强（PP-OCRv5 Server · 中日通用）',
+    purpose: 'recognizer',
+    lang: 'ja',
+    desc: 'PP-OCRv5 高精度识别器，单模型覆盖日文假名/汉字/简体/繁体/英文。约 81 MB，比 manga-ocr 小 5 倍且推理更快，适合漫画竖排旋转后识别。',
+    files: [
+      { name: 'rec.onnx', urls: ['{hf}/monkt/paddleocr-onnx/resolve/main/languages/chinese/rec.onnx'] },
+      { name: 'dict.txt', urls: ['{hf}/monkt/paddleocr-onnx/resolve/main/languages/chinese/dict.txt'] },
+    ],
+  },
+  {
+    id: 'ocr_ko_v5',
+    label: '韩文识别增强（PP-OCRv5 Server）',
+    purpose: 'recognizer',
+    lang: 'ko',
+    desc: 'PP-OCRv5 韩文高精度识别器，覆盖韩文/英文/数字。约 13 MB。',
+    files: [
+      { name: 'rec.onnx', urls: ['{hf}/monkt/paddleocr-onnx/resolve/main/languages/korean/rec.onnx'] },
+      { name: 'dict.txt', urls: ['{hf}/monkt/paddleocr-onnx/resolve/main/languages/korean/dict.txt'] },
+    ],
+  },
+  {
+    id: 'det_v5_server',
+    label: '文字检测增强（PP-OCRv5 Server）',
+    purpose: 'enhancement',
+    desc: '可选：高精度文字检测器，对漫画小字/竖排/艺术字定位更完整。约 84 MB；未下载时使用 4.8 MB 的 mobile 检测器。',
+    files: [
+      { name: 'det.onnx', urls: ['{hf}/monkt/paddleocr-onnx/resolve/main/detection/v5/det.onnx'] },
     ],
   },
   {
@@ -251,19 +282,41 @@ async function downloadFile(id, file, onProgress) {
 
       const total = Number(res.headers.get('content-length')) || file.size || 0;
       const hash = file.sha256 ? crypto.createHash('sha256') : null;
-      const chunks = [];
+      const started = Date.now();
       let received = 0;
-      for await (const chunk of res.body) {
-        received += chunk.length;
-        chunks.push(chunk);
-        if (hash) hash.update(chunk);
-        if (onProgress) onProgress({ received, total });
+      // 流式落盘 + 背压处理：400MB 级模型不再把整文件缓冲在内存里，
+      // 同时每个 chunk 实时回报 percent / speed / eta 给设置页进度条。
+      const out = fs.createWriteStream(tmp);
+      try {
+        for await (const chunk of res.body) {
+          received += chunk.length;
+          if (hash) hash.update(chunk);
+          if (!out.write(chunk)) {
+            await new Promise((resolve, reject) => {
+              out.once('drain', resolve);
+              out.once('error', reject);
+            });
+          }
+          if (onProgress) {
+            const speed = received / Math.max(1, Date.now() - started) * 1000;
+            onProgress({
+              received, total,
+              percent: total ? Math.min(100, Math.round(received / total * 100)) : 0,
+              speed: Math.round(speed),
+              etaSec: total > received ? Math.ceil((total - received) / Math.max(1, speed)) : 0,
+            });
+          }
+        }
+        await new Promise((resolve, reject) => {
+          out.once('error', reject);
+          out.end(resolve);
+        });
+      } catch (e) {
+        out.destroy();
+        throw e;
       }
       if (file.size && received !== file.size) throw new Error(`size mismatch ${received} != ${file.size}`);
       if (hash && hash.digest('hex') !== file.sha256) throw new Error('sha256 mismatch');
-
-      // 校验通过再原子落盘（Buffer 写入，避免流 end/error 时序问题）
-      await fsp.writeFile(tmp, Buffer.concat(chunks));
       await fsp.rename(tmp, dest);
       return { ok: true, url, bytes: received };
     } catch (e) {
@@ -279,15 +332,24 @@ export async function downloadModel(id, onEvent = () => {}) {
   const m = MODEL_CATALOG.find((x) => x.id === id);
   if (!m) return { ok: false, error: 'unknown model' };
   if (_active.has(id)) return { ok: false, error: 'already downloading' };
-  const task = { state: 'downloading', file: '', received: 0, total: 0, error: null };
+  const task = {
+    state: 'downloading', file: '', received: 0, total: 0,
+    percent: 0, speed: 0, etaSec: 0, fileIndex: 0, totalFiles: m.files.length, error: null,
+  };
   _active.set(id, task);
   try {
+    let idx = 0;
     for (const f of m.files) {
+      idx++;
       if (await fileComplete(id, f)) continue; // 已完整则跳过（断点续传粒度=文件）
       task.file = f.name;
+      task.fileIndex = idx;
       const r = await downloadFile(id, f, (p) => {
         task.received = p.received;
         task.total = p.total;
+        task.percent = p.percent;
+        task.speed = p.speed;
+        task.etaSec = p.etaSec;
         onEvent({ id, type: 'progress', file: f.name, ...p });
       });
       if (!r.ok) {
@@ -321,7 +383,13 @@ export function registerTranslationModels(app) {
 
   router.get('/models', async (_req, res) => {
     try {
-      res.json({ ok: true, models: await listModels() });
+      const models = await listModels();
+      const states = {};
+      for (const m of models) {
+        const s = downloadState(m.id);
+        if (s) states[m.id] = s;
+      }
+      res.json({ ok: true, models, states });
     } catch (e) {
       res.status(500).json({ ok: false, error: String(e.message || e) });
     }

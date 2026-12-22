@@ -82,7 +82,7 @@ const UA_DEFAULT =
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
 // v112：纯 JS 字形级消字（线上无 LaMa 也能补底图）+ 黑字不加白描边（根治空心字/白线）。
 // 升级版本号使所有旧译文缓存 key 失效——否则用户仍看到旧的色块/空心字译文。
-const PROMPT_VERSION = 'v117-trad-chinese-erase-fix';
+const PROMPT_VERSION = 'v141-final-v6';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -469,6 +469,11 @@ function maskKey(k) {
 
 async function resolveImageBuffer(url) {
   if (!url) throw new Error('缺少图片地址');
+  // v140 防二次劣化：翻译/修改只能从「原图 → 消字底图 → 嵌字」单向重做，
+  // 绝不允许把上一轮译文图再当源图送进来（否则每改一次就糊一层、叠字累积）。
+  if (/\/api\/translate\/(?:image|edit)\//.test(String(url))) {
+    throw new Error('禁止把已翻译的图当作源图再次翻译，请从原图重新生成');
+  }
   if (url.startsWith('data:')) {
     const m = /^data:[^;]+;base64,(.*)$/s.exec(url);
     if (!m) throw new Error('无法解析 data 图片');
@@ -605,30 +610,43 @@ async function chatCompletion(conf, { model, messages, maxTokens, thinking, time
   if (thinking) body.thinking = thinking;
   const headers = { 'Content-Type': 'application/json' };
   if (conf.apiKey) headers.Authorization = `Bearer ${conf.apiKey}`;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    let r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal });
-    let text = await r.text();
-    // max_tokens 非法时降到安全值重试（兼容各家中转）
-    if (!r.ok && /max_tokens|max_output|超出|非法/i.test(text) && body.max_tokens !== 1024) {
-      body.max_tokens = 1024;
+  let r, text;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
       r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal });
       text = await r.text();
-    }
-    // v117：欠费/额度耗尽给出明确可操作提示，避免用户只看到一堆含糊的「翻译失败」。
-    if (!r.ok && (r.status === 429 || /1113|余额不足|无可用资源包|insufficient|quota/i.test(text))) {
-      throw new Error('翻译模型余额不足或未开通资源包，请到模型服务商充值/改用「谷歌翻译（无需API）」通道后重试');
-    }
-    if (!r.ok) throw new Error(`模型请求失败 HTTP ${r.status}：${slice(text, 300)}`);
-    let j; try { j = JSON.parse(text); } catch { throw new Error(`返回无法解析：${slice(text, 200)}`); }
-    if (j.error) throw new Error(slice(j.error.message || JSON.stringify(j.error), 200));
-    const msg = j?.choices?.[0]?.message || {};
-    // 部分模型把正文写在 reasoning_content（思考链）里，content 空时兜底取它
-    const content = msg.content || msg.reasoning_content;
-    if (!content || !String(content).trim()) throw new Error('模型未返回内容');
-    return typeof content === 'string' ? content : JSON.stringify(content);
-  } finally { clearTimeout(timer); }
+      // 限流（1305/访问量过大/rate limit）短退避重试；余额不足（1113）直接失败，不做无谓重试
+      if (r.status === 429 && /1113|余额不足|无可用资源包|insufficient|quota/i.test(text)) break;
+      if (r.status === 429 && /1305|访问量过大|限流|rate.?limit|too many/i.test(text) && attempt < 2) {
+        await new Promise((res) => setTimeout(res, 500 + attempt * 900));
+        continue;
+      }
+      // max_tokens 非法时降到安全值重试（兼容各家中转）
+      if (!r.ok && /max_tokens|max_output|超出|非法/i.test(text) && body.max_tokens !== 1024) {
+        body.max_tokens = 1024;
+        r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ac.signal });
+        text = await r.text();
+      }
+      break;
+    } catch (e) {
+      if (attempt === 2 || String(e?.name) === 'AbortError') throw e;
+      await new Promise((res) => setTimeout(res, 400 + attempt * 600));
+    } finally { clearTimeout(timer); }
+  }
+  // v117：欠费/额度耗尽给出明确可操作提示，避免用户只看到一堆含糊的「翻译失败」。
+  if (!r.ok && /1113|余额不足|无可用资源包|insufficient|quota/i.test(text)) {
+    throw new Error('翻译模型余额不足或未开通资源包，请到模型服务商充值/改用「谷歌翻译（无需API）」通道后重试');
+  }
+  if (!r.ok) throw new Error(`模型请求失败 HTTP ${r.status}：${slice(text, 300)}`);
+  let j; try { j = JSON.parse(text); } catch { throw new Error(`返回无法解析：${slice(text, 200)}`); }
+  if (j.error) throw new Error(slice(j.error.message || JSON.stringify(j.error), 200));
+  const msg = j?.choices?.[0]?.message || {};
+  // 部分模型把正文写在 reasoning_content（思考链）里，content 空时兜底取它
+  const content = msg.content || msg.reasoning_content;
+  if (!content || !String(content).trim()) throw new Error('模型未返回内容');
+  return typeof content === 'string' ? content : JSON.stringify(content);
 }
 
 async function callOpenAICompatible(conf, buf) {
@@ -696,32 +714,50 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
  * 仅当 conf.useLocalOcr=true 且模型已下载时调用；任何失败返回 null，由上层回退视觉模型。
  * 识别出的「原文」放到 r.translation 字段（与解耦链路约定一致），后续 translateTexts 负责翻译。
  */
-async function localOcrRegions(conf, buf) {
+async function localOcrRegions(conf, buf, width, height) {
   try {
     if (!(await localOcr.engineAvailable())) return null;
-    const boxes = await localOcr.detectText(buf);
-    if (!boxes || !boxes.length) return null;
-    const out = [];
-    for (const b of boxes) {
-      const lang = conf.sourceLang && /ja|jpn/i.test(String(conf.sourceLang)) ? 'ja'
-        : conf.sourceLang && /ko/i.test(String(conf.sourceLang)) ? 'ko'
-        : conf.sourceLang && /en/i.test(String(conf.sourceLang)) ? 'en' : 'zh';
-      // 日文 manga-ocr 尚未接入（走回退视觉模型）；其余语言用 CTC 识别
-      if (lang === 'ja') return null;
-      const rec = await localOcr.recognizeLine(buf, b, lang);
-      if (!rec || !rec.text) continue;
-      out.push({
-        x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2,
-        translation: rec.text, original: rec.text,
-        vertical: !!b.vertical,
-        effect: 'none',
-        conf: rec.conf ?? b.conf ?? 0.8,
-      });
-    }
-    return out.length ? out : null;
+    const sl = String(conf.sourceLang || '').toLowerCase();
+    // auto 默认走日文增强模型（PP-OCRv5 中日通用，覆盖假名+汉字）；显式语言优先
+    const lang = /ja|jpn/.test(sl) || !sl || sl === 'auto' ? 'ja'
+      : /ko/.test(sl) ? 'ko' : /en/.test(sl) ? 'en' : 'zh';
+    const items = await localOcr.localOcrPage(buf, lang);
+    if (!items || !items.length) return null;
+    // v141：本地 OCR 也必须过与视觉模型同一套框合理性过滤（密度/异常宽框/重叠去重），
+    // 否则 DBNet 偶发的「横跨半个画面把两处文字连成一条」会直接造成叠字。
+    return sanitizeRegions(items.map((b) => ({
+      x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2,
+      translation: b.text, original: b.text,
+      vertical: !!b.vertical,
+      effect: 'none',
+      conf: b.conf ?? 0.8,
+    })), width, height);
   } catch {
     return null;
   }
+}
+
+/** 本地 OCR 特效字主色采样：从原图框内取非背景墨迹像素均值，用于还原彩色/深色拟声字。
+ *  只取高饱和或明显深色像素，避免把白底气泡采样成白色；取不到返回 null 让渲染器用默认墨色。 */
+function sampleLocalFxColor(cv, img, r) {
+  try {
+    const c = cv.createCanvas(20, 20);
+    const cx = c.getContext('2d');
+    const w = Math.max(1, r.x2 - r.x1), h = Math.max(1, r.y2 - r.y1);
+    cx.drawImage(img, r.x1, r.y1, w, h, 0, 0, 20, 20);
+    const d = cx.getImageData(0, 0, 20, 20).data;
+    let sr = 0, sg = 0, sb = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const R = d[i], G = d[i + 1], B = d[i + 2];
+      const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      const sat = mx ? (mx - mn) / mx : 0;
+      const lum = 0.299 * R + 0.587 * G + 0.114 * B;
+      if (lum < 170 || (sat > 0.35 && lum < 225)) { sr += R; sg += G; sb += B; n++; }
+    }
+    if (n < 6) return null;
+    const R = Math.round(sr / n), G = Math.round(sg / n), B = Math.round(sb / n);
+    return `#${[R, G, B].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  } catch { return null; }
 }
 
 /**
@@ -813,6 +849,9 @@ function looksUntranslated(translation, original) {
   // 空译文 + 原文含外语字符 → 视为未翻译（触发强制重译）。原文是纯符号/省略号时不算。
   if (!t) return /[A-Za-z\u3040-\u30ff\uac00-\ud7af]/.test(o);
   if (!o) return false;
+  // v141：极短拉丁/数字噪点（"L"、"G1"、"0"）原样保留即可，绝不触发强制重译——
+  // 实测强制重译会让文本模型产生幻觉，把整句无关台词塞进 7×10px 小框 → 叠字/乱序。
+  if ([...o].length <= 2 && !/[\u3040-\u30ff\uac00-\ud7af]/.test(o)) return false;
   // 情况1：译文=原文且原文含拉丁/假名/韩文 → 完全没翻
   if (t === o && /[A-Za-z\u3040-\u30ff\uac00-\ud7af]/.test(o)) return true;
   // 情况2：译文里仍有连续2个以上假名/韩文（原文有假名时）——没翻干净，强制音译成汉字
@@ -856,12 +895,16 @@ async function translateTexts(conf, texts, sourceName) {
   // 文本模型候选：用户配置优先（可能是他特意选的强模型），失败时依次降级。
   // glm-4.5-air 实测返回空内容，已从候选中剔除，避免译文大面积缺失。
   // 备用模式下候选只保留备用模型本身——glm 系列模型名在 DeepSeek 端点不存在，降级只会徒增失败。
+  // v141：实测仅 glm-4-flash 有余额且稳定；其余付费候选均 1113 余额不足，
+  // glm-4.5-flash 45s 超时、4.7/5.3 限流。精简候选避免每页白等 45~90 秒。
   const candidates = tc._backupMode
     ? [...new Set([tc.textModel].filter(Boolean))]
-    : [...new Set([conf.textModel, 'glm-4.7-flash', 'glm-5.3-flash', 'glm-4.5-flash', 'glm-4-plus', 'glm-4-flash', 'glm-4'].filter(Boolean))];
+    : [...new Set([conf.textModel, 'glm-4-flash', 'glm-4', 'glm-4-plus'].filter(Boolean))];
+  const exhausted = new Set(); // 本次页面内已确认余额不足的模型直接跳过，避免拆半时反复打付费候选
   const callBatch = async (list, force) => {
-    let lastErr;
+    let lastErr, hadMismatch = false;
     for (const m of candidates) {
+      if (exhausted.has(m)) continue;
       try {
         // GLM-5.3-Flash 等「始终思考」模型：思考链会先占用大量 token（实测单条 ~1200），
         // 必须加大 max_tokens 否则正文被截断成空。禁止传 thinking:disabled（会报 1210）。
@@ -876,24 +919,60 @@ async function translateTexts(conf, texts, sourceName) {
         const a = s.indexOf('['), b = s.lastIndexOf(']');
         if (a >= 0 && b > a) s = s.slice(a, b + 1);
         const arr = JSON.parse(s);
-        if (Array.isArray(arr) && arr.length) return arr.map((x) => String(x ?? '').trim());
-      } catch (e) { lastErr = e; }
+        // v141 严格数量对齐：模型偶发合并/拆分条目导致数组长度不符，若照单全收会让后续
+        // 所有译文按索引整体错位（实测「住址」被贴到「织田言人」上）。数量不符一律拒绝。
+        if (Array.isArray(arr) && arr.length === list.length) return arr.map((x) => String(x ?? '').trim());
+        lastErr = new Error(`译文数量不符：期望 ${list.length}，实际 ${arr?.length}`);
+        hadMismatch = true;
+        if (process.env.CV_TRANS_DEBUG) console.log(`[tr debug] ${m} mismatch ${list.length}/${arr?.length}`);
+      } catch (e) {
+        lastErr = e;
+        if (/余额不足|1113/i.test(String(e?.message))) exhausted.add(m);
+        if (process.env.CV_TRANS_DEBUG) console.log(`[tr debug] ${m} err: ${e?.message}`);
+      }
+    }
+    // 只要出现过「数量不符」就拆半重发（缩小批次可彻底避免模型合并/漏条），
+    // 不能因为其他付费候选报余额不足就放弃——那些只是备选，主模型其实可用。
+    if (hadMismatch && list.length > 1) {
+      const mid = Math.ceil(list.length / 2);
+      const left = await callBatch(list.slice(0, mid), force);
+      const right = await callBatch(list.slice(mid), force);
+      return [...left, ...right];
     }
     throw lastErr || new Error('文本翻译失败');
   };
-  let translated = await callBatch(texts, false);
-  // 模型偶尔返回的数组比输入短 → 缺失项补空串（undefined 会让下游回退成原文韩文/日文）。
-  if (!Array.isArray(translated) || translated.length < texts.length) {
-    translated = texts.map((_, i) => (Array.isArray(translated) && translated[i] != null) ? translated[i] : '');
-  }
+  // v141：按 8 条小批并发翻译（3 路），大幅降低模型合并/漏条概率，
+  // 即使某批数量不符也只需在 8 条内拆半，整页从 145s 压回 ~10s。
+  const CHUNK = 8;
+  const chunks = [];
+  for (let i = 0; i < texts.length; i += CHUNK) chunks.push(texts.slice(i, i + CHUNK));
+  let translated = new Array(texts.length).fill('');
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(3, chunks.length) }, async () => {
+    for (;;) {
+      const ci = cursor++;
+      if (ci >= chunks.length) break;
+      const off = ci * CHUNK;
+      const out = await callBatch(chunks[ci], false);
+      out.forEach((v, k) => { translated[off + k] = v; });
+    }
+  }));
+  // v141 幻觉守卫：短原文对应超长译文 = 模型错位/脑补台词，拒绝渲染（否则小框塞满整句 → 叠字）
+  translated = translated.map((tr, i) => {
+    const oLen = [...String(texts[i] || '')].length;
+    const tLen = [...String(tr || '')].length;
+    return (oLen > 0 && tLen > Math.max(14, oLen * 4 + 8)) ? '' : tr;
+  });
   // 兜底：把「没翻」的条目挑出来，用强制提示单独重译一次（避免整页英文原样保留）
   const badIdx = texts.map((o, i) => looksUntranslated(translated[i], o) ? i : -1).filter((i) => i >= 0);
   if (badIdx.length) {
     try {
       const retry = await callBatch(badIdx.map((i) => texts[i]), true);
-      badIdx.forEach((idx, k) => {
-        if (!looksUntranslated(retry[k], texts[idx]) && retry[k]) translated[idx] = retry[k];
-      });
+      if (Array.isArray(retry) && retry.length === badIdx.length) {
+        badIdx.forEach((idx, k) => {
+          if (!looksUntranslated(retry[k], texts[idx]) && retry[k]) translated[idx] = retry[k];
+        });
+      }
     } catch { /* 重译失败保留原结果，不阻断渲染 */ }
   }
   return translated;
@@ -1003,7 +1082,7 @@ async function translateNovelBatch(conf, texts, prevTail) {
         const a = s.indexOf('['), b = s.lastIndexOf(']');
         if (a >= 0 && b > a) s = s.slice(a, b + 1);
         const arr = JSON.parse(s);
-        if (Array.isArray(arr) && arr.length) return arr.map((x) => String(x ?? '').trim());
+        if (Array.isArray(arr) && arr.length === list.length) return arr.map((x) => String(x ?? '').trim());
       } catch (e) { lastErr = e; }
     }
     throw lastErr || new Error('小说文本翻译失败');
@@ -1333,7 +1412,7 @@ function sanitizeRegions(regions, width, height) {
   for (const r of kept) {
     let dup = false;
     for (let i = 0; i < dedup.length; i++) {
-      const thr = (isFxC(r) || isFxC(dedup[i])) ? 0.30 : 0.55;
+      const thr = (isFxC(r) || isFxC(dedup[i])) ? 0.30 : 0.38;
       if (iou(r, dedup[i]) > thr) {
         dup = true;
         const aArea = (r.x2 - r.x1) * (r.y2 - r.y1);
@@ -1347,7 +1426,19 @@ function sanitizeRegions(regions, width, height) {
     }
     if (!dup) dedup.push(r);
   }
-  return dedup;
+  // v141 十字交叉过滤：超宽长条横框穿过竖排正文框 = DBNet 把不同区域误连成一行，
+  // 若不剔除，两段译文会叠在一起（实测证件文字与圆形气泡竖排字互相覆盖）。
+  const crossed = new Set();
+  for (const a of dedup) {
+    if (a.vertical || (a.x2 - a.x1) < width * 0.35 || (a.y2 - a.y1) > height * 0.065) continue;
+    for (const b of dedup) {
+      if (b === a || !b.vertical) continue;
+      const oy = Math.min(b.y2, a.y2) - Math.max(b.y1, a.y1);
+      const cx = (b.x1 + b.x2) / 2;
+      if (oy > Math.min(a.y2 - a.y1, b.y2 - b.y1) * 0.5 && cx > a.x1 && cx < a.x2) { crossed.add(a); break; }
+    }
+  }
+  return crossed.size ? dedup.filter((r) => !crossed.has(r)) : dedup;
 }
 
 /** 合并多轮视觉识别的框：相同位置+相同文字去重，不同文字（哪怕位置重叠，如两行红字署名）都保留。
@@ -2133,7 +2224,7 @@ function isCopyrightLine(text) {
 function cacheKey(buf, conf) {
   const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 20);
   const meta = crypto.createHash('sha256')
-    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle, conf.eraseMode, conf.bubbleBackdrop, conf.revision]))
+    .update(JSON.stringify([conf.provider, conf.decoupled, conf.model, conf.textModel, conf.detectorModel, conf.targetLang, conf.sourceLang, conf.terms, conf.translatePrompt, PROMPT_VERSION, conf.fontSizeOffset, conf.inkColor, conf.useOutline, conf.autoStyle, conf.eraseMode, conf.bubbleBackdrop, conf.useLocalOcr, conf.revision]))
     .digest('hex').slice(0, 10);
   return `${hash}-${meta}`;
 }
@@ -2186,8 +2277,34 @@ async function translateBuffer(buf, conf) {
     // 不上传图片；失败自动回退下面的视觉模型链路。日文 manga-ocr 未接入时也回退。
     let usedLocalOcr = false;
     if (conf.useLocalOcr) {
-      const localRegions = await localOcrRegions(conf, buf);
+      const localRegions = await localOcrRegions(conf, buf, width, height);
       if (localRegions && localRegions.length) {
+        // v141 特效字分级（修复 v140 误判：普通小字/印章/旁白被当成封面装饰 → 整页不翻译）：
+        //  ① 仅「占整页 >= 12% 的大面积美术字」才保留原画（作品名 logo / 封面标题）；
+        //  ② 拟声/爆炸字（面积 0.8%~10%、≤8 字、非竖排正文）→ 标 sound + 粗体 + 跟随原图主色；
+        //  ③ 其余一律翻译，绝不因小字/印章/页边竖排旁白而整页放弃翻译。
+        const pageArea = width * height;
+        let decorativeArea = 0;
+        for (const r of localRegions) {
+          const area = (r.x2 - r.x1) * (r.y2 - r.y1) / pageArea;
+          const n = [...String(r.translation || '')].length;
+          const bw = r.x2 - r.x1, bh = r.y2 - r.y1;
+          if (area >= 0.12 && n <= 6) {
+            r.keepOriginal = true; // 巨大作品名/装饰美术字
+            decorativeArea += area;
+          } else if (area >= 0.008 && area <= 0.10 && n <= 8 && !r.vertical) {
+            r.effect = 'sound';
+            r.bold = true;
+            const c = sampleLocalFxColor(cv, img, r);
+            if (c) r.color = c;
+          }
+        }
+        // 仅当装饰美术字真的铺满画面（>=18% 页面积）时整页保留原画；
+        // 普通页即使有一两个印章/标题字，也只跳过那几处，其余正常翻译。
+        if (decorativeArea >= 0.18) {
+          pipeRuntime.logStage(pipe, 'localOcr', { used: true, coverKept: true, regions: localRegions.length });
+          return { png: buf, cleanPng: null, meta: null, count: 0, keptOriginal: true };
+        }
         sets.push(localRegions);
         usedLocalOcr = true;
         pipeRuntime.logStage(pipe, 'localOcr', { used: true, regions: localRegions.length, lang: conf.sourceLang });

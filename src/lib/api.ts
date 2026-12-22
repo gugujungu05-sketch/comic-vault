@@ -1,7 +1,7 @@
 import type {
   ActivityItem, Announcement, AnnouncementComment, Category, Chapter, Comic, ComicSummary, CommunityComic,
   ImportComicItem, ImportResult, MetaEntry, PlazaAttachment, PlazaBoard, PlazaPost,
-  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, GlossaryTerm, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo, LocalOcrModel,
+  RankingItem, Settings, ShareLog, SoftwareInfo, Stats, Sticker, TranslateConfig, TranslateResult, GlossaryTerm, TranslateMeta, TranslateEdit, UniversalMedia, UpdateInfo, LocalOcrModel, LocalOcrDownloadState,
   UploadRecord, User,
 } from '../types';
 import { getShareCode } from './util';
@@ -1287,7 +1287,7 @@ export const translation = {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
   /** v139 本地内置 OCR 模型：列出下载状态 */
-  localModels: () => request<{ ok: boolean; models: LocalOcrModel[] }>('/api/translate/models'),
+  localModels: () => request<{ ok: boolean; models: LocalOcrModel[]; states?: Record<string, LocalOcrDownloadState> }>('/api/translate/models'),
   /** v139 触发下载模型（后台进行，用 localModels 轮询进度） */
   downloadLocalModel: (id: string) =>
     request<{ ok: boolean; started: boolean; id: string }>(`/api/translate/models/${encodeURIComponent(id)}/download`, { method: 'POST' }),

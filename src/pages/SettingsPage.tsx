@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, discover, social, networkDiag, translation, getApiBase, VPN_HINT } from '../lib/api';
 import { useSession } from '../lib/session';
-import type { Announcement, Stats, UpdateInfo, TranslateConfig, LocalOcrModel } from '../types';
+import type { Announcement, Stats, UpdateInfo, TranslateConfig, LocalOcrModel, LocalOcrDownloadState } from '../types';
 import { Icon } from '../components/Icon';
 import { formatBytes, withShareCode, copyText } from '../lib/util';
 import { THEMES, normalizeTheme } from '../lib/themes';
@@ -57,8 +57,13 @@ export function SettingsPage() {
   // v139 本地内置 OCR 模型（一键下载，本机推理，无需填地址）
   const [localModels, setLocalModels] = useState<LocalOcrModel[]>([]);
   const [localDownloading, setLocalDownloading] = useState<Record<string, boolean>>({});
+  const [localStates, setLocalStates] = useState<Record<string, LocalOcrDownloadState>>({});
   async function refreshLocalModels() {
-    try { const r = await translation.localModels(); setLocalModels(r.models || []); } catch { /* 忽略 */ }
+    try {
+      const r = await translation.localModels();
+      setLocalModels(r.models || []);
+      setLocalStates(r.states || {});
+    } catch { /* 忽略 */ }
   }
   // v114 谷歌通道对比测试
   const [gBusy, setGBusy] = useState(false);
@@ -486,18 +491,32 @@ export function SettingsPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
               {localModels.length === 0 && <div className="muted sm-text">正在读取模型状态…</div>}
               {localModels.map((m) => {
-                const dl = !!localDownloading[m.id];
-                const sizeMB = m.bytes ? (m.bytes / 1048576).toFixed(1) + ' MB' : (m.files.find((f) => f.expected)?.expected ? ((m.files.find((f) => f.expected)!.expected!) / 1048576).toFixed(1) + ' MB' : '—');
+                const st = localStates[m.id];
+                const dl = !!localDownloading[m.id] || st?.state === 'downloading';
+                const expected = m.files.reduce((n, f) => n + (f.expected || f.size || 0), 0);
+                const sizeMB = m.bytes ? (m.bytes / 1048576).toFixed(1) + ' MB' : (expected ? (expected / 1048576).toFixed(1) + ' MB' : '—');
                 return (
                   <div key={m.id} className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', border: '1px solid var(--border, #333)', borderRadius: 8 }}>
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 13, fontWeight: 600 }}>
                         {m.label}
                         <span className={`badge ${m.installed ? 'ok' : ''}`} style={{ marginLeft: 8, fontSize: 11 }}>
-                          {m.installed ? '已下载' : '未下载'} · {sizeMB}
+                          {m.installed ? '已下载' : (dl ? `${st?.percent ?? 0}%` : '未下载')} · {sizeMB}
                         </span>
                       </div>
                       <div className="muted sm-text" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 520 }}>{m.desc}</div>
+                      {dl && st && (
+                        <div style={{ marginTop: 6, maxWidth: 520 }}>
+                          <div className="muted" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                            <span>{(st.received / 1048576).toFixed(1)} / {(st.total / 1048576).toFixed(1)} MB · {st.file || ''}{st.totalFiles > 1 ? ` (${st.fileIndex}/${st.totalFiles})` : ''}</span>
+                            <span>{st.speed ? `${(st.speed / 1048576).toFixed(1)} MB/s` : ''}{st.etaSec ? ` · 剩余约 ${Math.ceil(st.etaSec / 60)} 分` : ''}</span>
+                          </div>
+                          <div style={{ background: 'var(--border, #333)', borderRadius: 6, height: 6, overflow: 'hidden', marginTop: 3 }}>
+                            <div style={{ width: `${st.percent || 0}%`, height: '100%', background: 'var(--accent, #4c8bf5)', transition: 'width .3s' }} />
+                          </div>
+                        </div>
+                      )}
+                      {st?.state === 'error' && <div className="sm-text" style={{ color: 'var(--danger, #e55)', marginTop: 4 }}>{st.error}</div>}
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                       {m.installed ? (
@@ -508,22 +527,27 @@ export function SettingsPage() {
                         <button className="btn sm" disabled={dl} onClick={() => {
                           setLocalDownloading((s) => ({ ...s, [m.id]: true }));
                           void translation.downloadLocalModel(m.id).then(() => {
-                            // 轮询下载进度
                             const timer = setInterval(async () => {
                               try {
                                 const r = await translation.localModels();
                                 setLocalModels(r.models || []);
+                                setLocalStates(r.states || {});
+                                const s = r.states?.[m.id];
                                 const target = r.models?.find((x) => x.id === m.id);
-                                if (target?.installed) {
+                                if (s?.state === 'error') {
                                   clearInterval(timer);
-                                  setLocalDownloading((s) => ({ ...s, [m.id]: false }));
+                                  setLocalDownloading((v) => ({ ...v, [m.id]: false }));
+                                  errorToast(new Error(s.error || '模型下载失败'));
+                                } else if (target?.installed) {
+                                  clearInterval(timer);
+                                  setLocalDownloading((v) => ({ ...v, [m.id]: false }));
                                   toast(`${m.label} 下载完成`);
                                 }
                               } catch { /* 继续轮询 */ }
-                            }, 1500);
-                            setTimeout(() => { clearInterval(timer); setLocalDownloading((s) => ({ ...s, [m.id]: false })); }, 15 * 60 * 1000);
-                          }).catch((e) => { setLocalDownloading((s) => ({ ...s, [m.id]: false })); errorToast(e); });
-                        }}>{dl ? '下载中…' : '一键下载'}</button>
+                            }, 800);
+                            setTimeout(() => { clearInterval(timer); setLocalDownloading((v) => ({ ...v, [m.id]: false })); }, 15 * 60 * 1000);
+                          }).catch((e) => { setLocalDownloading((v) => ({ ...v, [m.id]: false })); errorToast(e); });
+                        }}>{dl ? `下载中 ${st?.percent ?? 0}%` : '一键下载'}</button>
                       )}
                     </div>
                   </div>
