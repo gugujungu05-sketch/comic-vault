@@ -217,6 +217,7 @@ function summarize(comic) {
     id: comic.id,
     /** novel = 文字小说（章节正文按需读取），comic = 图片漫画 */
     kind: comic.kind || 'comic',
+    ...(Array.isArray(comic.importedFormats) && comic.importedFormats.length ? { importedFormats: comic.importedFormats } : {}),
     title: displayName(comic),
     baseTitle: comic.title,
     author: comic.author || '',
