@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { unisearch, mediaUrl, getEnabledSources, setEnabledSources, type UniFilters, type UniSource } from '../lib/api';
+import { unisearch, mediaUrl, getEnabledSources, setEnabledSources, imageSearch, type DirectAvailability, type UniFilters, type UniSource } from '../lib/api';
 import { Icon } from '../components/Icon';
 import CoverImage from '../components/CoverImage';
+import { ImageSearchButton } from '../components/ImageSearchButton';
 import { useErrorToast, useToast } from '../components/Toasts';
 import type { UniversalMedia, UniTrendSection } from '../types';
 import { blockedTags, normalizeTag, UNISEARCH_SCOPE } from '../lib/blockedTags';
@@ -250,6 +251,9 @@ export function SearchPage() {
   } | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [results, setResults] = useState<UniversalMedia[]>([]);
+  // 检索结果「直达在线来源」可用性：只有在线来源确实能搜到可读内容的条目才显示直达按钮
+  const [directAvail, setDirectAvail] = useState<DirectAvailability>({});
+  const directSeq = useRef(0);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [page, setPage] = useState(1);
@@ -408,6 +412,7 @@ export function SearchPage() {
   const doSearchRef = useRef<(() => void) | null>(null);
 
   const doSearch = useCallback(async (q: string, cat: string, p: number, append = false, g: string = genre, f: UniFilters = filters, tags: string[] = selectedTags) => {
+    const seq = ++directSeq.current;
     const clean = q.trim();
     const anyFilter = !!(g || tags.length || f.sort || f.status || f.country || f.format || f.year || f.minScore);
     if (!clean && !anyFilter) return;
@@ -421,6 +426,14 @@ export function SearchPage() {
       setHasMore(!!r.hasNextPage);
       setTotal(r.total || 0);
       setPage(p);
+      // 后台探测这批检索结果在在线来源里能否真的看到，只给命中的卡片显示「直达」
+      if (!append) setDirectAvail({});
+      const titles = [...new Set(list.map(directTitle).filter(Boolean))].slice(0, 20);
+      if (titles.length) {
+        imageSearch.directAvailability(titles).then((r) => {
+          if (seq === directSeq.current) setDirectAvail((prev) => ({ ...prev, ...(r.availability || {}) }));
+        }).catch(() => { /* 探测失败就不显示直达，不误导用户 */ });
+      }
       localizeList(list, (map) => setResults((prev) => prev.map((m) => {
         const zh = map[m.id];
         if (!zh) return m;
@@ -684,6 +697,16 @@ export function SearchPage() {
               <Icon name="clock" size={15} /> 记录
             </button>
           )}
+          <ImageSearchButton
+            compact
+            label="识图搜"
+            onPick={(q) => {
+              setQuery(q);
+              setHistory(pushHistory(q));
+              setDetail(null);
+              void doSearch(q, category, 1);
+            }}
+          />
           <button className="btn primary" type="submit" disabled={loading || !query.trim()}>
             {loading ? '搜索中…' : '搜索'}
           </button>
@@ -833,7 +856,8 @@ export function SearchPage() {
             <>
               <div className="media-grid">
                 {results.map((m) => (
-                  <MediaCard key={m.id} m={m} pref={langPref} onOpen={() => openDetail(m)} onTagClick={searchByTag} />
+                  <MediaCard key={m.id} m={m} pref={langPref} onOpen={() => openDetail(m)} onTagClick={searchByTag}
+                    direct={directAvail[directTitle(m)]} />
                 ))}
               </div>
               {hasMore && (
@@ -1487,6 +1511,11 @@ function charRoleTag(role?: string) {
   return role;
 }
 
+/** 检索卡片用于「在在线来源直达」的搜索词：中文译名优先，退回原名/英文名 */
+function directTitle(m: UniversalMedia): string {
+  return (m.chineseTitle || m.titles?.chinese || m.title || m.nativeTitle || m.englishTitle || '').trim();
+}
+
 function originLabel(o: string) {
   const map: Record<string, string> = {
     MANGA: '漫画改编', LIGHT_NOVEL: '轻小说改编', NOVEL: '小说改编', ORIGINAL: '原创',
@@ -1495,7 +1524,7 @@ function originLabel(o: string) {
   return map[o] || o;
 }
 
-function MediaCard({ m, pref, onOpen, onTagClick }: { m: UniversalMedia; pref: LangPref; onOpen: () => void; onTagClick?: (t: string) => void }) {
+function MediaCard({ m, pref, onOpen, onTagClick, direct }: { m: UniversalMedia; pref: LangPref; onOpen: () => void; onTagClick?: (t: string) => void; direct?: { count: number; sources: { sourceId: string; sourceName: string }[] } }) {
   const main = displayTitle(m, pref);
   const watch = (m.links || []).filter((l) => l.type === 'watch');
   const cat = categoryBadge(m);
@@ -1518,15 +1547,14 @@ function MediaCard({ m, pref, onOpen, onTagClick }: { m: UniversalMedia; pref: L
         <span>{m.year || '—'}</span>
         {m.countryZh && m.countryZh !== m.country && <span>· {m.countryZh}</span>}
         {watch.length > 0 && <span className="media-watch"><Icon name="play" size={10} /> {watch.length} 个观看源</span>}
-        {/* v120：检索卡片直达链接——内容在在线来源有页面时，给一个直达按钮（不打断卡片打开详情）。
-            优先用第一个观看/在线源链接，退回元数据站 sourceUrl；仅当有链接时显示。 */}
-        {/* 直达：在本 App 的在线来源里搜这本书（不是跳外部网站）。优先中文名，退回原名/罗马音。 */}
-        {(() => {
-          const q = (m.chineseTitle || m.titles?.chinese || m.title || m.nativeTitle || m.englishTitle || '').trim();
+        {/* 检索卡片直达：只在已探测到「在线来源确实能看」时显示，跳到本 App 在线来源并定位到命中源 */}
+        {direct && direct.count > 0 && (() => {
+          const q = directTitle(m);
+          const src = direct.sources[0]?.sourceId;
           return q ? (
-            <Link className="media-direct-link" to={`/sources?q=${encodeURIComponent(q)}`}
-              title={`在在线来源里搜索「${q}」`} onClick={(e) => e.stopPropagation()}>
-              <Icon name="link" size={11} /> 直达
+            <Link className="media-direct-link" to={`/sources?q=${encodeURIComponent(q)}${src ? `&source=${encodeURIComponent(src)}` : ''}`}
+              title={`在线来源可看：${direct.sources.map((s) => s.sourceName).join('、')}`} onClick={(e) => e.stopPropagation()}>
+              <Icon name="link" size={11} /> 直达 · {direct.count} 源
             </Link>
           ) : null;
         })()}

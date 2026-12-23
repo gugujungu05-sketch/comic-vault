@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "at": "2026-12-22T13:40:50.000Z",
+  "at": "2026-12-23T12:59:59.584Z",
   "mode": "local",
-  "durationMs": 10611,
+  "durationMs": 9077,
   "steps": {
     "sources": {
       "status": "ok",
@@ -10,10 +10,19 @@
       "total": 96,
       "ok": 55,
       "stale": 0,
-      "netFail": 24,
-      "err": 17,
+      "netFail": 27,
+      "err": 14,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
+        {
+          "key": "zaimanhua",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 20,
+          "err": ""
+        },
         {
           "key": "hotmanga",
           "ok": true,
@@ -56,7 +65,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 69,
+          "items": 70,
           "err": ""
         },
         {
@@ -65,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 61,
+          "items": 62,
           "err": ""
         },
         {
@@ -74,7 +83,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 35,
+          "items": 40,
           "err": ""
         },
         {
@@ -110,16 +119,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 167,
-          "err": ""
-        },
-        {
-          "key": "koreannovels",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": true,
-          "items": 93,
+          "items": 161,
           "err": ""
         },
         {
@@ -182,7 +182,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 52,
+          "items": 47,
           "err": ""
         },
         {
@@ -222,12 +222,21 @@
           "err": ""
         },
         {
+          "key": "manga_dex",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 60,
+          "err": ""
+        },
+        {
           "key": "comic_walker",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 374,
+          "items": 370,
           "err": ""
         },
         {
@@ -262,7 +271,7 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": false,
+          "repaired": true,
           "items": 25,
           "err": ""
         },
@@ -272,7 +281,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 44,
+          "items": 45,
           "err": ""
         },
         {
@@ -294,15 +303,6 @@
           "err": ""
         },
         {
-          "key": "jcomic",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": true,
-          "items": 30,
-          "err": ""
-        },
-        {
           "key": "qidian",
           "ok": true,
           "netFail": false,
@@ -317,11 +317,20 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 42,
+          "items": 45,
           "err": ""
         },
         {
           "key": "manwaba",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 30,
+          "err": ""
+        },
+        {
+          "key": "rehanman_manhuajia",
           "ok": true,
           "netFail": false,
           "stale": false,
@@ -492,21 +501,12 @@
           "err": ""
         },
         {
-          "key": "fourkhd",
+          "key": "zaimanhuachange",
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": true,
-          "items": 12,
-          "err": ""
-        },
-        {
-          "key": "lizimh",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": true,
-          "items": 384,
+          "repaired": false,
+          "items": 20,
           "err": ""
         },
         {
@@ -525,16 +525,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "再漫画轻小说请求失败：HTTP 404"
-        },
-        {
-          "key": "zaimanhua",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
+          "err": "再漫画轻小说返回解析失败"
         },
         {
           "key": "mangafire",
@@ -562,6 +553,15 @@
           "repaired": false,
           "items": 0,
           "err": "fetch failed"
+        },
+        {
+          "key": "koreannovels",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
         },
         {
           "key": "ehentai",
@@ -607,15 +607,6 @@
           "repaired": false,
           "items": 0,
           "err": "Cannot read properties of undefined (reading 'content-range'"
-        },
-        {
-          "key": "manga_dex",
-          "ok": false,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "APP is not defined"
         },
         {
           "key": "mxs",
@@ -674,11 +665,11 @@
         {
           "key": "mh1234",
           "ok": false,
-          "netFail": false,
+          "netFail": true,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": ""
+          "err": "探测超时"
         },
         {
           "key": "mh18",
@@ -753,6 +744,15 @@
           "err": "探测超时"
         },
         {
+          "key": "jcomic",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
           "key": "kavita",
           "ok": false,
           "netFail": false,
@@ -769,15 +769,6 @@
           "repaired": false,
           "items": 0,
           "err": "探测超时"
-        },
-        {
-          "key": "rehanman_manhuajia",
-          "ok": false,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "Each query pair must be an iterable [name, value] tuple"
         },
         {
           "key": "jm_recode",
@@ -861,7 +852,7 @@
           "err": "探测超时"
         },
         {
-          "key": "manwang",
+          "key": "fourkhd",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -870,7 +861,16 @@
           "err": "探测超时"
         },
         {
-          "key": "zaimanhuachange",
+          "key": "lizimh",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
+          "key": "manwang",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -880,10 +880,7 @@
         }
       ],
       "repaired": [
-        "koreannovels",
-        "jcomic",
-        "fourkhd",
-        "lizimh"
+        "ykmh"
       ]
     },
     "search": {
@@ -949,5 +946,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 55正常/0降级/24网络不可达/17故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 55正常/0降级/27网络不可达/14故障；检索 5/5 完整；开源源新增 0 更新 3"
 }

@@ -1716,3 +1716,35 @@ function triggerSave(blob: Blob, name: string) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 30000);
 }
+
+/** 以图搜图：多引擎识别 + 检索页「直达在线来源」可用性探测 */
+export interface ImageSearchCandidate {
+  query: string; label: string; source: string; confidence: number;
+  category?: string; link?: string; cover?: string; isCharacter?: boolean;
+}
+export interface ImageSearchHit {
+  comicId: string; title: string; author?: string; cover?: string; similarity: number; coverDataUrl?: string;
+}
+export interface ImageSearchResult {
+  candidates: ImageSearchCandidate[];
+  hits: ImageSearchHit[];
+  ocrText: string;
+  engines: Record<string, { ok: boolean; ms: number; count: number; error: string | null }>;
+  elapsedMs: number;
+  cached?: boolean;
+}
+export interface DirectAvailability {
+  [title: string]: { count: number; sources: { sourceId: string; sourceName: string; title: string; link: string }[] };
+}
+export const imageSearch = {
+  recognize: (file: File | Blob) => {
+    const form = new FormData();
+    form.append('file', file, file instanceof File ? file.name : 'search.jpg');
+    return request<ImageSearchResult>('/api/image-search/recognize', { method: 'POST', body: form }, false, 60000);
+  },
+  directAvailability: (titles: string[]) => request<{ availability: DirectAvailability; cached?: boolean }>(
+    '/api/image-search/direct-availability',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titles }) },
+    false, 30000,
+  ),
+};

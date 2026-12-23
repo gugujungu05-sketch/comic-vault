@@ -40,36 +40,39 @@ function loadPipelineConfig() {
 /* canvas 是原生模块：桌面 / Android 内置服务为规避原生编译可能不带它。
    这里做可选动态加载——缺依赖时翻译接口返回友好提示，但绝不让服务端启动崩溃。 */
 let _canvas = null;
-let _canvasTried = false;
+let _canvasPromise = null;
 async function getCanvas() {
   if (_canvas) return _canvas;
-  if (_canvasTried) return null;
-  _canvasTried = true;
-  try {
-    _canvas = await import('@napi-rs/canvas');
-    // 关键：@napi-rs/canvas 默认只自动注册 Noto Sans CJK JP，简体专用字会渲染成方框□。
-    // 显式注册系统的 Noto Sans CJK SC/TC（.ttc 用字体名注册），确保简体译文不缺字。
+  // 并发去重 + 失败可重试：旧实现 _canvasTried=true 一旦某次动态 import 瞬时失败，
+  // 进程余生所有翻译都永久报「未安装图像处理模块」。
+  if (_canvasPromise) return _canvasPromise;
+  _canvasPromise = (async () => {
     try {
-      const { GlobalFonts } = _canvas;
-      if (/linux/i.test(process.platform)) {
-        // v16：注册多套字体，供「按原文字体类型还原」——黑体/宋体(明朝)/楷体(手写感)。
-        // @napi-rs/canvas 默认只带 Noto Sans CJK JP，简体字必须显式注册，否则渲染成方框□。
-        const fontFiles = [
-          ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'CV Sans'],
-          ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', 'CV Sans'],
-          ['/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc', 'CV Serif'],
-          ['/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc', 'CV Serif'],
-          ['/usr/share/fonts/truetype/arphic/ukai.ttc', 'CV Kai'],
-        ];
-        for (const [f, name] of fontFiles) {
-          try { GlobalFonts.registerFromPath(f, name); } catch { /* 字体不存在则忽略 */ }
+      const mod = await import('@napi-rs/canvas');
+      // 关键：@napi-rs/canvas 默认只自动注册 Noto Sans CJK JP，简体专用字会渲染成方框□。
+      // 显式注册系统的 Noto Sans CJK SC/TC（.ttc 用字体名注册），确保简体译文不缺字。
+      try {
+        const { GlobalFonts } = mod;
+        if (/linux/i.test(process.platform)) {
+          const fontFiles = [
+            ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'CV Sans'],
+            ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', 'CV Sans'],
+            ['/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc', 'CV Serif'],
+            ['/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc', 'CV Serif'],
+            ['/usr/share/fonts/truetype/arphic/ukai.ttc', 'CV Kai'],
+          ];
+          for (const [f, name] of fontFiles) {
+            try { GlobalFonts.registerFromPath(f, name); } catch { /* 字体不存在则忽略 */ }
+          }
+          try { GlobalFonts.registerFromPath('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'Noto Sans CJK SC'); } catch {}
         }
-        // 兼容默认配置里写的旧字体名
-        try { GlobalFonts.registerFromPath('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 'Noto Sans CJK SC'); } catch {}
-      }
-    } catch { /* 字体注册失败不影响主流程 */ }
-  } catch { _canvas = null; }
-  return _canvas;
+      } catch { /* 字体注册失败不影响主流程 */ }
+      _canvas = mod;
+      return _canvas;
+    } catch { return null; }
+    finally { _canvasPromise = null; }
+  })();
+  return _canvasPromise;
 }
 import { DATA_DIR, STORE_DIR, loadDb, saveDbSoon } from './store.js';
 const saveDb = saveDbSoon; // v13 清缓存接口自增 revision 后立即落盘
@@ -953,7 +956,13 @@ async function translateTexts(conf, texts, sourceName) {
       const ci = cursor++;
       if (ci >= chunks.length) break;
       const off = ci * CHUNK;
-      const out = await callBatch(chunks[ci], false);
+      let out;
+      try { out = await callBatch(chunks[ci], false); }
+      catch (e) {
+        // v141 最终兜底：智谱限流/欠费时自动切免费谷歌通道，保证不出现整页未翻译
+        if (process.env.CV_TRANS_DEBUG) console.log(`[tr debug] all LLM failed (${e?.message}), fallback google`);
+        out = await googleFreeTranslate(chunks[ci], 'auto', zhCode(conf.targetLang));
+      }
       out.forEach((v, k) => { translated[off + k] = v; });
     }
   }));

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
+import { ImageSearchButton } from '../components/ImageSearchButton';
 import { ImportTargetDialog } from '../components/ImportTargetDialog';
 import { ReaderView } from '../components/ReaderView';
 import CoverImage from '../components/CoverImage';
@@ -55,6 +56,7 @@ export default function SourcesPage() {
   // 检索页「直达在线来源」：/?q=书名 进来后自动跨源搜索该作品
   const [searchParams] = useSearchParams();
   const directQuery = (searchParams.get('q') || '').trim();
+  const directSource = (searchParams.get('source') || '').trim();
   const [list, setList] = useState<SourceInfo[]>([]);
   const [loadError, setLoadError] = useState<string>('');
   const [tab, setTab] = useState<MediaTab>('comic');
@@ -419,8 +421,14 @@ export default function SourcesPage() {
       setSearching(true);
       setResults([]);
       void (async () => {
-        // 检索页直达：漫画源和小说源都搜，确保小说/漫画都能命中
+        // 检索页直达：漫画源和小说源都搜，命中的源排最前，保证「能看」的结果先出来
         const targets = list.filter((s) => s.id !== ALL_SOURCES);
+        if (directSource) {
+          targets.sort((a, b) => {
+            const ak = String(a.id).replace(/^js:/, ''), bk = String(b.id).replace(/^js:/, '');
+            return (bk === directSource ? 1 : 0) - (ak === directSource ? 1 : 0);
+          });
+        }
         try {
           await searchIncremental(targets, directQuery, seq, 'fuzzy');
         } finally {
@@ -552,8 +560,9 @@ export default function SourcesPage() {
     }
   }
 
-  async function doSearch(modeOverride?: 'fuzzy' | 'exact') {
-    if (!kw.trim()) return;
+  async function doSearch(modeOverride?: 'fuzzy' | 'exact', kwOverride?: string) {
+    const q = (kwOverride ?? kw).trim();
+    if (!q) return;
     const mode = modeOverride || searchMode;
     const targets = isAll ? tabSources : (active ? [active] : []);
     if (!targets.length) return;
@@ -563,7 +572,7 @@ export default function SourcesPage() {
     resetToList();
     setResults([]);
     try {
-      await searchIncremental(targets, kw.trim(), seq, mode);
+      await searchIncremental(targets, q, seq, mode);
     } catch (err) {
       if (seq === loadSeqRef.current) errorToast(err, '搜索失败');
     } finally {
@@ -1222,6 +1231,16 @@ export default function SourcesPage() {
               onChange={(e) => setKw(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && doSearch()}
             />
+            <ImageSearchButton
+              compact
+              label="以图搜图"
+              onPick={(q) => {
+                setKw(q);
+                setDetail(null);
+                setShowSourcePicker(false);
+                void doSearch(undefined, q);
+              }}
+            />
             <button className="btn primary" onClick={() => doSearch()} disabled={searching || (!active && !isAll)}>
               {searching ? <Icon name="spinner" size={16} className="spin" /> : <Icon name="search" size={16} />}
               搜索
@@ -1316,13 +1335,6 @@ export default function SourcesPage() {
                 <div key={i} className="comic-card" style={{ cursor: 'pointer' }} onClick={() => openComic(r)}>
                   <div className="cover">
                     <CoverImage src={r.cover ? coverUrl(r.sourceId || activeId, r.cover) : ''} title={r.title} />
-                    {/* v120：在线来源结果直达原站链接（点击不触发openComic） */}
-                    {r.link && (
-                      <a className="comic-card-direct" href={r.link} target="_blank" rel="noreferrer"
-                        title="直达在线来源原页面" onClick={(e) => e.stopPropagation()}>
-                        <Icon name="link" size={12} /> 直达
-                      </a>
-                    )}
                   </div>
                   <div className="card-body">
                     <div className="card-title">{r.title}</div>

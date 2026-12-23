@@ -1927,8 +1927,23 @@ function loadZhPack() {
   }
   return zhPackCache;
 }
-function normKey(s) {
+export function normKey(s) {
   return String(s || '').trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_.,，。()（）\[\]【】/／\\|｜]/g, '');
+}
+/** 图片识别搜索复用：按规范化别名查内置中文包，得到中文译名与品类 */
+export function zhPackLookup(raw) {
+  const k = normKey(raw);
+  if (!k) return null;
+  loadZhPack();
+  return zhPackIndex.get(k) || null;
+}
+/** 图片识别搜索复用：中文包全部条目（用于模糊包含匹配） */
+export function zhPackEntries() {
+  return loadZhPack();
+}
+/** 图片识别搜索复用：中文别名 → 可检索词 */
+export function zhAliasMap() {
+  return ZH_ALIAS;
 }
 /* 用一组候选标题匹配本地数据包，返回命中的条目（中文内容） */
 function matchZhPack(...titles) {

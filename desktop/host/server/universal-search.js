@@ -184,7 +184,22 @@ async function glmTranslateBatch(items) {
   const key = String(t.apiKey || '');
   const baseUrl = String(t.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
   const model = fastTextModel(baseUrl, t.model);
-  if (!key || !items.length) return {};
+  // 本地数据包兜底：GLM key 失效/无 key 时，用内置中文资料至少把热门作品的标题/简介/标签翻出来。
+  // 这样即使翻译服务不可用，也不会出现「完全不翻译 / 只翻译名字」。
+  const zhFallback = () => {
+    const out = {};
+    for (const it of (items || [])) {
+      const pack = matchZhPack(it.title, it.id ? String(it.id).replace(/^anilist:/, '') : '');
+      if (!pack) continue;
+      const title = String(pack.titleZh || pack.title || '').trim();
+      const desc = String(pack.description || '').trim();
+      const tags = Array.isArray(pack.tags) ? pack.tags.filter((x) => typeof x === 'string') : [];
+      if (title || desc) out[it.id] = { title, desc, tags, _src: 'pack' };
+    }
+    return out;
+  };
+  if (!items.length) return {};
+  if (!key) return zhFallback();
   const input = items.map((it) => ({ id: it.id, title: it.title || '', desc: (it.desc || '').slice(0, 500), tags: (it.tags || []).slice(0, 8) }));
   const prompt = '你是ACG领域翻译。把数组里每一条翻译成简体中文：作品名用通用中文译名（无译名则音译），简介自然流畅，标签用简短中文词。只输出一个合法JSON数组，元素顺序与输入一致，每个元素格式：{"id":"原id","title":"...","desc":"...","tags":["..."]}，不要多余文字。\n原文数组：' + JSON.stringify(input);
   const ac = new AbortController();
@@ -197,16 +212,16 @@ async function glmTranslateBatch(items) {
       body: JSON.stringify(fastTextBody(baseUrl, model, prompt, 8192)),
       signal: ac.signal,
     });
-    if (!r.ok) return {};
+    if (!r.ok) return zhFallback(); // 401 key 过期等：走本地数据包兜底
     const j = await r.json();
     let content = j?.choices?.[0]?.message?.content;
     // 思考模型偶尔把结果放在 reasoning 之后，剥离 <think> 标签
     if (content && typeof content === 'string' && content.includes('<think>')) {
       content = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
     }
-    if (!content) return {};
+    if (!content) return zhFallback();
     const match = String(content).match(/\[[\s\S]*\]/);
-    if (!match) return {};
+    if (!match) return zhFallback();
     const arr = JSON.parse(match[0]);
     const out = {};
     for (const row of (Array.isArray(arr) ? arr : [])) {
@@ -231,8 +246,11 @@ async function glmTranslateBatch(items) {
         tags: Array.isArray(row.tags) ? row.tags.filter((x) => typeof x === 'string') : [],
       };
     }
+    // GLM 没翻出的条目，用本地数据包补齐（热门作品即使 key 失效也有中文）
+    const fb = zhFallback();
+    for (const [id, v] of Object.entries(fb)) if (!out[id] || (!out[id].title && !out[id].desc)) out[id] = v;
     return out;
-  } catch { return {}; }
+  } catch { return zhFallback(); }
   finally { clearTimeout(timer); }
 }
 function loadDbSafe() {
@@ -1909,8 +1927,23 @@ function loadZhPack() {
   }
   return zhPackCache;
 }
-function normKey(s) {
+export function normKey(s) {
   return String(s || '').trim().toLowerCase().replace(/[\s:：·・!！?？~〜\-—_.,，。()（）\[\]【】/／\\|｜]/g, '');
+}
+/** 图片识别搜索复用：按规范化别名查内置中文包，得到中文译名与品类 */
+export function zhPackLookup(raw) {
+  const k = normKey(raw);
+  if (!k) return null;
+  loadZhPack();
+  return zhPackIndex.get(k) || null;
+}
+/** 图片识别搜索复用：中文包全部条目（用于模糊包含匹配） */
+export function zhPackEntries() {
+  return loadZhPack();
+}
+/** 图片识别搜索复用：中文别名 → 可检索词 */
+export function zhAliasMap() {
+  return ZH_ALIAS;
 }
 /* 用一组候选标题匹配本地数据包，返回命中的条目（中文内容） */
 function matchZhPack(...titles) {
