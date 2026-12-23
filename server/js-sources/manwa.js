@@ -413,10 +413,65 @@ class ManWa extends ComicSource {
             }
             throw new Error((data && data.msg) || "账号或验证码不正确");
         },
+        /** 站点书架：新版漫蛙 /bookshelf 为 Vue SPA，真实数据来自 /getfavors 分页 JSON。
+         *  返回字段含 book_name / cover_url / last_chapter / read_last_chapter / is_new，
+         *  可据此恢复阅读进度与「有更新」标记。保留旧版 SSR 路径作为兜底。 */
         shelf: async () => {
-            const base = await this.resolveBase();
+            const preferred = await this.resolveBase();
             const out = [];
             const seen = new Set();
+            let gotApi = false;
+            // 登录 Cookie 是按域名存在 cookie 罐里的；resolveBase 可能选中另一条未登录线路，
+            // 导致 /getfavors 返回登录页。逐个候选线路探测，取真正返回书架 JSON 的那条。
+            const candidates = [preferred, ...this.MIRRORS].filter((v, i, a) => v && a.indexOf(v) === i);
+            let base = preferred;
+            for (const cand of candidates) {
+                try {
+                    const body = await this.get(
+                        `${cand}/getfavors?page=0&showOnlyUpdated=-1&isEnd=-1&isFullVersion=-1&order=0&order_type=0&folder_id=0`
+                    );
+                    const j = JSON.parse(body);
+                    if (j && Number(j.err) === 0 && Array.isArray(j.books) && j.books.length) { base = cand; break; }
+                } catch { /* 换线路 */ }
+            }
+            for (let page = 0; page < 20; page++) {
+                let j;
+                try {
+                    const body = await this.get(
+                        `${base}/getfavors?page=${page}&showOnlyUpdated=-1&isEnd=-1&isFullVersion=-1&order=0&order_type=0&folder_id=0`
+                    );
+                    j = JSON.parse(body);
+                } catch { break; }
+                if (!j || Number(j.err) !== 0) break;
+                const books = Array.isArray(j.books) ? j.books : [];
+                if (!books.length) break;
+                gotApi = true;
+                for (const b of books) {
+                    const id = String(b.id || b.param || "");
+                    if (!id || seen.has(id)) continue;
+                    const title = String(b.book_name || "").replace(/\s*\(完整版\)\s*/g, "").trim();
+                    if (!title) continue;
+                    seen.add(id);
+                    const last = b.last_chapter || b.full_last_chapter || null;
+                    const read = b.read_last_chapter || null;
+                    out.push({
+                        id,
+                        title,
+                        cover: b.cover_url ? this.abs(b.cover_url, base) : "",
+                        url: `${base}/book/${id}`,
+                        category: "comic",
+                        // 阅读进度优先取读到哪一话，其次取最新话；供前端显示「上次读到」
+                        progress: read ? String(read.chapter_name || read.id || "") : (last ? String(last.chapter_name || last.id || "") : ""),
+                        lastChapter: last ? String(last.chapter_name || "") : "",
+                        hasUpdate: !!(b.is_new || b.full_is_new),
+                        updatedAt: Date.now(),
+                    });
+                }
+                if (books.length < 15 || Number(j.err) === 1) break;
+            }
+            if (gotApi) return out;
+
+            // 旧版 SSR 兜底
             const paths = ["/bookshelf", "/ucenter", "/favorite", "/mybooks", "/shelf", "/bookcase"];
             const isLoginPage = (html) => {
                 const title = (html.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || "";

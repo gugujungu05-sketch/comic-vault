@@ -1023,7 +1023,39 @@ export interface OnlineShelfItem {
   addedAt: number;
 }
 
+export interface SyncedShelfItem {
+  id: string;
+  title: string;
+  cover: string;
+  coverProxy: string;
+  url: string;
+  category: string;
+  progress: string;
+  lastChapter: string;
+  hasUpdate: boolean;
+  updatedAt: number;
+}
+
+export interface SyncedShelfSource {
+  sourceKey: string;
+  sourceName: string;
+  syncedAt: number;
+  count: number;
+  items: SyncedShelfItem[];
+}
+
 export const online = {
+  /** 服务端持久化的站点同步书架（按源隔离，跨设备可见） */
+  syncedShelf: () =>
+    request<{ ok: boolean; sources: Record<string, SyncedShelfSource>; total: number; syncedAt: number }>('/api/online/synced-shelf'),
+  saveSyncedShelf: (body: { sourceKey: string; sourceName: string; items: unknown[]; syncedAt: number }) =>
+    request<{ ok: boolean; count: number }>('/api/online/synced-shelf', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+  syncAll: () =>
+    request<{ ok: boolean; total: number; results: { sourceKey: string; sourceName: string; ok: boolean; count?: number; error?: string }[] }>('/api/online/sync-all', {
+      method: 'POST',
+    }),
   shelf: () => request<{ items: OnlineShelfItem[] }>('/api/online/shelf'),
   addToShelf: (body: {
     sourceId: string;

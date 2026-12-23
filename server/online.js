@@ -11,7 +11,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { loadDb, saveDbSoon, TMP_DIR } from './store.js';
 import { requireUser } from './social.js';
-import { getJsSource, jsComicDetail, jsChapterImages, jsImageHeaders, jsImageDecode, jsNovelDownload } from './js-sources.js';
+import { getJsSource, jsComicDetail, jsChapterImages, jsImageHeaders, jsImageDecode, jsNovelDownload, jsSyncShelf, jsSyncableLoggedInSources } from './js-sources.js';
 import { normalizeSourceImage } from './media.js';
 
 const UA_DEFAULT =
@@ -368,6 +368,89 @@ export function registerOnline(app, helpers) {
     res.json({ ok: true });
   });
 
+  /* ------------------------------ 站点同步书架（服务端持久化） ------------------------------ */
+  // 历史问题：站点书架同步结果只写进浏览器 localStorage，换设备/清缓存即消失，
+  // 主书架也完全看不到。这里把同步结果按用户+源落库，供主书架与在线来源共用。
+  function syncedOf(db, userId) {
+    if (!db.onlineSyncedShelf) db.onlineSyncedShelf = {};
+    if (!db.onlineSyncedShelf[userId]) db.onlineSyncedShelf[userId] = {};
+    return db.onlineSyncedShelf[userId];
+  }
+  function decorateSynced(sourceKey, items) {
+    return (items || []).map((it) => ({
+      ...it,
+      coverProxy: it.cover ? `/api/online/img?sid=${encodeURIComponent(sourceKey)}&u=${encodeURIComponent(it.cover)}` : '',
+    }));
+  }
+
+  router.get('/synced-shelf', requireUser, (req, res) => {
+    const db = loadDb();
+    const all = syncedOf(db, req.user.id);
+    const sources = {};
+    let total = 0;
+    let latest = 0;
+    for (const [key, v] of Object.entries(all)) {
+      const items = decorateSynced(key, v.items || []);
+      sources[key] = { sourceKey: key, sourceName: v.sourceName || key, syncedAt: v.syncedAt || 0, count: items.length, items };
+      total += items.length;
+      latest = Math.max(latest, v.syncedAt || 0);
+    }
+    res.json({ ok: true, sources, total, syncedAt: latest });
+  });
+
+  router.post('/synced-shelf', requireUser, (req, res) => {
+    const b = req.body || {};
+    const sourceKey = String(b.sourceKey || '').replace(/^js:/, '');
+    if (!sourceKey || !Array.isArray(b.items)) return res.status(400).json({ error: '缺少来源或书架数据' });
+    const db = loadDb();
+    const all = syncedOf(db, req.user.id);
+    const entry = {
+      sourceName: String(b.sourceName || sourceKey),
+      syncedAt: Number(b.syncedAt) || now(),
+      items: b.items,
+    };
+    all[sourceKey] = entry;
+    saveDbSoon();
+    res.json({ ok: true, sourceKey, ...entry, count: entry.items.length });
+  });
+
+  router.delete('/synced-shelf/:sourceKey', requireUser, (req, res) => {
+    const db = loadDb();
+    const all = syncedOf(db, req.user.id);
+    delete all[req.params.sourceKey.replace(/^js:/, '')];
+    saveDbSoon();
+    res.json({ ok: true });
+  });
+
+  // 一键同步所有已登录且支持站点书架的来源，结果直接落库
+  router.post('/sync-all', requireUser, async (req, res) => {
+    const db = loadDb();
+    const all = syncedOf(db, req.user.id);
+    const candidates = jsSyncableLoggedInSources();
+    const results = [];
+    // 串行 + 单源超时，避免同时打爆源站；重复源的后者会在书架上按源 key 各自保留
+    for (const s of candidates) {
+      const key = s.key;
+      try {
+        const r = await Promise.race([
+          jsSyncShelf('js:' + key),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('同步超时')), 60000)),
+        ]);
+        if (r && r.ok) {
+          all[key] = { sourceName: r.source || s.name || key, syncedAt: r.syncedAt || now(), items: r.items || [] };
+          results.push({ sourceKey: key, sourceName: r.source || s.name || key, ok: true, count: (r.items || []).length });
+        } else {
+          results.push({ sourceKey: key, sourceName: s.name || key, ok: false, error: r?.error || '未知错误' });
+        }
+      } catch (e) {
+        results.push({ sourceKey: key, sourceName: s.name || key, ok: false, error: e?.message || '同步失败' });
+      }
+    }
+    saveDbSoon();
+    const total = Object.values(all).reduce((n, v) => n + (v.items || []).length, 0);
+    res.json({ ok: true, results, total });
+  });
+
   /* ------------------------------ 在线阅读 ------------------------------ */
 
   // 某一话的图片（已换成服务端代理地址）
@@ -426,27 +509,45 @@ export function registerOnline(app, helpers) {
       return res.send(hit.buf);
     }
     const fail = IMG_FAIL.get(ck);
-    if (fail && Date.now() - fail < IMG_FAIL_TTL) return res.status(502).end('recent upstream failure');
+    if (fail && Date.now() < fail) return res.status(502).end('recent upstream failure');
     try {
-      const ac = new AbortController();
       const relay = relayImageUrl(url);
       // 走 wsrv 中转时，Referer 应指向 wsrv 本身而非被污染的 pstatic 源站；
       // 中转实测 1s 内返回，给它略宽松的超时即可。
       const timeout = relay.relayed ? 20000 : (SLOW_CDN.test(url) ? 7000 : 30000);
-      const timer = setTimeout(() => ac.abort(), timeout);
       const ih = jsImageHeaders(source, url) || {};
       if (!ih.Referer && !ih.referer) ih.Referer = relay.relayed
         ? 'https://wsrv.nl/'
         : `${source.baseUrl || 'https://' + new URL(url).host}/`;
-      const r = await fetch(relay.url, {
-        headers: { 'User-Agent': UA_DEFAULT, ...ih },
-        signal: ac.signal,
-        redirect: 'follow',
-      });
-      clearTimeout(timer);
-      if (!r.ok) {
-        if (r.status !== 404) IMG_FAIL.set(ck, Date.now());
-        return res.status(r.status === 404 ? 404 : 502).end('upstream error');
+      // 漫蛙等源站对并发封面请求偶尔返回 403/429，且部分图带 Referer 反被拒；
+      // 重试一次并去掉 Referer，失败记忆只保留 30 秒，避免一次限频拉黑整面书架。
+      const headers2 = { 'User-Agent': UA_DEFAULT, ...ih };
+      delete headers2.Referer;
+      delete headers2.referer;
+      let r = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), timeout);
+        try {
+          r = await fetch(relay.url, {
+            headers: attempt === 0 ? { 'User-Agent': UA_DEFAULT, ...ih } : headers2,
+            signal: ac.signal,
+            redirect: 'follow',
+          });
+          clearTimeout(timer);
+          if (r.ok || r.status === 404 || attempt === 1) break;
+        } catch (e) {
+          clearTimeout(timer);
+          if (attempt === 1) throw e;
+        }
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+      if (!r || !r.ok) {
+        if (r && r.status !== 404) {
+          const ttl = (r.status === 403 || r.status === 429) ? 30000 : IMG_FAIL_TTL;
+          IMG_FAIL.set(ck, Date.now() + ttl);
+        }
+        return res.status(r && r.status === 404 ? 404 : 502).end('upstream error');
       }
       let ct = r.headers.get('content-type') || 'image/jpeg';
       // 部分源站返回 application/octet-stream，浏览器 <img> 不认：按 URL 扩展名纠正
@@ -476,7 +577,7 @@ export function registerOnline(app, helpers) {
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(buf);
     } catch {
-      IMG_FAIL.set(ck, Date.now());
+      IMG_FAIL.set(ck, Date.now() + IMG_FAIL_TTL);
       res.status(502).end('proxy error');
     }
   });

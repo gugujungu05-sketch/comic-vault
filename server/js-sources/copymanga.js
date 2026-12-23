@@ -150,21 +150,33 @@ class CopyManga extends ComicSource {
         },
         logout: () => { this.deleteData("token"); },
         registerWebsite: "https://www.copy4000.com/",
-        // 同步站点书架/收藏：官方 App 通道 /api/v3/users/favorites，headers 已自动带登录 Token。
+        // 同步站点书架/收藏：官方 App 端点 /api/v3/member/collect/comics（/api/v3/users/favorites 已下线返回 404）。
+        // headers 已自动带登录 Token，分页拉全，避免 100 条上限丢书。
         shelf: async () => {
-            const d = await this.api("/api/v3/users/favorites?type=comic&offset=0&limit=100");
-            const list = ((d && d.results && d.results.list) || (d && d.list) || []);
-            return list.map((x) => {
-                const c = x.comic || x;
-                return {
-                    id: c.path_word || c.id || "",
-                    title: c.name || c.title || "",
-                    cover: c.cover || "",
-                    url: this.baseUrl.replace("api.", "www.") + "/comic/" + (c.path_word || c.id || ""),
-                    category: "comic",
-                    updatedAt: Date.now(),
-                };
-            }).filter((x) => x.title);
+            const out = [];
+            const seen = new Set();
+            for (let page = 1; page <= 10; page++) {
+                const d = await this.api(`/api/v3/member/collect/comics?limit=50&offset=${(page - 1) * 50}&free_type=1&ordering=-datetime_updated`);
+                const list = (d && d.results && d.results.list) || [];
+                for (const x of list) {
+                    const c = x.comic || x;
+                    const id = c.path_word || c.path || c.uuid || c.id || "";
+                    if (!id || seen.has(id)) continue;
+                    seen.add(id);
+                    out.push({
+                        id,
+                        title: c.name || c.alias || c.title || "",
+                        cover: c.cover || "",
+                        url: "https://www.copy4000.com/comic/" + id,
+                        category: "comic",
+                        progress: "",
+                        updatedAt: Number(x.datetime_updated || x.datetime_modifier || 0) || Date.now(),
+                    });
+                }
+                const total = Number(d && d.results && d.results.total) || out.length;
+                if (!list.length || out.length >= total) break;
+            }
+            return out.filter((x) => x.title);
         },
     };
 

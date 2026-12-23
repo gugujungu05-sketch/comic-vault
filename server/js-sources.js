@@ -68,6 +68,22 @@ let tagIndexMap = readJsonMap(TAG_INDEX_FILE); // { [sourceKey]: { [normalizedTi
 let tagBookMap = readJsonMap(TAG_BOOK_FILE);    // { [sourceKey]: { [normalizedTitle]: { link, cover, author } } }
 const saveSoon = (file, map) => writeJsonMap(file, map); // 写入量小，直接同步落盘
 
+/** 启动时把 cookie 罐里的 token 同步到对应源的 dataMap：
+ *  历史版本所有源共用 dataMap['undefined']，迁移到按源隔离后需要补一次，
+ *  避免「Cookie 已登录但源脚本 loadData('token') 为空 → 401」。 */
+(function syncCookieTokensOnBoot() {
+  let changed = false;
+  for (const [ck, cookies] of Object.entries(cookieMap)) {
+    if (!ck.startsWith('js:') || !Array.isArray(cookies)) continue;
+    const tok = cookies.find((c) => /^(?:token|access_token|user_token)$/i.test(c.name || '') && String(c.value || '').trim());
+    if (!tok) continue;
+    const key = ck.slice(3);
+    const dd = dataMap[key] || (dataMap[key] = {});
+    if (dd.token !== String(tok.value).trim()) { dd.token = String(tok.value).trim(); changed = true; }
+  }
+  if (changed) saveSoon(DATA_FILE, dataMap);
+})();
+
 /** 简单书名归一化：去空白/标点、小写（与前端/后端屏蔽归一化一致） */
 function normBookKey(t) {
   return String(t || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
@@ -667,17 +683,23 @@ export function loadJsSources() {
           return pickBaseFromCandidates(key, candidates, opts);
         }
         markBaseFailed(base) { markBaseFailed('js:' + (this.key || '__probe__'), base); }
+        /* 关键修复：key 是源脚本的实例字段（如 key = "copy_manga"），ctor.key 为 undefined。
+           旧实现用 ctor.key 导致所有源的 saveData/loadData 共用 dataMap['undefined']，
+           登录 Token / 设备指纹跨源串台，重启后互相覆盖、同步书架 401。 */
+        _dataKey() { return String(this?.key || ctor.key || name.replace(/\.js$/, '')); }
         saveData(k, v) {
-          const m = dataMap[ctor.key] || (dataMap[ctor.key] = {});
+          const dk = this._dataKey();
+          const m = dataMap[dk] || (dataMap[dk] = {});
           m[k] = v;
           saveSoon(DATA_FILE, dataMap);
         }
         loadData(k) {
-          const m = dataMap[ctor.key] || {};
+          const m = dataMap[this._dataKey()] || {};
           return m[k] === undefined ? null : m[k];
         }
         deleteData(k) {
-          const m = dataMap[ctor.key] || (dataMap[ctor.key] = {});
+          const dk = this._dataKey();
+          const m = dataMap[dk] || (dataMap[dk] = {});
           delete m[k];
           saveSoon(DATA_FILE, dataMap);
         }
@@ -685,7 +707,7 @@ export function loadJsSources() {
            若用户手工存过同名 data 也会生效；没有则读源 settings 声明的默认值
            （否则 base_url 这类关键设置读到 null，源直接挂掉——哔咔修复项）。 */
         loadSetting(k) {
-          const m = dataMap[ctor.key] || {};
+          const m = dataMap[this._dataKey()] || {};
           if (m[k] !== undefined && m[k] !== null) return m[k];
           // settings 是实例字段：优先取 default；select 类型无 default 时取第一项 value
           // （如 jm 的 apiDomain：之前返回 null 导致 baseUrl 变成 undefined，整源搜索挂掉）
@@ -1345,6 +1367,10 @@ export function jsSetSourceCookies(sourceKey, cookieString, domain) {
   // 写明确登录标记：粘贴 Cookie 等同于已登录，供状态接口据此判定（cookieCount 在验证码预热时也可能 >0）
   const dd = dataMap[key] || (dataMap[key] = {});
   dd.accountLoginAt = Date.now();
+  // 关键：拷贝等源的脚本通过 this.loadData("token") 读鉴权 Token，而用户粘贴 Cookie 时
+  // Token 只在 cookie 罐里。同步一份到 dataMap，避免授权头变成空的 "Token" → 401/404。
+  const tok = cookies.find((c) => /^(?:token|access_token|user_token)$/i.test(c.name || '') && String(c.value || '').trim());
+  if (tok) dd.token = String(tok.value).trim();
   saveSoon(COOKIE_FILE, cookieMap);
   saveSoon(DATA_FILE, dataMap);
   return { ok: true, count: cookies.length, domain: dm };
@@ -1410,6 +1436,14 @@ export async function jsAccountLogin(sourceKey, account, password, extra = {}) {
     // 状态接口都能据此确认「已真正登录」，且不会被验证码预热的 PHPSESSID 误报。
     const dd = dataMap[key] || (dataMap[key] = {});
     dd.accountLoginAt = Date.now();
+    // 账密登录拿到新 Token 后同步回 cookie 罐，避免旧 Cookie 在后续覆盖鉴权时把状态打回未登录
+    if (dd.token) {
+      const jar = cookieMap['js:' + key] || (cookieMap['js:' + key] = []);
+      const hit = jar.find((c) => /^(?:token|access_token|user_token)$/i.test(c.name || ''));
+      if (hit) hit.value = String(dd.token);
+      else jar.push({ name: 'token', value: String(dd.token), domain: '', path: '/' });
+      saveSoon(COOKIE_FILE, cookieMap);
+    }
     saveSoon(DATA_FILE, dataMap);
     return { ok: true, message: msg || '登录成功，登录态已保存' };
   } catch (e) {
@@ -1443,6 +1477,21 @@ export function jsRegisterWebsite(sourceKey) {
   try { return s.account?.registerWebsite || s.url || s.baseUrl || ''; } catch { return ''; }
 }
 
+/** 列出所有「已登录且支持站点书架同步」的源，供一键同步使用。 */
+export function jsSyncableLoggedInSources() {
+  const out = [];
+  for (const { source } of loaded.values()) {
+    try {
+      const key = String(source.key || '').replace(/^js:/, '');
+      if (!key || !source.account || typeof source.account.shelf !== 'function') continue;
+      if (!jsSourceLoginStatus(key).loggedIn) continue;
+      if (key === 'copymanga' && jsSourceLoginStatus('copy_manga').loggedIn) continue;
+      out.push({ key, name: source.name || key });
+    } catch { /* 忽略异常源 */ }
+  }
+  return out;
+}
+
 /** 同步某源的「站点书架 / 收藏 / 阅读记录」。
  *  源脚本可选实现 account.shelf()，返回 [{ id, title, cover, url, category, progress?, updatedAt? }]。
  *  复用该源 cookie 罐的登录态（Network 请求自动带 Cookie），不额外传凭据。
@@ -1467,6 +1516,8 @@ export async function jsSyncShelf(sourceKey) {
       url: String(it.url || ''),
       category: String(it.category || 'comic'),
       progress: it.progress != null ? String(it.progress) : '',
+      lastChapter: it.lastChapter != null ? String(it.lastChapter) : '',
+      hasUpdate: !!it.hasUpdate,
       updatedAt: Number(it.updatedAt || 0) || Date.now(),
     })).filter((it) => it.title);
     return { ok: true, supported: true, items: normalized, source: s.name, syncedAt: Date.now() };

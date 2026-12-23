@@ -1764,7 +1764,15 @@ export default function SourcesPage() {
                       }
                       const items = r.items || [];
                       // sourceKey 存去掉 js: 前缀的源 id，与 openShelfItem 的 `js:${sourceKey}` 拼接保持一致
-                      onlineShelfLocal.syncShelf(activeId.replace(/^js:/, ''), r.source || active?.name || '', items, r.syncedAt || Date.now());
+                      const bareKey = activeId.replace(/^js:/, '');
+                      onlineShelfLocal.syncShelf(bareKey, r.source || active?.name || '', items, r.syncedAt || Date.now());
+                      // 同时落库服务端，主书架「站点同步书架」与其他设备也能看到
+                      onlineApi.saveSyncedShelf({
+                        sourceKey: bareKey,
+                        sourceName: r.source || active?.name || '',
+                        items,
+                        syncedAt: r.syncedAt || Date.now(),
+                      }).catch(() => {});
                       setSyncResult({ ok: true, msg: `已同步 ${items.length} 本`, count: items.length, at: r.syncedAt || Date.now() });
                       setShelfView('remote'); // 同步后直接切到「站点同步」书架，避免用户看不到结果
                       setShowAccount(false); // 关掉账号弹窗，露出书架

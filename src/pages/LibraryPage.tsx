@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, social, exportUrl, sources } from '../lib/api';
+import { api, social, exportUrl, sources, online, mediaUrl } from '../lib/api';
 import type { ComicSummary, Stats } from '../types';
+import type { SyncedShelfItem, SyncedShelfSource } from '../lib/api';
 import { ComicCard } from '../components/ComicCard';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
@@ -40,6 +41,12 @@ export function LibraryPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [bulkTag, setBulkTag] = useState('');
   const [offline, setOffline] = useState(() => isOffline());
+  // 站点同步书架（漫蛙 / 拷贝源等账号收藏，服务端持久化，跨设备可见）
+  const [shelfTab, setShelfTab] = useState<'local' | 'remote'>('local');
+  const [syncedSources, setSyncedSources] = useState<Record<string, SyncedShelfSource>>({});
+  const [remoteFilter, setRemoteFilter] = useState<string>('all');
+  const [remoteQuery, setRemoteQuery] = useState('');
+  const [syncingAll, setSyncingAll] = useState(false);
 
   async function load() {
     if (!user) {
@@ -79,8 +86,17 @@ export function LibraryPage() {
     }
   }
 
+  async function loadSynced() {
+    if (!user) { setSyncedSources({}); return; }
+    try {
+      const r = await online.syncedShelf();
+      setSyncedSources(r.sources || {});
+    } catch { /* 未登录或网络异常时静默保留 */ }
+  }
+
   useEffect(() => {
     load();
+    loadSynced();
   }, [user?.id]);
 
   useEffect(() => {
@@ -111,6 +127,30 @@ export function LibraryPage() {
     }).catch(() => {});
     return () => { alive = false; };
   }, [toast]);
+
+  const syncedList = useMemo(() => {
+    const out: (SyncedShelfItem & { sourceKey: string; sourceName: string })[] = [];
+    for (const [key, src] of Object.entries(syncedSources)) {
+      if (remoteFilter !== 'all' && remoteFilter !== key) continue;
+      for (const it of src.items || []) out.push({ ...it, sourceKey: key, sourceName: src.sourceName });
+    }
+    const q = remoteQuery.trim().toLowerCase();
+    return q ? out.filter((x) => x.title.toLowerCase().includes(q)) : out;
+  }, [syncedSources, remoteFilter, remoteQuery]);
+  const syncedTotal = useMemo(() => Object.values(syncedSources).reduce((n, s) => n + (s.items?.length || 0), 0), [syncedSources]);
+  const lastSyncedAt = useMemo(() => Math.max(0, ...Object.values(syncedSources).map((s) => s.syncedAt || 0)), [syncedSources]);
+
+  async function syncAllRemote() {
+    setSyncingAll(true);
+    try {
+      const r = await online.syncAll();
+      await loadSynced();
+      const ok = (r.results || []).filter((x) => x.ok);
+      toast(`已同步 ${ok.reduce((n, x) => n + (x.count || 0), 0)} 本 · ${ok.map((x) => x.sourceName).join('、') || '无可用源'} ✓`);
+      setShelfTab('remote');
+    } catch (err) { errorToast(err, '一键同步失败'); }
+    finally { setSyncingAll(false); }
+  }
 
   const tags = useMemo(() => {
     const set = new Set<string>();
@@ -322,6 +362,104 @@ export function LibraryPage() {
 
       <ActivityFeed />
 
+      <div className="row" style={{ marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
+        <button className={`chip ${shelfTab === 'local' ? 'active' : ''}`} onClick={() => setShelfTab('local')}>
+          <Icon name="book" size={13} /> 我的书库 <span className="chip-count">{comics.length}</span>
+        </button>
+        <button className={`chip ${shelfTab === 'remote' ? 'active' : ''}`} onClick={() => setShelfTab('remote')}>
+          <Icon name="globe" size={13} /> 站点同步书架 <span className="chip-count">{syncedTotal}</span>
+        </button>
+        {shelfTab === 'remote' && (
+          <button className="btn sm primary" disabled={syncingAll} onClick={syncAllRemote} style={{ marginLeft: 'auto' }}>
+            <Icon name="refresh" size={14} /> {syncingAll ? '同步中…' : '一键同步全部'}
+          </button>
+        )}
+      </div>
+
+      {shelfTab === 'remote' && (
+        <>
+          <div className="row" style={{ marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
+            <div className="search-wrap">
+              <Icon name="search" size={16} />
+              <input className="input" placeholder="筛选已同步的书…" value={remoteQuery} onChange={(e) => setRemoteQuery(e.target.value)} />
+            </div>
+            <button className={`chip ${remoteFilter === 'all' ? 'active' : ''}`} onClick={() => setRemoteFilter('all')}>
+              全部来源 <span className="chip-count">{syncedTotal}</span>
+            </button>
+            {Object.values(syncedSources).map((s) => (
+              <button key={s.sourceKey} className={`chip ${remoteFilter === s.sourceKey ? 'active' : ''}`} onClick={() => setRemoteFilter(s.sourceKey)}>
+                {s.sourceName} <span className="chip-count">{s.count}</span>
+              </button>
+            ))}
+            {lastSyncedAt > 0 && (
+              <span className="muted" style={{ fontSize: 11, marginLeft: 'auto' }}>
+                上次同步 {new Date(lastSyncedAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+          {syncedList.length === 0 ? (
+            <div className="empty">
+              <Icon name="globe" size={30} />
+              <h3>还没有站点同步书架</h3>
+              <div>在「在线来源」登录漫蛙 / 拷贝账号后，点右上角「一键同步全部」，书就会同步到这里</div>
+              <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
+                <button className="btn primary" disabled={syncingAll} onClick={syncAllRemote}>
+                  <Icon name="refresh" size={14} /> {syncingAll ? '同步中…' : '一键同步全部'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="comic-grid">
+              {syncedList.map((it, i) => (
+                <div className="comic-card" key={`${it.sourceKey}:${it.id}`} style={{ animationDelay: `${Math.min(i, 12) * 20}ms` }}>
+                  <div
+                    className="cover"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/sources?q=${encodeURIComponent(it.title)}&source=js:${it.sourceKey}`)}
+                  >
+                    {(it.coverProxy || it.cover) && (
+                      <img
+                        src={mediaUrl(it.coverProxy || it.cover)}
+                        alt=""
+                        loading="lazy"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (it.cover && img.src !== it.cover) img.src = it.cover;
+                          else img.style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <div className="cover-badge">
+                      {it.hasUpdate && <span className="badge accent">有更新</span>}
+                      <span className="badge">{it.sourceName}</span>
+                    </div>
+                  </div>
+                  <div className="card-body">
+                    <div className="card-title" title={it.title}>{it.title}</div>
+                    <div className="card-meta">
+                      {it.progress ? `读到：${it.progress}` : (it.lastChapter ? `最新：${it.lastChapter}` : it.sourceName)}
+                    </div>
+                    <div className="row" style={{ gap: 6, marginTop: 8 }}>
+                      <button
+                        className="btn sm"
+                        onClick={() => navigate(`/sources?q=${encodeURIComponent(it.title)}&source=js:${it.sourceKey}`)}
+                      >
+                        <Icon name="play" size={13} /> 应用内看
+                      </button>
+                      <a className="btn sm ghost" href={it.url} target="_blank" rel="noreferrer" title="打开源站">
+                        <Icon name="globe" size={13} /> 源站
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {shelfTab === 'local' && (
+        <>
       <div className="row" style={{ marginBottom: 14 }}>
         <div className="search-wrap">
           <Icon name="search" size={16} />
@@ -467,6 +605,8 @@ export function LibraryPage() {
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
 
       {showNew && <NewComicDialog onClose={() => setShowNew(false)} onCreated={(id) => navigate(`/comic/${id}`)} />}
