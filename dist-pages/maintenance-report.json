@@ -1,19 +1,28 @@
 {
   "schema": 1,
-  "at": "2026-12-23T12:59:59.584Z",
+  "at": "2026-12-24T00:00:01.184Z",
   "mode": "local",
-  "durationMs": 9077,
+  "durationMs": 7431,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 55,
+      "ok": 60,
       "stale": 0,
-      "netFail": 27,
+      "netFail": 22,
       "err": 14,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
+        {
+          "key": "zaimanovel",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 29,
+          "err": ""
+        },
         {
           "key": "zaimanhua",
           "ok": true,
@@ -65,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 70,
+          "items": 69,
           "err": ""
         },
         {
@@ -74,7 +83,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 62,
+          "items": 61,
           "err": ""
         },
         {
@@ -83,7 +92,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 40,
+          "items": 35,
           "err": ""
         },
         {
@@ -119,7 +128,16 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 161,
+          "items": 164,
+          "err": ""
+        },
+        {
+          "key": "koreannovels",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 93,
           "err": ""
         },
         {
@@ -155,7 +173,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 18,
+          "items": 19,
           "err": ""
         },
         {
@@ -182,7 +200,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 47,
+          "items": 54,
           "err": ""
         },
         {
@@ -271,7 +289,7 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": true,
+          "repaired": false,
           "items": 25,
           "err": ""
         },
@@ -281,7 +299,16 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 45,
+          "items": 47,
+          "err": ""
+        },
+        {
+          "key": "copy_manga_multi_accounts",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 51,
           "err": ""
         },
         {
@@ -362,7 +389,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 34,
+          "items": 33,
           "err": ""
         },
         {
@@ -501,6 +528,24 @@
           "err": ""
         },
         {
+          "key": "fourkhd",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 12,
+          "err": ""
+        },
+        {
+          "key": "lizimh",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 387,
+          "err": ""
+        },
+        {
           "key": "zaimanhuachange",
           "ok": true,
           "netFail": false,
@@ -517,15 +562,6 @@
           "repaired": false,
           "items": 0,
           "err": "爱漫画未返回目录，请重试"
-        },
-        {
-          "key": "zaimanovel",
-          "ok": false,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "再漫画轻小说返回解析失败"
         },
         {
           "key": "mangafire",
@@ -553,15 +589,6 @@
           "repaired": false,
           "items": 0,
           "err": "fetch failed"
-        },
-        {
-          "key": "koreannovels",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
         },
         {
           "key": "ehentai",
@@ -636,15 +663,6 @@
           "err": "探测超时"
         },
         {
-          "key": "copy_manga_multi_accounts",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "fetch failed"
-        },
-        {
           "key": "goda",
           "ok": false,
           "netFail": true,
@@ -665,11 +683,11 @@
         {
           "key": "mh1234",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": ""
         },
         {
           "key": "mh18",
@@ -852,24 +870,6 @@
           "err": "探测超时"
         },
         {
-          "key": "fourkhd",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "lizimh",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
           "key": "manwang",
           "ok": false,
           "netFail": true,
@@ -879,9 +879,7 @@
           "err": "探测超时"
         }
       ],
-      "repaired": [
-        "ykmh"
-      ]
+      "repaired": []
     },
     "search": {
       "status": "ok",
@@ -907,12 +905,12 @@
         {
           "file": "unisearch-booktrending.json",
           "ok": true,
-          "bytes": 77516
+          "bytes": 77416
         },
         {
           "file": "universal-search.js",
           "ok": true,
-          "bytes": 221946
+          "bytes": 222455
         }
       ]
     },
@@ -946,5 +944,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 55正常/0降级/27网络不可达/14故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 60正常/0降级/22网络不可达/14故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
