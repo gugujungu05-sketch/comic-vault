@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "at": "2026-12-24T00:00:01.184Z",
+  "at": "2026-12-24T12:20:59.892Z",
   "mode": "local",
-  "durationMs": 7431,
+  "durationMs": 7610,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 60,
+      "ok": 57,
       "stale": 0,
-      "netFail": 22,
-      "err": 14,
+      "netFail": 24,
+      "err": 15,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
         {
@@ -74,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 69,
+          "items": 71,
           "err": ""
         },
         {
@@ -83,7 +83,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 61,
+          "items": 60,
           "err": ""
         },
         {
@@ -111,15 +111,6 @@
           "stale": false,
           "repaired": false,
           "items": 60,
-          "err": ""
-        },
-        {
-          "key": "mangadex",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 20,
           "err": ""
         },
         {
@@ -173,7 +164,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 19,
+          "items": 20,
           "err": ""
         },
         {
@@ -200,7 +191,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 54,
+          "items": 49,
           "err": ""
         },
         {
@@ -236,7 +227,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 1699,
+          "items": 1705,
           "err": ""
         },
         {
@@ -254,7 +245,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 370,
+          "items": 375,
           "err": ""
         },
         {
@@ -303,15 +294,6 @@
           "err": ""
         },
         {
-          "key": "copy_manga_multi_accounts",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 51,
-          "err": ""
-        },
-        {
           "key": "hot_manga",
           "ok": true,
           "netFail": false,
@@ -336,15 +318,6 @@
           "stale": false,
           "repaired": false,
           "items": 20,
-          "err": ""
-        },
-        {
-          "key": "manwa",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 45,
           "err": ""
         },
         {
@@ -542,7 +515,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 387,
+          "items": 388,
           "err": ""
         },
         {
@@ -574,6 +547,15 @@
         },
         {
           "key": "nineteen",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
+          "key": "mangadex",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -661,6 +643,15 @@
           "repaired": false,
           "items": 0,
           "err": "探测超时"
+        },
+        {
+          "key": "copy_manga_multi_accounts",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "fetch failed"
         },
         {
           "key": "goda",
@@ -765,7 +756,7 @@
           "key": "jcomic",
           "ok": false,
           "netFail": true,
-          "stale": false,
+          "stale": true,
           "repaired": false,
           "items": 0,
           "err": "探测超时"
@@ -787,6 +778,15 @@
           "repaired": false,
           "items": 0,
           "err": "探测超时"
+        },
+        {
+          "key": "manwa",
+          "ok": false,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": ""
         },
         {
           "key": "jm_recode",
@@ -905,7 +905,7 @@
         {
           "file": "unisearch-booktrending.json",
           "ok": true,
-          "bytes": 77416
+          "bytes": 77431
         },
         {
           "file": "universal-search.js",
@@ -944,5 +944,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 60正常/0降级/22网络不可达/14故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 57正常/0降级/24网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
