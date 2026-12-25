@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "at": "2026-12-24T12:20:59.892Z",
+  "at": "2026-12-25T00:19:01.271Z",
   "mode": "local",
-  "durationMs": 7610,
+  "durationMs": 7968,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 57,
+      "ok": 59,
       "stale": 0,
-      "netFail": 24,
+      "netFail": 22,
       "err": 15,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
@@ -74,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 71,
+          "items": 73,
           "err": ""
         },
         {
@@ -92,7 +92,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 35,
+          "items": 40,
           "err": ""
         },
         {
@@ -114,12 +114,21 @@
           "err": ""
         },
         {
+          "key": "mangadex",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 20,
+          "err": ""
+        },
+        {
           "key": "naverwebtoon",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 164,
+          "items": 161,
           "err": ""
         },
         {
@@ -164,7 +173,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 20,
+          "items": 19,
           "err": ""
         },
         {
@@ -191,7 +200,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 49,
+          "items": 51,
           "err": ""
         },
         {
@@ -290,7 +299,16 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 47,
+          "items": 45,
+          "err": ""
+        },
+        {
+          "key": "copy_manga_multi_accounts",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 51,
           "err": ""
         },
         {
@@ -362,7 +380,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 33,
+          "items": 32,
           "err": ""
         },
         {
@@ -515,7 +533,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 388,
+          "items": 387,
           "err": ""
         },
         {
@@ -547,15 +565,6 @@
         },
         {
           "key": "nineteen",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "mangadex",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -642,16 +651,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "copy_manga_multi_accounts",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "fetch failed"
+          "err": "官网网页连接失败：fetch failed"
         },
         {
           "key": "goda",
@@ -660,7 +660,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "happy",
@@ -756,7 +756,7 @@
           "key": "jcomic",
           "ok": false,
           "netFail": true,
-          "stale": true,
+          "stale": false,
           "repaired": false,
           "items": 0,
           "err": "探测超时"
@@ -944,5 +944,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 57正常/0降级/24网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 59正常/0降级/22网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
