@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "at": "2026-12-27T12:00:09.946Z",
+  "at": "2026-12-28T08:52:11.820Z",
   "mode": "local",
-  "durationMs": 7410,
+  "durationMs": 12051,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 60,
+      "ok": 56,
       "stale": 0,
-      "netFail": 21,
+      "netFail": 25,
       "err": 15,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
@@ -74,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 60,
+          "items": 59,
           "err": ""
         },
         {
@@ -83,7 +83,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 40,
+          "items": 39,
           "err": ""
         },
         {
@@ -119,7 +119,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 162,
+          "items": 171,
           "err": ""
         },
         {
@@ -127,7 +127,7 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": false,
+          "repaired": true,
           "items": 93,
           "err": ""
         },
@@ -164,7 +164,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 16,
+          "items": 15,
           "err": ""
         },
         {
@@ -182,7 +182,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 28,
+          "items": 27,
           "err": ""
         },
         {
@@ -191,7 +191,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 51,
+          "items": 59,
           "err": ""
         },
         {
@@ -280,7 +280,7 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": false,
+          "repaired": true,
           "items": 25,
           "err": ""
         },
@@ -290,7 +290,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 46,
+          "items": 47,
           "err": ""
         },
         {
@@ -312,39 +312,12 @@
           "err": ""
         },
         {
-          "key": "jcomic",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 30,
-          "err": ""
-        },
-        {
-          "key": "nhentai",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 2,
-          "err": ""
-        },
-        {
           "key": "qidian",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 20,
-          "err": ""
-        },
-        {
-          "key": "manwa",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 45,
           "err": ""
         },
         {
@@ -389,7 +362,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 33,
+          "items": 32,
           "err": ""
         },
         {
@@ -532,17 +505,8 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": false,
+          "repaired": true,
           "items": 12,
-          "err": ""
-        },
-        {
-          "key": "lizimh",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 387,
           "err": ""
         },
         {
@@ -630,7 +594,7 @@
           "key": "wnacg",
           "ok": false,
           "netFail": true,
-          "stale": true,
+          "stale": false,
           "repaired": false,
           "items": 0,
           "err": "探测超时"
@@ -780,6 +744,15 @@
           "err": "探测超时"
         },
         {
+          "key": "jcomic",
+          "ok": false,
+          "netFail": true,
+          "stale": true,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
           "key": "kavita",
           "ok": false,
           "netFail": false,
@@ -787,6 +760,24 @@
           "repaired": false,
           "items": 0,
           "err": "CloudflareException: https://demo.kavitareader.com/"
+        },
+        {
+          "key": "nhentai",
+          "ok": false,
+          "netFail": true,
+          "stale": true,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
+          "key": "manwa",
+          "ok": false,
+          "netFail": true,
+          "stale": true,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
         },
         {
           "key": "jm_recode",
@@ -870,6 +861,15 @@
           "err": "探测超时"
         },
         {
+          "key": "lizimh",
+          "ok": false,
+          "netFail": true,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "探测超时"
+        },
+        {
           "key": "manwang",
           "ok": false,
           "netFail": true,
@@ -879,7 +879,11 @@
           "err": "探测超时"
         }
       ],
-      "repaired": []
+      "repaired": [
+        "koreannovels",
+        "ykmh",
+        "fourkhd"
+      ]
     },
     "search": {
       "status": "ok",
@@ -944,5 +948,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 60正常/0降级/21网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 56正常/0降级/25网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
