@@ -1,19 +1,28 @@
 {
   "schema": 1,
-  "at": "2026-12-31T15:10:59.249Z",
+  "at": "2027-01-01T02:28:05.564Z",
   "mode": "local",
-  "durationMs": 9998,
+  "durationMs": 9079,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 30,
-      "stale": 0,
-      "netFail": 59,
-      "err": 7,
+      "ok": 52,
+      "stale": 1,
+      "netFail": 28,
+      "err": 15,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
+        {
+          "key": "zaimanovel",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 29,
+          "err": ""
+        },
         {
           "key": "zaimanhua",
           "ok": true,
@@ -30,6 +39,15 @@
           "stale": false,
           "repaired": false,
           "items": 36,
+          "err": ""
+        },
+        {
+          "key": "woimh",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 35,
           "err": ""
         },
         {
@@ -51,12 +69,48 @@
           "err": ""
         },
         {
+          "key": "webtoons",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 60,
+          "err": ""
+        },
+        {
+          "key": "vomic",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 27,
+          "err": ""
+        },
+        {
           "key": "xipi",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 18,
+          "err": ""
+        },
+        {
+          "key": "wenku8",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 60,
+          "err": ""
+        },
+        {
+          "key": "mangadex",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 20,
           "err": ""
         },
         {
@@ -69,12 +123,48 @@
           "err": ""
         },
         {
+          "key": "koreannovels",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 93,
+          "err": ""
+        },
+        {
+          "key": "copymanga",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 51,
+          "err": ""
+        },
+        {
+          "key": "copynovel",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 18,
+          "err": ""
+        },
+        {
+          "key": "weebcentral",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 32,
+          "err": ""
+        },
+        {
           "key": "mangapill",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 17,
+          "items": 15,
           "err": ""
         },
         {
@@ -92,7 +182,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 27,
+          "items": 28,
           "err": ""
         },
         {
@@ -101,7 +191,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 52,
+          "items": 55,
           "err": ""
         },
         {
@@ -150,6 +240,24 @@
           "err": ""
         },
         {
+          "key": "comic_walker",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 364,
+          "err": ""
+        },
+        {
+          "key": "comick",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 102,
+          "err": ""
+        },
+        {
           "key": "manhuaren",
           "ok": true,
           "netFail": false,
@@ -165,6 +273,51 @@
           "stale": false,
           "repaired": false,
           "items": 45,
+          "err": ""
+        },
+        {
+          "key": "hot_manga",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 30,
+          "err": ""
+        },
+        {
+          "key": "lanraragi",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 8,
+          "err": ""
+        },
+        {
+          "key": "qidian",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 20,
+          "err": ""
+        },
+        {
+          "key": "manwaba",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 30,
+          "err": ""
+        },
+        {
+          "key": "rehanman_manhuajia",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 30,
           "err": ""
         },
         {
@@ -267,12 +420,57 @@
           "err": ""
         },
         {
+          "key": "weebcentral_official",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 67,
+          "err": ""
+        },
+        {
           "key": "ffppt",
           "ok": true,
           "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 27,
+          "err": ""
+        },
+        {
+          "key": "roliascan",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 137,
+          "err": ""
+        },
+        {
+          "key": "songzi_manhua",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 80,
+          "err": ""
+        },
+        {
+          "key": "wumantiantang",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 371,
+          "err": ""
+        },
+        {
+          "key": "zerobyw33",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 24,
           "err": ""
         },
         {
@@ -294,15 +492,6 @@
           "err": "爱漫画未返回目录，请重试"
         },
         {
-          "key": "zaimanovel",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
           "key": "mangafire",
           "ok": false,
           "netFail": false,
@@ -312,61 +501,16 @@
           "err": "MangaFire 榜单请求失败：HTTP 404"
         },
         {
-          "key": "woimh",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
           "key": "rawkuma",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": ""
         },
         {
           "key": "nineteen",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "webtoons",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "vomic",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "wenku8",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "mangadex",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -381,43 +525,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "koreannovels",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "copymanga",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "copynovel",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "weebcentral",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "ehentai",
@@ -458,23 +566,14 @@
         {
           "key": "hitomi",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "Cannot read properties of undefined (reading 'content-range'"
         },
         {
           "key": "mxs",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "comic_walker",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -501,22 +600,13 @@
           "err": ""
         },
         {
-          "key": "comick",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
           "key": "ykmh",
           "ok": false,
-          "netFail": true,
-          "stale": false,
+          "netFail": false,
+          "stale": true,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "触发 Cloudflare 验证。请在内置浏览器中打开 https://www.ykmh.net/ 完成验证后再使用。"
         },
         {
           "key": "copy_manga",
@@ -531,19 +621,10 @@
           "key": "copy_manga_multi_accounts",
           "ok": false,
           "netFail": true,
-          "stale": false,
+          "stale": true,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "hot_manga",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "goda",
@@ -561,16 +642,16 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "mh1234",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": ""
         },
         {
           "key": "mh18",
@@ -579,16 +660,16 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "komga",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "Login expired"
         },
         {
           "key": "mycomic",
@@ -597,7 +678,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "hcomic",
@@ -606,25 +687,16 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "Komiic",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "lanraragi",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
+          "err": "Invalid Status Code 400"
         },
         {
           "key": "ManHuaGui",
@@ -633,7 +705,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "syosetu",
@@ -657,7 +729,7 @@
           "key": "jcomic",
           "ok": false,
           "netFail": true,
-          "stale": false,
+          "stale": true,
           "repaired": false,
           "items": 0,
           "err": "探测超时"
@@ -665,11 +737,11 @@
         {
           "key": "kavita",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "CloudflareException: https://demo.kavitareader.com/"
         },
         {
           "key": "nhentai",
@@ -681,34 +753,7 @@
           "err": "探测超时"
         },
         {
-          "key": "qidian",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
           "key": "manwa",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "manwaba",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "rehanman_manhuajia",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -727,33 +772,6 @@
         },
         {
           "key": "baozi_recode",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "weebcentral_official",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "roliascan",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "songzi_manhua",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -782,11 +800,11 @@
         {
           "key": "laimanhua_split",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": ""
         },
         {
           "key": "KomiicMultiDomain",
@@ -795,34 +813,16 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "wumantiantang",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "zerobyw33",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "kagane",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "CloudflareException: https://kagane.org/"
         },
         {
           "key": "mangaforfree",
@@ -831,7 +831,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "aman8",
@@ -944,5 +944,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 30正常/0降级/59网络不可达/7故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 52正常/1降级/28网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
