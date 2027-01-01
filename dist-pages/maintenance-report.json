@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "at": "2027-01-01T02:28:05.564Z",
+  "at": "2027-01-01T12:41:41.932Z",
   "mode": "local",
-  "durationMs": 9079,
+  "durationMs": 8366,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 52,
-      "stale": 1,
-      "netFail": 28,
-      "err": 15,
+      "ok": 54,
+      "stale": 0,
+      "netFail": 25,
+      "err": 17,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
         {
@@ -74,7 +74,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 60,
+          "items": 61,
           "err": ""
         },
         {
@@ -83,7 +83,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 27,
+          "items": 18,
           "err": ""
         },
         {
@@ -123,24 +123,6 @@
           "err": ""
         },
         {
-          "key": "koreannovels",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 93,
-          "err": ""
-        },
-        {
-          "key": "copymanga",
-          "ok": true,
-          "netFail": false,
-          "stale": false,
-          "repaired": false,
-          "items": 51,
-          "err": ""
-        },
-        {
           "key": "copynovel",
           "ok": true,
           "netFail": false,
@@ -164,7 +146,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 15,
+          "items": 16,
           "err": ""
         },
         {
@@ -191,7 +173,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 55,
+          "items": 57,
           "err": ""
         },
         {
@@ -267,6 +249,15 @@
           "err": ""
         },
         {
+          "key": "ykmh",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 25,
+          "err": ""
+        },
+        {
           "key": "shonen_jump_plus",
           "ok": true,
           "netFail": false,
@@ -300,6 +291,15 @@
           "stale": false,
           "repaired": false,
           "items": 20,
+          "err": ""
+        },
+        {
+          "key": "manwa",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 45,
           "err": ""
         },
         {
@@ -474,6 +474,24 @@
           "err": ""
         },
         {
+          "key": "fourkhd",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 12,
+          "err": ""
+        },
+        {
+          "key": "lizimh",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": true,
+          "items": 388,
+          "err": ""
+        },
+        {
           "key": "zaimanhuachange",
           "ok": true,
           "netFail": false,
@@ -526,6 +544,24 @@
           "repaired": false,
           "items": 0,
           "err": "fetch failed"
+        },
+        {
+          "key": "koreannovels",
+          "ok": false,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": "Korean Novels 请求失败：HTTP 403"
+        },
+        {
+          "key": "copymanga",
+          "ok": false,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 0,
+          "err": ""
         },
         {
           "key": "ehentai",
@@ -600,15 +636,6 @@
           "err": ""
         },
         {
-          "key": "ykmh",
-          "ok": false,
-          "netFail": false,
-          "stale": true,
-          "repaired": false,
-          "items": 0,
-          "err": "触发 Cloudflare 验证。请在内置浏览器中打开 https://www.ykmh.net/ 完成验证后再使用。"
-        },
-        {
           "key": "copy_manga",
           "ok": false,
           "netFail": true,
@@ -621,7 +648,7 @@
           "key": "copy_manga_multi_accounts",
           "ok": false,
           "netFail": true,
-          "stale": true,
+          "stale": false,
           "repaired": false,
           "items": 0,
           "err": "fetch failed"
@@ -660,7 +687,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": "探测超时"
         },
         {
           "key": "komga",
@@ -702,10 +729,10 @@
           "key": "ManHuaGui",
           "ok": false,
           "netFail": true,
-          "stale": false,
+          "stale": true,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": "探测超时"
         },
         {
           "key": "syosetu",
@@ -729,7 +756,7 @@
           "key": "jcomic",
           "ok": false,
           "netFail": true,
-          "stale": true,
+          "stale": false,
           "repaired": false,
           "items": 0,
           "err": "探测超时"
@@ -745,15 +772,6 @@
         },
         {
           "key": "nhentai",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "manwa",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -852,24 +870,6 @@
           "err": "探测超时"
         },
         {
-          "key": "fourkhd",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "lizimh",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
           "key": "manwang",
           "ok": false,
           "netFail": true,
@@ -879,7 +879,9 @@
           "err": "探测超时"
         }
       ],
-      "repaired": []
+      "repaired": [
+        "lizimh"
+      ]
     },
     "search": {
       "status": "ok",
@@ -905,7 +907,7 @@
         {
           "file": "unisearch-booktrending.json",
           "ok": true,
-          "bytes": 77606
+          "bytes": 77583
         },
         {
           "file": "universal-search.js",
@@ -944,5 +946,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 52正常/1降级/28网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 54正常/0降级/25网络不可达/17故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
