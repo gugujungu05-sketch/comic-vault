@@ -56,7 +56,8 @@ ensure_lama() {
   curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8795/health" && return 0
   ss -ltn 2>/dev/null | grep -q ":8795 " && return 0
   log "拉起 LaMa AI 消字服务 ..."
-  setsid python3 "$ROOT/scripts/lama_server.py" >> "$LAMA_LOG" 2>&1 < /dev/null &
+  LAMA_MODEL="${LAMA_MODEL:-$HOME/.cache/torch/hub/checkpoints/big-lama.pt}" \
+    setsid python3 "$ROOT/scripts/lama_server.py" >> "$LAMA_LOG" 2>&1 < /dev/null &
   sleep 1
 }
 

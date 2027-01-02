@@ -321,7 +321,7 @@ async function recognizeVertical(sharp, ort, entry, buf, box, imgH = 48) {
   const heights = cut.map((s) => s[1] - s[0] + 1).sort((a, b) => a - b);
   const hMed = heights[Math.floor(heights.length * 0.7)] || heights[heights.length - 1];
   const minH = Math.max(6, Math.floor(hMed * 0.55)); // 过滤振り仮名/小标点
-  const chars = [];
+  const tiles = [];
   for (const [a, b] of cut) {
     const h = b - a + 1;
     if (h < minH) continue;
@@ -336,18 +336,28 @@ async function recognizeVertical(sharp, ort, entry, buf, box, imgH = 48) {
     }
     const cw = maxX - minX + 1;
     if (cw < 4) continue;
-    // 主字近似正方形（宽≈字高）；右侧多出的窄条是「振り仮名」读音标注，截掉以免污染汉字识别
+    // 主字近似正方形（宽≈字高）；右侧多出的窄条是「振り仮名」读音标注，截掉以免污染识别
     const cwMain = Math.min(cw, Math.max(6, Math.round(h * 1.15)));
-    // 直接从原图二次裁切，避免把 raw 像素再喂给 sharp（易触发输入格式解析失败）
-    const tile = await sharp(buf)
-      .extract({ left: x1 + minX, top: y1 + a, width: cwMain, height: h })
-      .resize(imgH, imgH, { fit: 'contain', background: '#ffffff' })
-      .flatten({ background: '#ffffff' }).toBuffer();
-    const txt = await recHorizontal(sharp, ort, entry, tile, imgH);
-    const first = [...String(txt || '')].find((c) => !/\s/.test(c));
-    if (first) chars.push(first);
+    tiles.push({ left: x1 + minX, top: y1 + a, width: cwMain, height: h });
   }
-  return chars.join('');
+  if (!tiles.length) return '';
+  // v145「竖排转横排」：把每个直立字块横着拼成一行，再一次性送横排 CTC 识别。
+  // 旧版逐字直立识别把每个字单独喂给整行模型 → 韩文音节被认成数字/拉丁、日文错字乱序；
+  // 横排拼接保留语言上下文（CTC blank / 相邻字约束），韩文竖排与日文竖排都显著更稳。
+  const cell = imgH;
+  const pad = 4;
+  // 逐块 resize 到统一字高后水平拼接，保证字形尺度一致、CTC 可读整行
+  const parts = [];
+  for (const t of tiles) {
+    const tile = await sharp(buf)
+      .extract({ left: t.left, top: t.top, width: t.width, height: t.height })
+      .resize(cell, cell, { fit: 'contain', background: '#ffffff' })
+      .flatten({ background: '#ffffff' }).png().toBuffer();
+    parts.push({ input: tile, left: pad + parts.length * (cell + pad), top: 0 });
+  }
+  const rowBuf = await sharp({ create: { width: parts.length * (cell + pad) + pad, height: cell, channels: 3, background: '#ffffff' } })
+    .composite(parts).png().toBuffer();
+  return String(await recHorizontal(sharp, ort, entry, rowBuf, imgH) || '').trim();
 }
 
 /** 识别单个文本框（横排 / 竖排逐字直立）。 */

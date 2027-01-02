@@ -473,7 +473,7 @@ export function SettingsPage() {
             <div className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', border: '1px solid var(--border, #333)', borderRadius: 8, marginTop: 10 }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>使用本地 OCR 识别（代替视觉模型框字）</div>
-                <div className="muted sm-text">需先下载「文字检测」+ 对应语种识别模型；默认关闭保持现有行为</div>
+                <div className="muted sm-text">需先下载「文字检测」+ 对应语种识别模型；实测日漫竖排用视觉识别更准，本地 CTC 易错字乱序，默认关闭</div>
               </div>
               <button
                 className={`btn sm ${trCfg?.useLocalOcr ? '' : 'ghost'}`}
@@ -485,6 +485,39 @@ export function SettingsPage() {
                 }}
               >
                 {trCfg?.useLocalOcr ? '已启用' : '已关闭'}
+              </button>
+            </div>
+            {/* v144：Tesseract 5.3.4 标注定位 + 封面 ocr:false（LaMa 修复） */}
+            <div className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', border: '1px solid var(--border, #333)', borderRadius: 8, marginTop: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Tesseract OCR 标注定位（PSM 3/6/11 × 1x/2x/3x）</div>
+                <div className="muted sm-text">用 eng / chi_sim / osd 定位原图英文/韩文标注坐标，补齐美术字漏框</div>
+              </div>
+              <button
+                className={`btn sm ${trCfg?.useTesseract !== false ? '' : 'ghost'}`}
+                onClick={() => {
+                  if (!trCfg) return;
+                  const v = trCfg.useTesseract === false;
+                  void saveTranslate({ useTesseract: v }).then(() => setTrCfg((c) => c ? { ...c, useTesseract: v } : c));
+                }}
+              >
+                {trCfg?.useTesseract !== false ? '已启用' : '已关闭'}
+              </button>
+            </div>
+            <div className="row" style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', border: '1px solid var(--border, #333)', borderRadius: 8, marginTop: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>封面走 ocr:false（LaMa big-lama.pt 修复）</div>
+                <div className="muted sm-text">只擦除封面原标题及暗红光晕、重建画面，不做识别/翻译/嵌字</div>
+              </div>
+              <button
+                className={`btn sm ${trCfg?.coverOcr === false ? '' : 'ghost'}`}
+                onClick={() => {
+                  if (!trCfg) return;
+                  const v = trCfg.coverOcr !== false;
+                  void saveTranslate({ coverOcr: v }).then(() => setTrCfg((c) => c ? { ...c, coverOcr: v } : c));
+                }}
+              >
+                {trCfg?.coverOcr === false ? '已启用' : '已关闭'}
               </button>
             </div>
             {/* 模型列表 */}

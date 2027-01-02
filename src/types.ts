@@ -293,6 +293,10 @@ export interface TranslateConfig {
   pipelineRuntime?: Record<string, { enabled: boolean; hasModel: boolean }>;
   /** v139 本地内置 OCR 开关：模型下载后在本机识别文字，不上传图片；默认 false */
   useLocalOcr?: boolean;
+  /** v144 Tesseract OCR 5.3.4 多模式多分辨率标注定位（默认开启） */
+  useTesseract?: boolean;
+  /** v144 封面 ocr:false：仅 LaMa 修复原标题与暗红光晕，不 OCR/翻译/嵌字 */
+  coverOcr?: boolean;
 }
 
 /** v139 本地内置 OCR 模型（参考 VeneraX，一键下载，本机推理） */

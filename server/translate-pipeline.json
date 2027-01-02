@@ -45,7 +45,13 @@
       },
       "endpoints": {
         "manga-ocr": "",
-        "PaddleOCR-VL Manga": ""
+        "PaddleOCR-VL Manga": "",
+        "Tesseract 5.3.4": "local:tesseract"
+      },
+      "localEngines": {
+        "primary": "PP-OCRv5 Server (onnxruntime-node)",
+        "annotationLocator": "Tesseract OCR 5.3.4 (eng/chi_sim/osd, PSM 3/6/11/12 × 1x/2x/3x)",
+        "cover": "ocr:false（只定位标题坐标交 LaMa 修复，不识别/翻译）"
       },
       "fallback": "视觉大模型抄录原文（现有解耦识别链路）",
       "_rule": "日文走 manga-ocr 并开启竖排识别；韩文 / 中英 / 混合多语种走 PaddleOCR-VL Manga。OCR 置信度 < 0.55 的文本框丢弃并标注可疑（不参与翻译、不消字）。"
@@ -129,10 +135,15 @@
       },
       "endpoints": {
         "LaMa Manga": "",
-        "LaMa": "",
+        "LaMa": "local:http://127.0.0.1:8795",
         "Hayai Inpaint Nano": ""
       },
-      "fallback": "纯 JS 字形级消字（现有实现，线上默认走此路径）",
+      "localEngines": {
+        "primary": "LaMa big-lama.pt (197 MB TorchScript) + simple-lama-inpainting 0.1.2",
+        "cover": "擦除原韩文/英文标题及暗红光晕（glowExpand=18），重建被遮挡画面",
+        "whiteBubble": "纯白填充（比生成式更干净）"
+      },
+      "fallback": "纯 JS 字形级消字（现有实现，LaMa 8795 不可用时自动降级）",
       "_rule": "黑白网点漫画 → LaMa Manga；彩色复杂背景 → LaMa；纯色简单气泡 → Hayai Inpaint Nano。mask 扩张 8~15px；禁止大面积破坏原有画面线条。endpoint 未填时回退纯 JS 消字。"
     },
     "lettering": {

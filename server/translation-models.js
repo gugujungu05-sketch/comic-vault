@@ -162,6 +162,49 @@ const MODEL_CATALOG = [
       },
     ],
   },
+  {
+    id: 'tesseract_ocr',
+    label: 'Tesseract OCR 5.3.4（英文 / 简中 / 方向检测）',
+    purpose: 'recognizer',
+    lang: 'en|zh',
+    desc: '插图多模式（PSM 3/6/11/12）× 多分辨率（1x/2x/3x）OCR，精确定位原图英文/韩文标注坐标；封面走 ocr:false 仅做 LaMa 修复。已装于 /usr/share/tesseract-ocr/5/tessdata/。',
+    files: [
+      {
+        name: 'eng.traineddata', size: 4113088,
+        systemPath: '/usr/share/tesseract-ocr/5/tessdata/eng.traineddata',
+        urls: ['https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata'],
+      },
+      {
+        name: 'chi_sim.traineddata', size: 2469156,
+        systemPath: '/usr/share/tesseract-ocr/5/tessdata/chi_sim.traineddata',
+        urls: ['https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/chi_sim.traineddata'],
+      },
+      {
+        name: 'osd.traineddata', size: 10562727,
+        systemPath: '/usr/share/tesseract-ocr/5/tessdata/osd.traineddata',
+        urls: ['https://github.com/tesseract-ocr/tessdata/raw/4.1.0/osd.traineddata'],
+      },
+      {
+        name: 'kor.traineddata', size: 1677415,
+        systemPath: '/usr/share/tesseract-ocr/5/tessdata/kor.traineddata',
+        urls: ['https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/kor.traineddata'],
+      },
+    ],
+  },
+  {
+    id: 'lama_big',
+    label: 'LaMa 图像修复（big-lama.pt · 197 MB）',
+    purpose: 'inpaint',
+    desc: 'TorchScript big-lama.pt + simple-lama-inpainting 0.1.2，擦除原文与封面暗红光晕并重建被遮挡画面；服务 scripts/lama_server.py（8795）。已装于 /root/.cache/torch/hub/checkpoints/。',
+    files: [
+      {
+        name: 'big-lama.pt', size: 205669692,
+        sha256: '344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9',
+        systemPath: '/root/.cache/torch/hub/checkpoints/big-lama.pt',
+        urls: ['{hf}/1038lab/Lama/resolve/main/big-lama.pt', 'https://github.com/enesmsahin/simple-lama-inpainting/releases/download/v0.1.0/big-lama.pt'],
+      },
+    ],
+  },
 ];
 
 /* ---------- 路径与状态 ---------- */
@@ -169,7 +212,14 @@ function modelDir(id) {
   // 防目录穿越：id 必须来自清单
   return path.join(MODELS_DIR, path.basename(String(id || '')));
 }
-function filePath(id, name) {
+function filePath(id, name, forWrite = false) {
+  const m = MODEL_CATALOG.find((x) => x.id === id);
+  const f = m && Array.isArray(m.files) ? m.files.find((x) => x.name === name) : null;
+  // 系统级已安装模型（Tesseract traineddata / torch.hub big-lama.pt）优先直接复用，
+  // 避免重复下载；未安装时下载到 data/translation_models/<id>/。
+  if (!forWrite && f && f.systemPath) {
+    try { if (fs.statSync(f.systemPath).isFile()) return f.systemPath; } catch { /* 回落到项目目录 */ }
+  }
   return path.join(modelDir(id), path.basename(String(name || '')));
 }
 
@@ -263,7 +313,7 @@ async function sha256Of(p) {
 
 /** 用候选 URL 链下载单个文件到临时文件，成功后原子改名；带大小/SHA256 校验 */
 async function downloadFile(id, file, onProgress) {
-  const dest = filePath(id, file.name);
+  const dest = filePath(id, file.name, true);
   const tmp = dest + '.part';
   const urls = expandUrls(file);
   const errors = [];

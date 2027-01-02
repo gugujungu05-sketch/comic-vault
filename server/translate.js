@@ -29,6 +29,8 @@ const _cvRequire = _cvCreateRequire(import.meta.url);
 import * as pipeRuntime from './translate-pipeline-runtime.js';
 // v139：本地内置 OCR 引擎（VeneraX 同款 onnx 模型，一键下载后本机推理，无需填地址）
 import * as localOcr from './translation-local-engine.js';
+// v144：Tesseract OCR 5.3.4 多模式+多分辨率标注定位（eng/chi_sim/osd）
+import * as tesseractOcr from './translation-tesseract.js';
 
 /* 漫画翻译六阶段模型链配置文件（气泡检测→OCR→语种→翻译→补图→嵌字）。
    与源码同目录、随代码分发；用户可在设置里开关各阶段，参数集中在此文件。
@@ -460,6 +462,10 @@ function cfg() {
     pipelineOverride: (t.pipeline && typeof t.pipeline === 'object') ? t.pipeline : null,
     // v139：本地内置 OCR 开关（默认 false，保持现有视觉模型行为；用户下载模型后可在设置页开启）
     useLocalOcr: t.useLocalOcr === true,
+    // v144：Tesseract OCR 标注定位（默认开启，系统装好即可用；封面 ocr:false 跳过 OCR 只修图）
+    useTesseract: t.useTesseract !== false,
+    coverOcr: t.coverOcr !== false,
+    coverMode: false, // 仅按页传 coverMode:true 生效（封面 ocr:false）
   };
 }
 
@@ -735,6 +741,25 @@ async function localOcrRegions(conf, buf, width, height) {
       effect: 'none',
       conf: b.conf ?? 0.8,
     })), width, height);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * v144 Tesseract OCR 5.3.4：多模式（PSM 3/6/11/12）× 多分辨率（1x/2x/3x）定位原图
+ * 英文 / 韩文罗马字 / 中文标注坐标，融合进已有 regions（去重、不重复出框）。
+ * 任何失败返回 null，不影响原链路。
+ */
+async function tesseractRegions(conf, buf, width, height) {
+  try {
+    if (conf.useTesseract === false) return null;
+    const st = await tesseractOcr.tesseractStatus();
+    if (!st.ok) return null;
+    return await tesseractOcr.annotateWithTesseract(buf, {
+      sourceLang: conf.sourceLang,
+      minConf: 35,
+    });
   } catch {
     return null;
   }
@@ -2006,6 +2031,9 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
       const ccx = (r.x1 + r.x2) / 2, ccy = (r.y1 + r.y2) / 2;
       ctx.translate(ccx, ccy); ctx.transform(1, 0, skew, 1, 0, 0); ctx.translate(-ccx, -ccy);
     }
+    // v145：宽气泡（W >= H*0.85）即使原文竖排也按横排渲染中文——
+    // 视觉模型偶发把相邻圆形气泡合并成宽框，若仍竖排会把中文挤成多列叠字/大间距散字。
+    if (r.vertical && W >= H * 0.85) r.vertical = false;
     if (r.vertical) {
       // 竖排：从右到左分列，每列从上到下。字号 = min(列宽, 单列高度容量, 全页硬上限)
       const chars = [...text];
@@ -2210,6 +2238,43 @@ async function aiInpaintPage(buf, boxes, timeoutMs = 60000) {
   }
 }
 
+/**
+ * 封面专用修复（ocr:false）：不做文本识别/翻译，仅定位封面原韩文/英文标题坐标，
+ * 用 LaMa big-lama.pt 擦除标题与暗红光晕并重建被遮挡画面。
+ * conf.coverBoxes 可显式给出标题框；未给出时用 Tesseract 纯定位（只取坐标，不产出译文）。
+ */
+async function coverInpaint(buf, conf, width, height) {
+  if (Date.now() < _lamaDownUntil) return null;
+  let boxes = Array.isArray(conf.coverBoxes) && conf.coverBoxes.length ? conf.coverBoxes : null;
+  if (!boxes) {
+    const tess = await tesseractRegions(conf, buf, width, height);
+    boxes = (tess?.lines || []).map((l) => [l.x1, l.y1, l.x2, l.y2]);
+  }
+  if (!boxes) boxes = [];
+  try {
+    const res = await fetch(`${LAMA_URL}/inpaint`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image: `data:image/png;base64,${buf.toString('base64')}`,
+        boxes,
+        mode: 'color',
+        maskMode: 'rect',
+        coverMode: true,
+        glowExpand: Number(conf.glowExpand || 18),
+      }),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (!res.ok) throw new Error(`LaMa HTTP ${res.status}`);
+    const out = await res.json();
+    if (!out.ok || !out.image) throw new Error(out.error || 'LaMa 无输出');
+    return Buffer.from(out.image.replace(/^data:[^;]+;base64,/, ''), 'base64');
+  } catch (e) {
+    _lamaDownUntil = Date.now() + 30000;
+    console.warn('[translate] 封面 LaMa 修复失败:', e?.message || e);
+    return null;
+  }
+}
+
 /** 判断是否需要 AI 消字：彩色/纹理背景且不是特效字。白气泡走纯白填充更快更干净。 */
 function needsAiErase(kind, r) {
   if (['sound', 'explosion', 'speed'].includes(r.effect)) return false; // 特效字保留原样
@@ -2262,6 +2327,17 @@ async function translateBuffer(buf, conf) {
   const pipe = await pipeRuntime.effectivePipeline(conf.pipelineOverride);
   const t0 = Date.now();
   pipeRuntime.logStage(pipe, 'start', { w: width, h: height, provider: conf.provider, decoupled: conf.decoupled });
+
+  // v144 封面单独走 ocr:false（按页传 coverMode:true）：只定位原韩文/英文标题，
+  // 用 LaMa big-lama.pt 擦除标题与暗红光晕，重建被遮挡画面；不做文本识别/翻译/嵌字。
+  if (conf.coverMode === true) {
+    const cover = await coverInpaint(buf, conf, width, height);
+    if (cover) {
+      pipeRuntime.logStage(pipe, 'ocr', { skipped: true, cover: true, useLocal: true, engine: 'tesseract(ocr:false)' });
+      pipeRuntime.logStage(pipe, 'inpaint', { model: 'LaMa big-lama.pt', useLocal: true, coverMode: true });
+      return { png: cover, cleanPng: cover, meta: { w: width, h: height, regions: [], cover: true }, count: 0, keptOriginal: true };
+    }
+  }
 
   let regions;
   if (conf.decoupled && !isGoogle && conf.provider !== 'gemini') {
@@ -2336,6 +2412,14 @@ async function translateBuffer(buf, conf) {
     }
     if (!sets.length) throw new Error('文字识别失败（请检查识别模型与网络）');
     regions = mergeRegionSets(sets);
+    // v144：Tesseract 5.3.4 多模式+多分辨率补充定位英文/韩文标注坐标（只补漏框，不重复出框）
+    try {
+      const tess = await tesseractRegions(conf, buf, width, height);
+      if (tess && Array.isArray(tess.lines) && tess.lines.length) {
+        regions = tesseractOcr.mergeTesseractRegions(regions, tess, width, height);
+        pipeRuntime.logStage(pipe, 'ocr', { engine: 'tesseract', lines: tess.lines.length, passes: (tess.passes || []).length, ms: tess.ms });
+      }
+    } catch { /* Tesseract 失败不影响主链路 */ }
     // v138 检测阶段：判定复杂分格→YOLO-L，并记录分支；endpoint 未配置则回退视觉大模型（已执行）
     const detectChoice = pipeRuntime.detectModelChoice(pipe, {
       complexLayout: (() => {
@@ -2527,8 +2611,9 @@ async function translateBuffer(buf, conf) {
             whiteBoxes,
             mode: 'mixed',
             maskMode: 'glyph',
+            coverMode: false,
           }),
-          signal: AbortSignal.timeout(45000),
+          signal: AbortSignal.timeout(90000),
         });
         if (!res.ok) throw new Error(`LaMa HTTP ${res.status}`);
         const out = await res.json();
@@ -2729,6 +2814,9 @@ export function registerTranslation(app) {
       effectivePrompt: c.translatePrompt,
       // v139 本地内置 OCR 开关（用户下载模型后可在设置页开启；默认 false 保持视觉模型行为）
       useLocalOcr: c.useLocalOcr,
+      // v144 Tesseract 标注定位 / 封面 ocr:false 开关
+      useTesseract: c.useTesseract,
+      coverOcr: c.coverOcr,
       // v137 备用文本翻译引擎：key 打码，仅暴露状态供前端展示开关
       backup: c.backup ? {
         enabled: c.backup.enabled,
@@ -2750,7 +2838,7 @@ export function registerTranslation(app) {
     const b = req.body || {};
     const prev = (db.settings && db.settings.translate) || {};
     const next = { ...prev };
-    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle', 'eraseMode', 'useLocalOcr'];
+    const fields = ['provider', 'apiKey', 'baseUrl', 'model', 'textModel', 'detectorModel', 'targetLang', 'sourceLang', 'terms', 'translatePrompt', 'decoupled', 'prompt', 'fontFamily', 'fontSizeOffset', 'inkColor', 'useOutline', 'autoStyle', 'eraseMode', 'useLocalOcr', 'useTesseract', 'coverOcr', 'coverBoxes', 'glowExpand'];
     for (const f of fields) if (f in b) next[f] = b[f];
     // 前端回传打码串时保留原 key
     if (b.apiKey && /••••/.test(String(b.apiKey))) next.apiKey = prev.apiKey;
@@ -2928,9 +3016,13 @@ export function registerTranslation(app) {
       }
       // google 免费后端不需要翻译 Key；custom/openai/gemini 需要。
       if (!c.apiKey && !['custom', 'google'].includes(c.provider)) return res.status(400).json({ error: '请先在设置里填写翻译 API Key' });
+      // v144：允许按页覆盖封面 ocr:false / 显式标题框 / Tesseract 开关，封面与普通页缓存隔离
+      for (const k of ['coverOcr', 'coverMode', 'coverBoxes', 'glowExpand', 'useTesseract', 'useLocalOcr', 'eraseMode', 'sourceLang']) {
+        if (req.body?.[k] !== undefined) c[k] = req.body[k];
+      }
       const src = String(req.body?.url || '');
       const buf = await resolveImageBuffer(src);
-      const key = cacheKey(buf, c);
+      const key = cacheKey(buf, c) + (c.coverMode === true ? '_cover' : '');
       const outPath = path.join(CACHE_DIR, `${key}.png`);
       try {
         await fsp.access(outPath);
@@ -3007,7 +3099,7 @@ export function registerTranslation(app) {
   // 读取缓存译文图
   router.get('/image/:file', async (req, res) => {
     const name = path.basename(String(req.params.file || ''));
-    if (!/^[a-f0-9-]+\.png$/i.test(name)) return res.status(400).end('bad request');
+    if (!/^[a-f0-9_-]+\.png$/i.test(name)) return res.status(400).end('bad request');
     const full = path.join(CACHE_DIR, name);
     try { await fsp.access(full); } catch { return res.status(404).end('not found'); }
     res.setHeader('Content-Type', 'image/png');
