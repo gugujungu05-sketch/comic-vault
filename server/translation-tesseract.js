@@ -191,7 +191,16 @@ export function mergeTesseractRegions(regions, tess, width, height, minAreaRatio
   const out = regions.map((r) => ({ ...r }));
   const area = width * height;
   for (const l of tess.lines) {
-    const rArea = (l.x2 - l.x1) * (l.y2 - l.y1);
+    // v146：Tesseract 只补「横排拉丁/数字标注」（英文署名、罗马字、编号）。
+    // 它读不懂竖排日文/韩文：实测会把竖排台词逐列误读成「那么」「偶数」「你半分就好吧」
+    // 等错词并生成碎竖框，和视觉框重叠后就是用户看到的叠字/乱序/糊成一团。
+    const txt = String(l.text || '').trim();
+    if (!/[A-Za-z0-9]{2,}/.test(txt)) continue;
+    if (/[\u3040-\u30ff\uac00-\ud7af\u4e00-\u9fff]/.test(txt)) continue;
+    const bw = l.x2 - l.x1, bh = l.y2 - l.y1;
+    if (bh > bw * 1.6 && bw < 90) continue; // 窄高竖列一律不采信
+    if (Number(l.conf || 0) < 65) continue;
+    const rArea = bw * bh;
     if (rArea / area < minAreaRatio) continue;
     const dup = out.find((x) => iou(x, l) > 0.35);
     if (dup) {

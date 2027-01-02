@@ -87,7 +87,7 @@ const UA_DEFAULT =
 const CACHE_DIR = path.join(DATA_DIR, 'translations');
 // v112：纯 JS 字形级消字（线上无 LaMa 也能补底图）+ 黑字不加白描边（根治空心字/白线）。
 // 升级版本号使所有旧译文缓存 key 失效——否则用户仍看到旧的色块/空心字译文。
-const PROMPT_VERSION = 'v141-final-v6';
+const PROMPT_VERSION = 'v147-strip-v2';
 const DEFAULT_PROMPT = `You are a professional manga translator. Look at the image carefully.
 Detect EVERY text region (speech bubbles, narration, sound effects, signs) and translate all non-{LANG} text into {LANG}.
 
@@ -684,7 +684,7 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
 - 【角色照片旁的单字圆圈标记】封面人物头像下方/旁边的圆圈或方块里的单个汉字（如「雪」「松」「清」「禍」「硯」这类）——这是角色名/属性标注，必须逐个框住，一个都不能漏！实测这类最容易被漏掉。
 - 【口袋卡/票/证件上的小字】如「預り証」「言」这类白卡片上的字，逐字框住
 - 指示牌/信件/手机屏幕/书籍封面上的短文
-- 竖排文字（日文漫画极多，务必逐列识别；页边最外侧那一列小字尤其容易漏，务必单独框）
+- 竖排文字（日文漫画极多）：【一只气泡/一段旁白 = 一个框】，必须把同一气泡内所有竖排列都包进同一个框；绝不要把同一只气泡拆成多列多个窄竖框，也绝不要把相邻两只不同气泡合并成一个框。页边最外侧那一列小字若属于独立旁白则单独框。
 绝对不要框：
 - 作品名的巨大logo图形本身（如封面占半屏的装饰美术字）——这类是纯装饰不是可读对白。但 logo 里若夹着可读的小字说明（如「怪盗活劇 堂々開幕！」「田中ストライクが描く」），这些小字要单独框，不能因为挨着 logo 就跳过
 - 纯背景纹样、无文字意义的色块、页码数字
@@ -723,6 +723,99 @@ const DETECT_PROMPT = `你是专业漫画汉化排版师。识别图中所有【
  * 仅当 conf.useLocalOcr=true 且模型已下载时调用；任何失败返回 null，由上层回退视觉模型。
  * 识别出的「原文」放到 r.translation 字段（与解耦链路约定一致），后续 translateTexts 负责翻译。
  */
+/**
+ * v147 最优链路：本地 PP-OCRv5 DBNet 精确定位 + 「编号裁剪拼图」让视觉模型只抄录原文。
+ * 根治根因：免费视觉模型无法可靠回归整页坐标（实测同一页给「残念」偏移 450px、把多个气泡
+ * 猜成一团），导致消字擦错地方、译文叠在原字上。改由本地检测提供 100% 准确的框，
+ * 模型只看放大后的单块裁剪图读字（不需要定位），一次分段调用即可抄全，译文与框严格一一对应。
+ * 任何环节失败返回 null，自动回退旧视觉链路。
+ */
+async function stripOcrRegions(conf, buf, width, height) {
+  try {
+    if (!(await localOcr.engineAvailable())) return null;
+    const boxes = await localOcr.detectText(buf);
+    if (!Array.isArray(boxes) || boxes.length < 3) return null;
+    // 每列一个 DBNet 框 → 把同一气泡的相邻竖列合并成整块（中文才能横排居中，而不是挤在窄竖列里）
+    const clusters = clusterDetectionColumns(boxes, width, height);
+    if (!clusters.length) return null;
+    // 阅读顺序：右→左列、上→下（编号与模型抄录顺序无关，但便于核对）
+    clusters.sort((a, b) => (Math.abs(a.y1 - b.y1) > height * 0.08)
+      ? a.y1 - b.y1 : b.x1 - a.x1);
+    const { createCanvas, loadImage } = await getCanvas();
+    const img = await loadImage(buf);
+    const LABEL = 76, GAP = 18, TILE_W = 320, SCALE = 2, SEG_MAX_H = 2200;
+    const segments = [];
+    let seg = [], segH = 0;
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      const pad = 8;
+      const cx = Math.max(0, Math.floor(c.x1 - pad)), cy = Math.max(0, Math.floor(c.y1 - pad));
+      const cw = Math.min(width - cx, Math.ceil(c.x2 - cx + pad));
+      const ch = Math.min(height - cy, Math.ceil(c.y2 - cy + pad));
+      if (cw < 6 || ch < 6) continue;
+      let nw = cw * SCALE, nh = ch * SCALE;
+      if (nw > TILE_W) { nh = Math.max(24, Math.round(nh * TILE_W / nw)); nw = TILE_W; }
+      const th = Math.max(nh, 60);
+      if (seg.length && segH + th + GAP > SEG_MAX_H) { segments.push(seg); seg = []; segH = 0; }
+      seg.push({ idx: i + 1, crop: [cx, cy, cw, ch], nw, nh, th });
+      segH += th + GAP;
+    }
+    if (seg.length) segments.push(seg);
+    const dict = {};
+    const prompt = '下面图片按编号排列了漫画各处文字的放大裁剪图。请逐条抄录每个编号块里的原文（日文/韩文/英文，按阅读顺序），不要翻译、不要解释、不要补字；无法辨认的填空字符串。严格只输出 JSON 对象：{"01":"原文","02":"原文",...}';
+    const models = ['glm-4v-flash', conf.model, 'glm-4.1v-thinking-flash']
+      .filter((v, i, a) => v && a.indexOf(v) === i);
+    for (const s of segments) {
+      const cw = LABEL + TILE_W + 24;
+      const ch = s.reduce((a, t) => a + t.th + GAP, 0) + 16;
+      const canvas = createCanvas(cw, ch);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+      let y = 8;
+      for (const t of s) {
+        ctx.fillStyle = '#cc0000';
+        ctx.font = 'bold 30px sans-serif';
+        ctx.fillText(String(t.idx).padStart(2, '0'), 10, y + Math.min(42, t.th / 2));
+        ctx.drawImage(img, t.crop[0], t.crop[1], t.crop[2], t.crop[3], LABEL + 8, y, t.nw, t.nh);
+        y += t.th + GAP;
+      }
+      const dataUrl = `data:image/png;base64,${canvas.toBuffer('image/png').toString('base64')}`;
+      for (const m of models) {
+        try {
+          const raw = await chatCompletion({ ...conf, model: m }, {
+            model: m, maxTokens: 1024, timeoutMs: 60000,
+            messages: [{ role: 'user', content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } },
+            ] }],
+          });
+          const j = extractJson(raw);
+          if (j && typeof j === 'object' && !Array.isArray(j)) { Object.assign(dict, j); break; }
+        } catch { /* 换下一个模型 */ }
+      }
+    }
+    if (!Object.keys(dict).length) return null;
+    const out = [];
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      const k = String(i + 1).padStart(2, '0');
+      const txt = cleanTranslation(dict[k] ?? dict[i + 1] ?? '');
+      if (!txt || !/[\p{L}\p{N}]/u.test(txt)) continue;
+      out.push({
+        x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+        translation: txt, original: txt, vertical: false,
+        effect: 'none', fontType: 'sans', color: '', stroke: '',
+        conf: 0.9,
+      });
+    }
+    if (process.env.CV_TRANS_DEBUG) console.log('[v147 strip-ocr]', boxes.length, 'boxes ->', clusters.length, 'blocks ->', out.length, 'texts');
+    return out.length ? out : null;
+  } catch (e) {
+    if (process.env.CV_TRANS_DEBUG) console.log('[v147 strip-ocr] failed:', e?.message || e);
+    return null;
+  }
+}
+
 async function localOcrRegions(conf, buf, width, height) {
   try {
     if (!(await localOcr.engineAvailable())) return null;
@@ -1515,6 +1608,131 @@ function mergeRegionSets(sets) {
   return out;
 }
 
+/** v147 DBNet 竖列聚合：PP-OCRv5 检测把每列字单独框出（宽 14~35px）。
+    相邻列间距通常在 10~30px 且纵向高度重叠，属于同一气泡/同一段旁白；合并成整块后
+    中文才能横排居中，避免每列塞一行竖排小字造成的拥挤与叠字。 */
+function clusterDetectionColumns(boxes, width, height) {
+  const items = boxes.map((b) => ({
+    x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2,
+    vertical: !!b.vertical, members: [b],
+  }));
+  const maxW = width * 0.46, maxH = height * 0.42, maxArea = width * height * 0.18;
+  for (let pass = 0; pass < 8; pass++) {
+    let best = null;
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const A = items[i], B = items[j];
+        const ox = Math.min(A.x2, B.x2) - Math.max(A.x1, B.x1);
+        const oy = Math.min(A.y2, B.y2) - Math.max(A.y1, B.y1);
+        const ix = Math.max(0, ox), iy = Math.max(0, oy);
+        const gx = Math.max(0, -ox), gy = Math.max(0, -oy);
+        const hA = A.y2 - A.y1, hB = B.y2 - B.y1;
+        const wA = A.x2 - A.x1, wB = B.x2 - B.x1;
+        const cyA = (A.y1 + A.y2) / 2, cyB = (B.y1 + B.y2) / 2;
+        const colClose = gx <= Math.max(34, width * 0.038)
+          && (iy >= Math.min(hA, hB) * 0.25 || Math.abs(cyA - cyB) <= Math.min(hA, hB) * 0.45);
+        const rowClose = gy <= Math.max(16, height * 0.015) && ix >= Math.min(wA, wB) * 0.45;
+        if (!(colClose || rowClose || (ix > 0 && iy > 0))) continue;
+        const nx1 = Math.min(A.x1, B.x1), ny1 = Math.min(A.y1, B.y1);
+        const nx2 = Math.max(A.x2, B.x2), ny2 = Math.max(A.y2, B.y2);
+        const nw = nx2 - nx1, nh = ny2 - ny1;
+        if (nw > maxW || nh > maxH || nw * nh > maxArea) continue;
+        const dist = gx + gy + Math.abs(cyA - cyB) * 0.1;
+        if (!best || dist < best.dist) best = { i, j, dist, nx1, ny1, nx2, ny2 };
+      }
+    }
+    if (!best) break;
+    const merged = {
+      x1: best.nx1, y1: best.ny1, x2: best.nx2, y2: best.ny2,
+      vertical: false, members: [...items[best.i].members, ...items[best.j].members],
+    };
+    items.splice(best.j, 1);
+    items[best.i] = merged;
+  }
+  return items.map((c) => ({
+    x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+    vertical: c.members.length === 1 && c.vertical,
+  }));
+}
+
+/** v146 气泡级聚合：视觉模型常把一只气泡里的竖排对白拆成 3~6 条 40~80px 高的碎框，
+    逐条翻译既破坏语序，又把中文压成 6px 蚂蚁字/叠字，消字也只擦半行留下日文笔画。
+    这里把空间上属于同一处文字的碎框合并成一块，按竖排右→左列序拼接原文，再整句翻译、
+    整块消字、中文横排居中渲染。合并尺寸设上限，避免跨格/跨气泡误并。 */
+function clusterIntoBubbles(regions, width, height) {
+  if (!Array.isArray(regions) || regions.length < 2) return regions || [];
+  const clusters = regions.map((r) => ({ members: [r], x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2 }));
+  const maxW = width * 0.52, maxH = height * 0.42, maxArea = width * height * 0.17;
+  const canMerge = (A, B) => {
+    const ox = Math.min(A.x2, B.x2) - Math.max(A.x1, B.x1);
+    const oy = Math.min(A.y2, B.y2) - Math.max(A.y1, B.y1);
+    const ix = Math.max(0, ox), iy = Math.max(0, oy);
+    const wA = A.x2 - A.x1, hA = A.y2 - A.y1, wB = B.x2 - B.x1, hB = B.y2 - B.y1;
+    const gapX = Math.max(0, -ox), gapY = Math.max(0, -oy);
+    if (ix > Math.min(wA, wB) * 0.6 && iy > Math.min(hA, hB) * 0.6) return true; // 包含/大重叠
+    if (iy > Math.min(hA, hB) * 0.35 && gapX < Math.max(18, width * 0.025)) return true; // 相邻竖排列
+    if (ix > Math.min(wA, wB) * 0.4 && gapY < Math.max(12, height * 0.016)) return true; // 相邻横排行
+    return false;
+  };
+  // 贪心聚合：优先合并中心距离最近的一对
+  for (let pass = 0; pass < 4; pass++) {
+    let best = null;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const A = clusters[i], B = clusters[j];
+        if (!canMerge(A, B)) continue;
+        const nx1 = Math.min(A.x1, B.x1), ny1 = Math.min(A.y1, B.y1);
+        const nx2 = Math.max(A.x2, B.x2), ny2 = Math.max(A.y2, B.y2);
+        const nw = nx2 - nx1, nh = ny2 - ny1;
+        if (nw > maxW || nh > maxH || nw * nh > maxArea) continue;
+        const ca = [(A.x1 + A.x2) / 2, (A.y1 + A.y2) / 2];
+        const cb = [(B.x1 + B.x2) / 2, (B.y1 + B.y2) / 2];
+        const dist = Math.hypot(ca[0] - cb[0], ca[1] - cb[1]);
+        if (!best || dist < best.dist) best = { i, j, dist, nx1, ny1, nx2, ny2 };
+      }
+    }
+    if (!best) break;
+    const merged = {
+      members: [...clusters[best.i].members, ...clusters[best.j].members],
+      x1: best.nx1, y1: best.ny1, x2: best.nx2, y2: best.ny2,
+    };
+    clusters.splice(best.j, 1);
+    clusters[best.i] = merged;
+  }
+  const out = [];
+  for (const c of clusters) {
+    const ms = c.members;
+    if (ms.length === 1) { out.push(ms[0]); continue; }
+    // 阅读顺序：先按中心 x 分列（列距 3.5% 页宽），列从右到左；列内从上到下。
+    const colW = width * 0.035;
+    const sorted = [...ms].sort((a, b) => (b.x1 + b.x2) - (a.x1 + a.x2) || a.y1 - b.y1);
+    const cols = [];
+    for (const r of sorted) {
+      const cx = (r.x1 + r.x2) / 2;
+      const col = cols.find((g) => Math.abs((g.x1 + g.x2) / 2 - cx) <= colW);
+      if (col) { col.items.push(r); col.x1 = Math.min(col.x1, r.x1); col.x2 = Math.max(col.x2, r.x2); }
+      else cols.push({ x1: r.x1, x2: r.x2, items: [r] });
+    }
+    cols.sort((a, b) => (b.x1 + b.x2) - (a.x1 + a.x2)); // 右→左
+    const ordered = cols.flatMap((g) => g.items.sort((a, b) => a.y1 - b.y1));
+    const texts = ordered.map((r) => String(r.translation || r.text || '').trim()).filter(Boolean);
+    // 样式继承面积最大的成员；只有全部成员都是特效字且总字数很少才保留特效
+    const main = [...ms].sort((a, b) => (b.x2 - b.x1) * (b.y2 - b.y1) - (a.x2 - a.x1) * (a.y2 - a.y1))[0];
+    const allFx = ms.every((r) => ['sound', 'explosion', 'speed', 'outline'].includes(r.effect));
+    const joined = texts.join(' ');
+    out.push({
+      ...main,
+      x1: Math.max(0, c.x1 - 2), y1: Math.max(0, c.y1 - 2),
+      x2: Math.min(width, c.x2 + 2), y2: Math.min(height, c.y2 + 2),
+      original: joined, translation: joined,
+      vertical: false, effect: (allFx && [...joined].length <= 6) ? main.effect : 'none',
+    });
+  }
+  // 按阅读顺序排稳定输出
+  out.sort((a, b) => (Math.abs(a.y1 - b.y1) > 24) ? a.y1 - b.y1 : a.x1 - b.x1);
+  return out;
+}
+
 /* ------------------------------ 底图修补 + 原位渲染 ------------------------------ */
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -1965,7 +2183,9 @@ function adaptiveInk(ink, bgLum) {
 /** 在修补后的画面上把译文渲染回原位置。字号严格受限，杜绝装饰大字被翻成巨字乱盖。 */
 function renderRegions(ctx, regions, conf, pageHeight = 0) {
   // 字号绝对上限：整页高度的 5.5%（且不超过 58px）。即便模型框错成整屏，译文也不会撑爆。
-  const FONT_CAP = Math.max(12, Math.min(pageHeight * 0.055, 58));
+  // v146：普通对白字号上限按真实漫画比例收紧（原 58px 是生肉字的 2~3 倍，
+  // 中文译文比日文短却撑爆圆形气泡 → 用户看到的「大字糊满一格」）。
+  const FONT_CAP = Math.max(14, Math.min(pageHeight * 0.021, 28));
   ctx.save();
   ctx.textBaseline = 'top';
   for (const r of regions) {
@@ -2021,7 +2241,7 @@ function renderRegions(ctx, regions, conf, pageHeight = 0) {
     const text = r.translation;
     // 特效字允许突破常规字号上限（按框尺寸自适应），普通对白仍严格受限。
     const isFxBox = conf.autoStyle && ['sound', 'explosion', 'speed', 'outline'].includes(r.effect);
-    const fxCap = isFxBox ? Math.max(FONT_CAP, Math.floor(Math.min(W, H) * 0.9)) : FONT_CAP;
+    const fxCap = isFxBox ? Math.min(44, Math.max(FONT_CAP, Math.floor(Math.min(W, H) * 0.75))) : FONT_CAP;
     // v16：渐变字——用原文两端色做线性渐变填充，忠实还原原作上浅下深/彩色渐变字。
     const gradient = conf.autoStyle && r.gradient === 'linear' && r.gradientColor ? 'linear' : 'none';
     const style = { ink, outline, family, skew, glow, effect: r.effect || 'none', cover: false, gradient, gradientColor: r.gradientColor || '' };
@@ -2361,7 +2581,16 @@ async function translateBuffer(buf, conf) {
     // v139：本地内置 OCR 优先（用户开启 + 模型已下载时）。本机检测+识别，不调用视觉模型、
     // 不上传图片；失败自动回退下面的视觉模型链路。日文 manga-ocr 未接入时也回退。
     let usedLocalOcr = false;
-    if (conf.useLocalOcr) {
+    let usedStripOcr = false;
+    // v147 首选：本地 DBNet 精准定位 + 编号拼图抄录（不依赖视觉模型猜坐标）
+    const stripSets = await stripOcrRegions(conf, buf, width, height);
+    if (stripSets && stripSets.length) {
+      sets.push(stripSets);
+      usedLocalOcr = true;
+      usedStripOcr = true;
+      pipeRuntime.logStage(pipe, 'ocr', { engine: 'DBNet + 编号拼图抄录', blocks: stripSets.length });
+    }
+    if (!usedStripOcr && conf.useLocalOcr) {
       const localRegions = await localOcrRegions(conf, buf, width, height);
       if (localRegions && localRegions.length) {
         // v141 特效字分级（修复 v140 误判：普通小字/印章/旁白被当成封面装饰 → 整页不翻译）：
@@ -2396,24 +2625,39 @@ async function translateBuffer(buf, conf) {
       }
     }
     if (!usedLocalOcr) {
+      // v146：单一视觉模型会偶发 429/1113 限流（实测同一页第一轮被拒、直接重试就正常返回 18 框），
+      // 且一次调用常只框出部分气泡。策略：主模型失败立刻切备用视觉模型 glm-4v-flash，
+      // 第一轮框数不足 10 时继续串行补一轮取并集——宁可多花 10~20s，绝不让用户看到「满页没翻」。
+      const visionFallbacks = ['glm-4v-flash', 'glm-4.1v-thinking-flash'].filter((m) => m !== conf.model);
       for (let i = 0; i < prompts.length; i++) {
-        try {
-          const raw = await detectRegions(conf, buf, prompts[i]);
-          const parsed = parseRegions(raw, width, height);
-          if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} ok, regions=${parsed.length}`);
-          if (parsed.length) sets.push(parsed);
-          // 已识别到 >=2 个框（含可能的特效字）就够用，不再为省时间反复打接口
-          if (i === 0 && parsed.length >= 2) break;
-          if (i === 1 && sets.length && sets.reduce((a, s) => a + s.length, 0) >= 3) break;
-        } catch (e) {
-          if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} rejected:`, e?.message || e);
+        let parsed = [];
+        let lastErr = null;
+        const models = i === 0 ? [conf.model, ...visionFallbacks] : [conf.model, ...visionFallbacks.slice(0, 1)];
+        for (const m of models) {
+          try {
+            const raw = await detectRegions({ ...conf, model: m }, buf, prompts[i]);
+            parsed = parseRegions(raw, width, height);
+            if (parsed.length) break;
+          } catch (e) {
+            lastErr = e;
+            if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} model=${m} rejected:`, e?.message || e);
+          }
         }
+        if (process.env.CV_TRANS_DEBUG) console.log(`[v15 debug] detect#${i} ok, regions=${parsed.length}`, lastErr && !parsed.length ? lastErr.message : '');
+        if (parsed.length) sets.push(parsed);
+        const total = sets.reduce((a, s) => a + s.length, 0);
+        // 第一轮拿到 >=10 个框（约一整页对白）才停；否则必须补一轮并集
+        if (i === 0 && total >= 10) break;
+        if (i === 1 && total >= 8) break;
       }
     }
     if (!sets.length) throw new Error('文字识别失败（请检查识别模型与网络）');
     regions = mergeRegionSets(sets);
+    // v146：气泡级聚合——把视觉模型逐列/逐行切碎的框合并为「一处文字块」再翻译与排版。
+    // v147：DBNet + 拼图抄录已产出气泡级整块，跳过二次聚类。
+    if (!usedStripOcr) regions = clusterIntoBubbles(regions, width, height);
     // v144：Tesseract 5.3.4 多模式+多分辨率补充定位英文/韩文标注坐标（只补漏框，不重复出框）
-    try {
+    if (!usedStripOcr) try {
       const tess = await tesseractRegions(conf, buf, width, height);
       if (tess && Array.isArray(tess.lines) && tess.lines.length) {
         regions = tesseractOcr.mergeTesseractRegions(regions, tess, width, height);
@@ -2544,7 +2788,7 @@ async function translateBuffer(buf, conf) {
     const tallCalligraphy = bh > height * 0.30 && bh > bw * 2;
     const charCount = [...a.replace(/\s/g, '')].length;
     const wr = whiteRatio(r);
-    const isWhiteBubble = wr >= 0.6;            // 白底气泡/旁白：这里面的字一律要翻
+    const isWhiteBubble = wr >= 0.42;           // 白底气泡/旁白：放宽以覆盖含少量网点/人物的圆气泡
     const aSimplified = toSimplified(a);
     const isTraditional = a !== aSimplified;     // 原文含繁体/日文汉字（需转简体）
     const perChar = charCount > 0 ? ratio / charCount : 0;
@@ -2559,9 +2803,9 @@ async function translateBuffer(buf, conf) {
     //          只有已是简体或中日同字的拟声美术字才保留原样。消字已修掉灰块，可安全翻译。
     if (isDecorFx && !isTraditional && (ratio > 0.12 || tallCalligraphy)) { r.keepOriginal = true; continue; }
     if (isDecorFx && !isTraditional && charCount > 0 && charCount <= 4) { r.keepOriginal = true; continue; }
-    if (!isWhiteBubble && charCount > 0 && charCount <= 12 && perChar > 0.004) { r.keepOriginal = true; continue; }
-    if (!isWhiteBubble && charCount > 0 && charCount <= 8 && ratio > 0.05) { r.keepOriginal = true; continue; }
-    if (!isWhiteBubble && ratio > 0.035 && charCount > 0 && charCount <= 16) { r.keepOriginal = true; continue; }
+    if (!isWhiteBubble && charCount > 0 && charCount <= 12 && perChar > 0.006) { r.keepOriginal = true; continue; }
+    if (!isWhiteBubble && charCount > 0 && charCount <= 8 && ratio > 0.06) { r.keepOriginal = true; continue; }
+    if (!isWhiteBubble && ratio > 0.05 && charCount > 0 && charCount <= 16) { r.keepOriginal = true; continue; }
 
     // ★ 白底气泡里的繁体/日文短句：上面的规则都已排除 isWhiteBubble，
     //   这里不做任何保留 → 正常走消字 + 重绘成简体译文。这正是 v114-v116 漏翻的那一大类。
