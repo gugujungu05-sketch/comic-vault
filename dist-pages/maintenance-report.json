@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "at": "2027-01-02T00:23:25.941Z",
+  "at": "2027-01-02T12:00:00.774Z",
   "mode": "local",
-  "durationMs": 7988,
+  "durationMs": 8530,
   "steps": {
     "sources": {
       "status": "ok",
       "mode": "local-api",
       "total": 96,
-      "ok": 57,
+      "ok": 59,
       "stale": 0,
-      "netFail": 24,
-      "err": 15,
+      "netFail": 21,
+      "err": 16,
       "note": "netFail=当前出口网络不可达（源本身可能正常，可在本机客户端使用）；err=需关注的代码/站点故障",
       "detail": [
         {
@@ -164,7 +164,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 18,
+          "items": 20,
           "err": ""
         },
         {
@@ -191,7 +191,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 58,
+          "items": 52,
           "err": ""
         },
         {
@@ -285,6 +285,15 @@
           "err": ""
         },
         {
+          "key": "copy_manga_multi_accounts",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 51,
+          "err": ""
+        },
+        {
           "key": "hot_manga",
           "ok": true,
           "netFail": false,
@@ -300,6 +309,15 @@
           "stale": false,
           "repaired": false,
           "items": 8,
+          "err": ""
+        },
+        {
+          "key": "jcomic",
+          "ok": true,
+          "netFail": false,
+          "stale": false,
+          "repaired": false,
+          "items": 30,
           "err": ""
         },
         {
@@ -326,7 +344,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 40,
+          "items": 45,
           "err": ""
         },
         {
@@ -371,7 +389,7 @@
           "netFail": false,
           "stale": false,
           "repaired": false,
-          "items": 33,
+          "items": 34,
           "err": ""
         },
         {
@@ -478,7 +496,7 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": true,
+          "repaired": false,
           "items": 80,
           "err": ""
         },
@@ -505,7 +523,7 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": true,
+          "repaired": false,
           "items": 12,
           "err": ""
         },
@@ -514,8 +532,8 @@
           "ok": true,
           "netFail": false,
           "stale": false,
-          "repaired": true,
-          "items": 385,
+          "repaired": false,
+          "items": 383,
           "err": ""
         },
         {
@@ -654,22 +672,13 @@
           "err": "探测超时"
         },
         {
-          "key": "copy_manga_multi_accounts",
-          "ok": false,
-          "netFail": true,
-          "stale": true,
-          "repaired": false,
-          "items": 0,
-          "err": "fetch failed"
-        },
-        {
           "key": "goda",
           "ok": false,
           "netFail": true,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "happy",
@@ -696,7 +705,7 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": "fetch failed"
         },
         {
           "key": "komga",
@@ -738,7 +747,7 @@
           "key": "ManHuaGui",
           "ok": false,
           "netFail": true,
-          "stale": true,
+          "stale": false,
           "repaired": false,
           "items": 0,
           "err": "探测超时"
@@ -754,15 +763,6 @@
         },
         {
           "key": "ccc",
-          "ok": false,
-          "netFail": true,
-          "stale": false,
-          "repaired": false,
-          "items": 0,
-          "err": "探测超时"
-        },
-        {
-          "key": "jcomic",
           "ok": false,
           "netFail": true,
           "stale": false,
@@ -858,16 +858,16 @@
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "fetch failed"
+          "err": "探测超时"
         },
         {
           "key": "cosplaytele",
           "ok": false,
-          "netFail": true,
+          "netFail": false,
           "stale": false,
           "repaired": false,
           "items": 0,
-          "err": "探测超时"
+          "err": ""
         },
         {
           "key": "manwang",
@@ -879,11 +879,7 @@
           "err": "探测超时"
         }
       ],
-      "repaired": [
-        "songzi_manhua",
-        "fourkhd",
-        "lizimh"
-      ]
+      "repaired": []
     },
     "search": {
       "status": "ok",
@@ -948,5 +944,5 @@
       "note": "从 Venera 等开源仓库筛选可用的 ComicSource 源并安装；非 ComicSource 脚本一律不装"
     }
   },
-  "summary": "源健康 57正常/0降级/24网络不可达/15故障；检索 5/5 完整；开源源新增 0 更新 3"
+  "summary": "源健康 59正常/0降级/21网络不可达/16故障；检索 5/5 完整；开源源新增 0 更新 3"
 }
